@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AccountState, AgentId, Meta } from '../shared/types.ts';
+import { AgentBadge } from './AgentBadge.tsx';
 import { api } from './api.ts';
 
 /** "in 19 min", "in 3 d". Returns undefined for a time that has passed. */
@@ -30,7 +31,7 @@ function AccountCard({ account, index, now, onChanged }: { account: AccountState
     setMessage('');
     try {
       const r = await api.checkAccount(account.key);
-      setMessage(!r.ok ? `The tool reported an error: ${r.output || 'no details'}` : r.reported ? 'Updated.' : 'The tool answered but does not report its limits.');
+      setMessage(!r.ok ? (r.output || 'The tool reported an error with no details.') : `${r.reported ? 'Updated.' : 'The tool answered. It does not report its limits.'}${r.model ? ` Model: ${r.model}.` : ''}`);
       onChanged();
     } catch (err) {
       setMessage((err as Error).message);
@@ -97,6 +98,7 @@ export function UsageView({ meta, onChanged }: { meta: Meta; onChanged: () => vo
       {[...groups.entries()].map(([agent, accounts]) => (
         <section key={agent} className="provider">
           <div className="provider-head">
+            <AgentBadge agent={agent} />
             <h3>{label(agent)}</h3>
             {accounts.some(usedBy) && <span className="pill ok">in use by a role</span>}
             <span className="muted small">{accounts.length} account{accounts.length === 1 ? '' : 's'} · {accounts.filter((a) => until(a.limitedUntil, now)).length} resting</span>

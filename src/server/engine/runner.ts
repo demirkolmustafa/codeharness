@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { z } from 'zod';
 import type { Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
 import { accountKey, isLimited, limitedUntil, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
+import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
 import { appendRunLog, saveProject } from '../core/store.ts';
@@ -155,7 +156,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
       return { run, limited: true };
     }
     if (result.timedOut) throw new Error(`The ${adapter.id} agent ran longer than ${settings.runTimeoutMinutes} minutes and was stopped.`);
-    if (result.exitCode !== 0) throw new Error(`The ${adapter.id} agent exited with an error (code ${result.exitCode}). Open the run log for details.`);
+    if (result.exitCode !== 0) throw new Error(explainFailure(adapter.id, tail, assignment.model) ?? `The ${adapter.id} agent exited with an error (code ${result.exitCode}). Open the run log for details.`);
     run.status = 'ok';
     return { run, limited: false };
   } catch (err) {

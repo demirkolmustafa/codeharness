@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { AGENTS, AUTONOMY_LEVELS, ROLES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
 import { clearLimit, isLimited, listAccounts, recordRun } from '../agents/accounts.ts';
+import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
 import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
@@ -111,9 +112,13 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
       fs.writeFileSync(path.join(dir, 'prompt.md'), 'Reply with the single word ok. Do not use any tools and do not create or change any files.\n');
       const started = Date.now();
       let output = '';
-      const result = await getAdapter(parsed.data, settings).run({ cwd: dir, promptFile: 'prompt.md', task: 'questions', model: '', timeoutMs: 120_000, env: profile?.env ?? {}, onOutput: (c) => { output = (output + c).slice(-600); }, ctx: { projectName: 'check', idea: '' } });
+      // Test with the model a role would really use on this account, so the check finds the same problems a project would.
+      const uses = [...Object.values(settings.roles), ...Object.values(settings.fallbacks).flat()].filter((r) => r.agent === parsed.data && (r.profile || 'default') === profileId);
+      const model = uses.find((r) => r.model)?.model ?? '';
+      const result = await getAdapter(parsed.data, settings).run({ cwd: dir, promptFile: 'prompt.md', task: 'questions', model, timeoutMs: 120_000, env: profile?.env ?? {}, onOutput: (c) => { output = (output + c).slice(-1500); }, ctx: { projectName: 'check', idea: '' } });
       recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);
-      return { ok: result.exitCode === 0, reported: result.limit !== undefined, output: result.exitCode === 0 ? '' : output };
+      const ok = result.exitCode === 0;
+      return { ok, reported: result.limit !== undefined, model, output: ok ? '' : (explainFailure(parsed.data, output, model) ?? output.slice(-600)) };
     } finally {
       probing.delete(req.params.key);
       fs.rmSync(dir, { recursive: true, force: true });

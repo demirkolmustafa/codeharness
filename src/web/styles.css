@@ -195,3 +195,7 @@ textarea { resize: vertical; }
 .spark > div { flex: 1; max-width: 14px; background: var(--accent); opacity: .7; border-radius: 2px 2px 0 0; }
 .account .actions { margin-top: .7rem; flex-wrap: wrap; }
 .sidebar .nav-item.bottom + .nav-item { margin-top: 0; }
+
+.agent-badge { border-radius: 6px; flex: none; object-fit: contain; }
+.agent-badge.letters { display: inline-grid; place-items: center; color: #fff; font-weight: 700; letter-spacing: -.02em; }
+.with-badge { display: flex; align-items: center; gap: .5rem; }

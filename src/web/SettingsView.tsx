@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
 import { AGENTS, ROLES, type AgentId, type Meta, type RoleAssignment, type Settings } from '../shared/types.ts';
+import { AgentBadge } from './AgentBadge.tsx';
 import { api } from './api.ts';
 
 const CLI_IDS = ['claude', 'codex', 'gemini', 'opencode'] as const;
@@ -73,7 +74,7 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
               const status = meta.agents.find((a) => a.id === id);
               return (
                 <tr key={id}>
-                  <td><strong>{status?.label ?? id}</strong><div className="muted small">{status?.hint}</div></td>
+                  <td><div className="with-badge"><AgentBadge agent={id} size={22} /><strong>{status?.label ?? id}</strong></div><div className="muted small">{status?.hint}</div></td>
                   <td>{status?.available ? <span className="pill ok">Found {status.version}</span> : <span className="pill off">Not found</span>}</td>
                   <td><input value={settings.agents[id].command} onChange={(e) => edit((d) => { d.agents[id].command = e.target.value; })} /></td>
                   <td><input value={settings.agents[id].extraArgs.join(' ')} placeholder="optional" onChange={(e) => edit((d) => { d.agents[id].extraArgs = e.target.value.split(/\s+/).filter(Boolean); })} /></td>
