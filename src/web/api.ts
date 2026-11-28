@@ -18,7 +18,7 @@ export interface ProjectDetail {
 }
 
 export const api = {
-  meta: () => call<Meta>('GET', '/api/meta'),
+  meta: (refresh = false) => call<Meta>('GET', `/api/meta${refresh ? '?refresh=1' : ''}`),
   saveSettings: (s: Settings) => call<Settings>('PUT', '/api/settings', s),
   clearLimit: (key: string) => call<{ ok: boolean }>('POST', `/api/accounts/${encodeURIComponent(key)}/clear-limit`, {}),
   checkAccount: (key: string, afterReset = false) => call<{ ok: boolean; reported: boolean; model: string; output: string }>('POST', `/api/accounts/${encodeURIComponent(key)}/check`, { afterReset }),

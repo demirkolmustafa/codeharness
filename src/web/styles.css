@@ -202,3 +202,6 @@ textarea { resize: vertical; }
 
 .role-group { font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; margin: 1.2rem 0 .2rem; }
 .reset-hint { font-size: .86rem; background: var(--code-bg); border-radius: 7px; padding: .5rem .65rem; margin: .5rem 0; }
+
+.advice { font-style: italic; margin-top: .2rem; }
+.banner.small { padding: .35rem .5rem; margin: .3rem 0; }

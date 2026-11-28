@@ -91,6 +91,15 @@ What to expect: most of what an agent produces is file content, which stays unco
 
 Each project opens on a **Progress** tab: definitions completed, work items (in progress, blocked, completed), acceptance examples verified, and effort, followed by one stacked bar per work package (the module the planner assigned each ticket to) with an All / Active / Blocked filter. An example counts as verified only when its ticket is merged and the acceptance tests for that ticket passed; nothing on the dashboard comes from an agent's own report.
 
+## Tool versions, model lists and the recommended setup
+
+Under **Agents & settings**:
+
+- **Update notices.** For each installed tool the harness shows its version, whether a newer one is published (looked up from the npm registry, at most every six hours) and the command to update it. After updating, press *Check tools again*.
+- **Compatibility check.** The harness reads each tool's own help text and warns if an option it relies on is no longer listed. That is how you find out an update changed something, before a project fails on it.
+- **Model dropdowns.** The model boxes offer what each tool reports: Codex and OpenCode list their models, newer Gemini CLI versions do, and Claude Code names the aliases it accepts. You can still type any name. A tool listing a model does not mean your subscription includes it; *Check now* on the Accounts & usage page tests that.
+- **Recommended setup.** You choose a strongest, balanced and fastest model per tool (pre-filled from the tool's list where possible), and one button assigns all thirteen roles, with the other installed tools as fallbacks at the same tier. The rules: the strongest model where a mistake is expensive and runs are few (analyst, architect, planner, reviewer, security auditor, penetration tester); a balanced one for building; a fast one for persona testing, which repeats; and a checker never on the same tool as what it checks. These are judgements, not benchmark results. The Accounts & usage page and each project's delivery record are there to compare setups on your own projects.
+
 ## Accounts, fallbacks and usage
 
 Under **Agents & settings**:

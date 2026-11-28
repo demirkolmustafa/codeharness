@@ -20,9 +20,10 @@ const NewProject = z.object({
   demo: z.boolean().default(false),
 });
 
+const ModelName = z.string().max(120).regex(/^[\w./:@-]*$/, 'Model names may only contain letters, digits and . / : @ - _');
 const Assignment = z.object({
   agent: z.enum(AGENTS),
-  model: z.string().max(120).regex(/^[\w./:@-]*$/, 'Model names may only contain letters, digits and . / : @ - _'),
+  model: ModelName,
   profile: z.string().max(40).regex(/^[a-z0-9-]*$/).optional(),
 });
 
@@ -43,6 +44,8 @@ const SettingsBody = z.object({
   limitCooldownMinutes: z.number().int().min(1).max(10_080).default(60),
   maxQuestionRounds: z.number().int().min(1).max(20).default(6),
   agentVoice: z.enum(VOICES).default('ultracave'),
+  // Only the installed tools have tiers, so this must not demand an entry for every tool.
+  tiers: z.partialRecord(z.enum(AGENTS), z.object({ strong: ModelName, balanced: ModelName, fast: ModelName })).optional(),
   agents: z.record(
     z.enum(['claude', 'codex', 'gemini', 'opencode']),
     z.object({ command: z.string().trim().min(1).max(300), extraArgs: z.array(z.string().max(300)).max(20) }),
@@ -76,9 +79,9 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     reply.code(status).send({ error: err instanceof z.ZodError ? err.issues.map((i) => i.message).join('; ') : err.message });
   });
 
-  app.get('/api/meta', async (): Promise<Meta> => {
+  app.get<{ Querystring: { refresh?: string } }>('/api/meta', async (req): Promise<Meta> => {
     const settings = getSettings();
-    const agents = await detectAgents(settings);
+    const agents = await detectAgents(settings, req.query.refresh === '1');
     return { agents, accounts: listAccounts(settings, agents.filter((a) => a.available).map((a) => a.id)), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
   });
 

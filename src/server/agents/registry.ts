@@ -34,9 +34,19 @@ export function getAdapter(id: AgentId, settings: Settings = getSettings()): Age
   return createCliAdapter(id, settings.agents[id]);
 }
 
-export async function detectAgents(settings: Settings = getSettings()): Promise<AgentStatus[]> {
+let detected: { key: string; at: number; result: Promise<AgentStatus[]> } | undefined;
+
+/**
+ * Find the installed tools and ask each about its version, options and models.
+ * This starts several programs, so the answer is reused for a minute unless a refresh is asked for.
+ */
+export function detectAgents(settings: Settings = getSettings(), refresh = false): Promise<AgentStatus[]> {
+  const key = JSON.stringify(settings.agents);
+  if (!refresh && detected && detected.key === key && Date.now() - detected.at < 60_000) return detected.result;
   const all: AgentId[] = [...CLI_IDS, 'mock'];
-  return Promise.all(all.map((id) => getAdapter(id, settings).detect()));
+  const result = Promise.all(all.map((id) => getAdapter(id, settings).detect()));
+  detected = { key, at: Date.now(), result };
+  return result;
 }
 
 /** The accounts to try for a role, in order. Demo projects always use the simulated agent. */

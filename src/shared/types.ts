@@ -326,6 +326,8 @@ export interface Settings {
   agents: Record<Exclude<AgentId, 'mock'>, AgentConfig>;
   maxFixAttempts: number;
   runTimeoutMinutes: number;
+  /** Per tool: which model to use for each tier of work. Used by the recommended setup. */
+  tiers?: Partial<Record<AgentId, TierModels>>;
   /** Style of the agents' working commentary. */
   agentVoice: Voice;
   /** Upper bound on interview rounds per stage, so questioning cannot go on forever. */
@@ -337,12 +339,33 @@ export interface Settings {
   limitCooldownMinutes: number;
 }
 
+export interface ModelOption {
+  id: string;
+  /** The tool's own one-line description of the model, where it gives one. */
+  description?: string;
+}
+
+export const TIERS = ['strong', 'balanced', 'fast'] as const;
+export type Tier = (typeof TIERS)[number];
+/** Which model of a tool to use for demanding, everyday and high-volume work. Empty = the tool's default. */
+export type TierModels = Record<Tier, string>;
+
 export interface AgentStatus {
   id: AgentId;
   label: string;
   available: boolean;
   version?: string;
   hint: string;
+  /** Options the harness passes that this installed version does not list in its help. Empty = compatible. */
+  missingFlags?: string[];
+  /** Newest published version, if it could be looked up and is newer than the installed one. */
+  newerVersion?: string;
+  /** How to update this tool. */
+  updateCommand?: string;
+  /** Models this installed tool reports, for the model dropdowns. */
+  models?: ModelOption[];
+  /** A first guess at this tool's model per tier, from its own model list. */
+  suggestedTiers?: TierModels;
 }
 
 export interface Meta {

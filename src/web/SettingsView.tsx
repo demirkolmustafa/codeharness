@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
-import { AGENTS, ROLES, VOICES, type AgentId, type Meta, type RoleAssignment, type Settings, type Voice } from '../shared/types.ts';
+import { ROLE_ADVICE, recommendSetup } from '../shared/recommend.ts';
+import { AGENTS, ROLES, TIERS, VOICES, type AgentId, type Meta, type RoleAssignment, type Settings, type Tier, type TierModels, type Voice } from '../shared/types.ts';
 import { AgentBadge } from './AgentBadge.tsx';
 import { api } from './api.ts';
 
@@ -10,6 +11,12 @@ const VOICE_INFO: Record<Voice, { title: string; plain: string }> = {
   ultracave: { title: 'Ultracave (default)', plain: 'Maximum compression: fragments, one word where one is enough, each fact stated once.' },
   caveman: { title: 'Caveman', plain: 'Terse but grammatical: answer first, no pleasantries or filler.' },
   normal: { title: 'Normal', plain: 'No compression. Easiest to follow if you like reading run logs.' },
+};
+
+const TIER_INFO: Record<Tier, { title: string; plain: string }> = {
+  strong: { title: 'Strongest', plain: 'for decisions and judging' },
+  balanced: { title: 'Balanced', plain: 'for building' },
+  fast: { title: 'Fastest', plain: 'for runs that repeat many times' },
 };
 
 const envToText = (env: Record<string, string>) => Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n');
@@ -56,14 +63,26 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           <option value="">Default sign-in</option>
           {profiles.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
-        <input value={value.model} placeholder="model (agent default)" onChange={(e) => onChange((a) => { a.model = e.target.value.trim(); })} />
+        <input value={value.model} list={`models-${value.agent}`} placeholder="model (agent default)" onChange={(e) => onChange((a) => { a.model = e.target.value.trim(); })} />
       </div>
     );
+  };
+
+  const tiersFor = (id: AgentId): TierModels => settings.tiers?.[id] ?? meta.agents.find((a) => a.id === id)?.suggestedTiers ?? { strong: '', balanced: '', fast: '' };
+  const installed = meta.agents.filter((a) => a.available && a.id !== 'mock');
+  const applyRecommended = () => {
+    const rec = recommendSetup(installed.map((a) => a.id), Object.fromEntries(installed.map((a) => [a.id, tiersFor(a.id)])));
+    if (rec) edit((d) => { d.roles = rec.roles; d.fallbacks = rec.fallbacks; d.tiers = Object.fromEntries(installed.map((a) => [a.id, tiersFor(a.id)])); });
   };
 
   return (
     <div className="page">
       <h1>Agents &amp; settings</h1>
+      {meta.agents.map((a) => (
+        <datalist key={a.id} id={`models-${a.id}`}>
+          {(a.models ?? []).map((m) => <option key={m.id} value={m.id}>{m.description}</option>)}
+        </datalist>
+      ))}
 
       <p className="muted">Limits and consumption for each account are on the <a href="#/usage">Accounts &amp; usage</a> page.</p>
 
@@ -81,7 +100,15 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
               return (
                 <tr key={id}>
                   <td><div className="with-badge"><AgentBadge agent={id} size={22} /><strong>{status?.label ?? id}</strong></div><div className="muted small">{status?.hint}</div></td>
-                  <td>{status?.available ? <span className="pill ok">Found {status.version}</span> : <span className="pill off">Not found</span>}</td>
+                  <td>
+                    {status?.available ? <span className="pill ok">Found {status.version}</span> : <span className="pill off">Not found</span>}
+                    {status?.missingFlags && status.missingFlags.length > 0 && (
+                      <div className="banner error small">This version does not list options the harness uses ({status.missingFlags.join(', ')}). It may not work. {status.newerVersion ? 'Update it.' : 'The tool may have changed; tell the harness developer.'}</div>
+                    )}
+                    {status?.newerVersion && (
+                      <div className="muted small">Update available: {status.newerVersion}. In a terminal run <code>{status.updateCommand}</code></div>
+                    )}
+                  </td>
                   <td><input value={settings.agents[id].command} onChange={(e) => edit((d) => { d.agents[id].command = e.target.value; })} /></td>
                   <td><input value={settings.agents[id].extraArgs.join(' ')} placeholder="optional" onChange={(e) => edit((d) => { d.agents[id].extraArgs = e.target.value.split(/\s+/).filter(Boolean); })} /></td>
                 </tr>
@@ -117,6 +144,40 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
       </section>
 
       <section className="card">
+        <h3>Recommended setup</h3>
+        <p className="muted">
+          First say which model of each tool to use for three kinds of work. The boxes are pre-filled from each tool's own model list where it
+          gives one; click a box to see that list, or type a name. Empty means the tool's own default. Then press the button to assign every role.
+        </p>
+        {installed.length === 0 && <p className="muted">No agent tool was found on this computer.</p>}
+        {installed.length > 0 && (
+          <table className="table">
+            <thead><tr><th>Tool</th>{TIERS.map((t) => <th key={t}>{TIER_INFO[t].title}<div className="muted small" style={{ textTransform: 'none', letterSpacing: 0 }}>{TIER_INFO[t].plain}</div></th>)}</tr></thead>
+            <tbody>
+              {installed.map((a) => (
+                <tr key={a.id}>
+                  <td><div className="with-badge"><AgentBadge agent={a.id} size={22} /><strong>{a.label}</strong></div><div className="muted small">{(a.models ?? []).length ? `${a.models!.length} models listed by the tool` : 'This version does not list its models; type a name or leave empty'}</div></td>
+                  {TIERS.map((t) => (
+                    <td key={t}><input value={tiersFor(a.id)[t]} list={`models-${a.id}`} placeholder="tool default" onChange={(e) => edit((d) => { d.tiers = { ...d.tiers, [a.id]: { ...tiersFor(a.id), [t]: e.target.value.trim() } }; })} /></td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <div className="actions">
+          <button className="btn primary" disabled={installed.length === 0} onClick={applyRecommended}>Apply recommended setup</button>
+          <button className="btn" onClick={() => api.meta(true).then(onSaved)}>Check tools again</button>
+          <span className="muted small">Fills in "Who does what" below. Nothing is saved until you press Save settings.</span>
+        </div>
+        <p className="muted small">
+          The recommendation follows three rules of thumb: the strongest model where a mistake is expensive and runs are few, a balanced one for building, a fast one where
+          runs repeat; and whoever checks work uses a different tool from whoever produced it. These are judgements, not measurements, and a tool listing a model does not
+          guarantee your subscription includes it: use "Check now" on the Accounts &amp; usage page to test.
+        </p>
+      </section>
+
+      <section className="card">
         <h3>Who does what</h3>
         <p className="muted">
           Pick an agent, account and model for each role. Leave the model empty to use the agent's own default; for OpenCode write it
@@ -126,7 +187,7 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           <div key={role}>
           {(i === 0 || ROLE_INFO[ROLES[i - 1]!].group !== ROLE_INFO[role].group) && <div className="role-group">{ROLE_INFO[role].group}</div>}
           <div className="role">
-            <div><strong>{ROLE_INFO[role].title}</strong><div className="muted small">{ROLE_INFO[role].plain}</div></div>
+            <div><strong>{ROLE_INFO[role].title}</strong><div className="muted small">{ROLE_INFO[role].plain}</div><div className="muted small advice">Suggested: {TIER_INFO[ROLE_ADVICE[role].tier].title.toLowerCase()} model. {ROLE_ADVICE[role].why}</div></div>
             <div>
               {assignmentEditor(settings.roles[role], (fn) => edit((d) => fn(d.roles[role])))}
               {settings.fallbacks[role].map((f, i) => (

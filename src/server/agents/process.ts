@@ -6,6 +6,8 @@ export interface ProcessOptions {
   timeoutMs: number;
   onOutput?: (chunk: string) => void;
   env?: NodeJS.ProcessEnv;
+  /** How much output to keep. The default suits logs; raise it for commands that print data. */
+  maxCapture?: number;
 }
 
 export interface ProcessResult {
@@ -31,7 +33,7 @@ export function runProcess(command: string, args: string[], opts: ProcessOptions
     let timedOut = false;
     const collect = (buf: Buffer) => {
       const text = buf.toString('utf8');
-      if (output.length < MAX_CAPTURE) output += text;
+      if (output.length < (opts.maxCapture ?? MAX_CAPTURE)) output += text;
       opts.onOutput?.(text);
     };
     child.stdout.on('data', collect);

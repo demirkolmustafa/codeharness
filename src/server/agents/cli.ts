@@ -1,6 +1,7 @@
 import type { AgentConfig, AgentId, AgentStatus } from '../../shared/types.ts';
 import type { AgentAdapter, AgentRunRequest, AgentRunResult, LimitInfo } from './adapter.ts';
 import type { Usage } from '../../shared/types.ts';
+import { inspect } from './catalog.ts';
 import { runProcess } from './process.ts';
 
 type CliAgentId = Exclude<AgentId, 'mock'>;
@@ -146,7 +147,8 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
       try {
         const res = await runProcess(command, ['--version'], { cwd: process.cwd(), timeoutMs: 15000 });
         if (res.exitCode !== 0) return { ...base, available: false };
-        return { ...base, available: true, version: res.output.trim().split('\n')[0]?.slice(0, 60) };
+        const version = res.output.trim().split('\n')[0]?.slice(0, 60) ?? '';
+        return { ...base, available: true, version, ...(await inspect(id, command, version)) };
       } catch {
         return { ...base, available: false };
       }
