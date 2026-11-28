@@ -144,6 +144,12 @@ Under **Agents & settings**:
 - **Fallbacks.** Each role has a primary account and an ordered list of fallbacks. When an account reaches its usage limit the harness rests it until the reset time and continues with the next one. If all are resting, the project stops with a clear message.
 - **Accounts & usage page.** One card per subscription, grouped by tool: a bar for each usage window the tool reports with its reset time, whether the account is resting and when it is usable again, and consumption (runs, agent time, tokens, cost estimate, activity per day). *Check now* sends one tiny request to read an account's current limits.
 
+**Choosing an account before a limit is hit.** Among a role's interchangeable accounts (same tool and model), the harness avoids one whose usage window is nearly full (95% by default, shown as a marker on each bar), then prefers one no other agent is using, then the one whose allowance resets soonest. A fallback on a different tool or model is only used once a limit is actually reached.
+
+**Waiting for a reset.** Optionally, when every account for a role is resting, the project pauses until the earliest one is usable again and carries on by itself, up to a number of hours you set. The harness must stay running during the wait.
+
+What this does not do: it cannot move a run to another account partway through, since that would need a proxy holding your sign-in tokens. A run that hits a limit is repeated on the next account from the work already saved.
+
 **Limit resets.** Some subscriptions include resets that restore a usage limit early. They exist only as buttons in the provider's own app (in the Claude app under Settings, Usage, Limit resets; in Codex under Usage & billing, Usage limit resets). The harness cannot press them and does not know how many you have. When an account is resting, its card says where to find them and offers *I used a reset: check again*, which sends one small request and puts the account back to work only if the limit is really gone.
 
 Limits on what is measured: token, cost and usage-window figures are read from Claude Code only, because it is the only tool whose output format was verified. For the other tools the harness records time and run counts, and detects limits by looking for limit wording in a failed run's output, which is a heuristic. Figures cover only what ran through the harness.

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
 import type { Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
-import { accountKey, isLimited, limitedUntil, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
+import { accountKey, fullestWindow, isLimited, limitedUntil, looksLikeLimit, markLimited, nextReset, recordRun } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
@@ -101,34 +101,64 @@ export function persist(project: Project): void {
  * its usage limit, rest it and carry on with the next one in the role's chain.
  */
 export async function runAgent(project: Project, job: AgentJob): Promise<Run> {
-  const settings = getSettings();
-  const chain = chainFor(job.role, project.demo, settings);
-  for (const assignment of spread(chain.filter((a) => !isLimited(a)), chain[0]!)) {
-    const outcome = await runOnce(project, job, assignment, settings);
-    if (!outcome.limited) return outcome.run;
+  for (;;) {
+    const settings = getSettings();
+    const chain = chainFor(job.role, project.demo, settings);
+    for (const assignment of orderAccounts(chain.filter((a) => !isLimited(a)), chain[0]!, settings)) {
+      const outcome = await runOnce(project, job, assignment, settings);
+      if (!outcome.limited) return outcome.run;
+    }
+    // Every account for this role is resting.
+    const resets = chain.map((a) => limitedUntil(a)).filter((d): d is Date => d !== undefined).sort((x, y) => x.getTime() - y.getTime())[0];
+    const wait = resets ? resets.getTime() - Date.now() : undefined;
+    if (settings.waitForReset && wait !== undefined && wait <= settings.maxWaitHours * 3_600_000) {
+      // Wait for the earliest reset and carry on, so an unattended run finishes by itself.
+      project.waiting = { until: resets!.toISOString(), reason: `Every account for the ${job.role} role has reached its usage limit.` };
+      persist(project);
+      await sleep(Math.max(0, wait) + 250);
+      project.waiting = undefined;
+      persist(project);
+      continue;
+    }
+    throw new Error(
+      `Every account assigned to the ${job.role} role has reached its usage limit.` +
+        (resets ? ` The earliest is expected back at ${resets.toLocaleString()}.` : '') +
+        (settings.waitForReset && resets ? ` That is longer than the ${settings.maxWaitHours} hour(s) the harness is set to wait.` : '') +
+        ' Press Retry after that, or add another account for this role under Agents & settings.',
+    );
   }
-  const resets = chain.map((a) => limitedUntil(a)).filter((d): d is Date => d !== undefined).sort((x, y) => x.getTime() - y.getTime())[0];
-  throw new Error(
-    `Every account assigned to the ${job.role} role has reached its usage limit.` +
-      (resets ? ` The earliest is expected back at ${resets.toLocaleString()}.` : '') +
-      ' Press Retry after that, or add another account for this role under Agents & settings.',
-  );
 }
 
 // How many agents are using each account right now.
 const inUse = new Map<string, number>();
 
 /**
- * When several agents work at once, give each its own account where the role
- * has more than one that are interchangeable (same tool and model as the first
- * choice). Accounts on a different tool or model stay what they were: a
- * fallback for when a limit is hit, not a way to spread load.
+ * The order in which to try a role's accounts.
+ *
+ * Accounts that are interchangeable with the first choice (same tool and
+ * model) are ranked among themselves:
+ *   1. one that is not close to a usage limit before one that is, so a run is
+ *      not started on an account likely to run out partway;
+ *   2. one that no other agent is using right now, so parallel agents spread out;
+ *   3. the one whose allowance resets soonest, since what is unused at the reset is lost;
+ *   4. the order the owner listed them in.
+ * Accounts on a different tool or model come after all of those: they are a
+ * fallback for when a limit is actually hit, never a way to spread load.
  */
-function spread(usable: RoleAssignment[], primary: RoleAssignment): RoleAssignment[] {
+export function orderAccounts(usable: RoleAssignment[], primary: RoleAssignment, settings: Pick<Settings, 'switchThreshold' | 'preferSoonestReset'>): RoleAssignment[] {
   const same = (a: RoleAssignment) => a.agent === primary.agent && a.model === primary.model;
-  const equivalent = usable.filter(same).map((a, i) => ({ a, i })).sort((x, y) => (inUse.get(accountKey(x.a)) ?? 0) - (inUse.get(accountKey(y.a)) ?? 0) || x.i - y.i).map((x) => x.a);
-  return [...equivalent, ...usable.filter((a) => !same(a))];
+  const rank = usable.filter(same).map((a, i) => ({
+    a,
+    i,
+    near: (fullestWindow(a) ?? 0) >= settings.switchThreshold ? 1 : 0,
+    busy: inUse.get(accountKey(a)) ?? 0,
+    reset: settings.preferSoonestReset ? (nextReset(a)?.getTime() ?? Number.MAX_SAFE_INTEGER) : 0,
+  }));
+  rank.sort((x, y) => x.near - y.near || x.busy - y.busy || x.reset - y.reset || x.i - y.i);
+  return [...rank.map((r) => r.a), ...usable.filter((a) => !same(a))];
 }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignment, settings: Settings): Promise<{ run: Run; limited: boolean }> {
   const adapter = getAdapter(assignment.agent, settings);

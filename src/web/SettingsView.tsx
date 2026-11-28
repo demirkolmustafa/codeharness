@@ -263,10 +263,29 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <input type="number" min={1} max={20} value={settings.maxQuestionRounds} onChange={(e) => edit((d) => { d.maxQuestionRounds = Number(e.target.value); })} />
           </label>
           <label className="field">
+            <span>Switch account when a usage window is this full (%)</span>
+            <input type="number" min={50} max={100} value={Math.round(settings.switchThreshold * 100)} onChange={(e) => edit((d) => { d.switchThreshold = Math.min(100, Math.max(50, Number(e.target.value))) / 100; })} />
+          </label>
+          <label className="field">
             <span>Minutes to rest an account after a limit, if the tool gives no reset time</span>
             <input type="number" min={1} max={10080} value={settings.limitCooldownMinutes} onChange={(e) => edit((d) => { d.limitCooldownMinutes = Number(e.target.value); })} />
           </label>
         </div>
+        <label className={`choice ${settings.preferSoonestReset ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.preferSoonestReset} onChange={(e) => edit((d) => { d.preferSoonestReset = e.target.checked; })} />
+          <span><strong>Use first the account whose allowance resets soonest</strong><small>Applies among accounts with the same tool and model. Allowance left over at a reset is lost, so it is spent first.</small></span>
+        </label>
+        <label className={`choice ${settings.waitForReset ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.waitForReset} onChange={(e) => edit((d) => { d.waitForReset = e.target.checked; })} />
+          <span>
+            <strong>When every account is at its limit, wait for a reset and carry on</strong>
+            <small>
+              Instead of stopping for you, the project pauses until the earliest account is usable again, up to{' '}
+              <input className="inline-num" type="number" min={1} max={168} value={settings.maxWaitHours} onClick={(e) => e.preventDefault()} onChange={(e) => edit((d) => { d.maxWaitHours = Number(e.target.value); })} /> hour(s).
+              The harness must stay running; if it is restarted during the wait, press Retry.
+            </small>
+          </span>
+        </label>
         <p className="muted small">
           <strong>Agents working at the same time:</strong> with more than 1, tickets that do not depend on each other and do not touch the same files are built side by side,
           and so are the testers. Each agent gets its own copy of the code; merging still happens one at a time. It is faster, not cheaper, and one account drains proportionally

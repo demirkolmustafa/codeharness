@@ -97,3 +97,59 @@ describe('checking an account after a manual limit reset', () => {
     await app.close();
   });
 });
+
+describe('choosing among several accounts before a limit is hit', () => {
+  const acct = (profile: string) => ({ agent: 'mock' as const, model: '', profile });
+  const soon = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+  async function seed(windows: Record<string, { utilization: number; resetsAt?: string }>) {
+    const { saveAccounts } = await import('../src/server/core/store.ts');
+    saveAccounts(Object.fromEntries(Object.entries(windows).map(([p, w]) => [`mock:${p}`, { key: `mock:${p}`, agent: 'mock', profile: p, runs: 0, seconds: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, windows: { seven_day: w } }])) as never);
+  }
+
+  it('avoids an account that is nearly full, then prefers the allowance that expires soonest', async () => {
+    const { orderAccounts } = await import('../src/server/engine/runner.ts');
+    await seed({ a: { utilization: 0.97, resetsAt: soon(100) }, b: { utilization: 0.4, resetsAt: soon(90) }, c: { utilization: 0.6, resetsAt: soon(20) } });
+    const chain = [acct('a'), acct('b'), acct('c'), { agent: 'codex' as const, model: '', profile: '' }];
+    const order = (s: { switchThreshold: number; preferSoonestReset: boolean }) => orderAccounts(chain, chain[0]!, s).map((a) => `${a.agent}:${a.profile}`);
+    expect(order({ switchThreshold: 0.95, preferSoonestReset: true })).toEqual(['mock:c', 'mock:b', 'mock:a', 'codex:']); // c resets soonest; a is nearly full so it goes last
+    expect(order({ switchThreshold: 0.95, preferSoonestReset: false })).toEqual(['mock:b', 'mock:c', 'mock:a', 'codex:']); // the owner's order, still avoiding a
+    expect(order({ switchThreshold: 1, preferSoonestReset: false })).toEqual(['mock:a', 'mock:b', 'mock:c', 'codex:']); // nothing counts as near its limit
+    // a different tool is a fallback for a real limit, never chosen to avoid a nearly full account
+    expect(order({ switchThreshold: 0.3, preferSoonestReset: false }).at(-1)).toBe('codex:');
+  });
+
+  it('ignores a usage window that has already reset', async () => {
+    const { orderAccounts } = await import('../src/server/engine/runner.ts');
+    await seed({ a: { utilization: 0.99, resetsAt: soon(-1) }, b: { utilization: 0.2, resetsAt: soon(50) } });
+    const chain = [acct('a'), acct('b')];
+    expect(orderAccounts(chain, chain[0]!, { switchThreshold: 0.95, preferSoonestReset: false }).map((a) => a.profile)).toEqual(['a', 'b']);
+  });
+
+  it('waits for a reset and carries on by itself when told to, and stops when the wait would be too long', async () => {
+    const { markLimited } = await import('../src/server/agents/accounts.ts');
+    const s = settingsWith(false); // every role on the one account that always reports a limit
+    for (const role of ROLES) s.roles[role] = { agent: 'mock', model: '', profile: 'second' }; // use the working account
+    s.waitForReset = true;
+    s.maxWaitHours = 1;
+    saveSettings(s);
+    markLimited({ agent: 'mock', model: '', profile: 'second' }, new Date(Date.now() + 700)); // resting for a moment
+    const started = Date.now();
+    const p = await createProject({ name: 'Waits', idea: 'x', autonomy: 'autonomous', demo: false });
+    await new Promise((r) => setTimeout(r, 250));
+    expect((loadProject(p.id) as Project).waiting?.reason).toMatch(/reached its usage limit/); // visibly paused, not failed
+    await whenSettled(p.id);
+    const after = loadProject(p.id) as Project;
+    expect(after.status).toBe('awaiting_answers'); // it carried on without anyone pressing anything
+    expect(after.waiting).toBeUndefined();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(650);
+
+    markLimited({ agent: 'mock', model: '', profile: 'second' }, new Date(Date.now() + 3 * 3_600_000)); // three hours: longer than it may wait
+    const q = await createProject({ name: 'Too long', idea: 'x', autonomy: 'autonomous', demo: false });
+    await whenSettled(q.id);
+    const stopped = loadProject(q.id) as Project;
+    expect(stopped.status).toBe('failed');
+    expect(stopped.error).toMatch(/longer than the 1 hour\(s\) the harness is set to wait/);
+    clearLimit('mock:second');
+  });
+});

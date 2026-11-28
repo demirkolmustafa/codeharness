@@ -103,6 +103,14 @@ function Stepper({ project }: { project: Project }) {
 
 function Working({ project }: { project: Project }) {
   const running = project.runs.filter((r) => r.status === 'running');
+  if (project.waiting) {
+    return (
+      <div className="banner warn">
+        <strong>Paused until {new Date(project.waiting.until).toLocaleString()}.</strong> {project.waiting.reason} The project will carry on by itself when an account is usable again, as long as the
+        harness keeps running. See <a href="#/usage">Accounts &amp; usage</a>.
+      </div>
+    );
+  }
   if (running.length === 0) return <p className="muted"><span className="spinner" /> Running checks or preparing the next step…</p>;
   if (running.length === 1) {
     const run = running[0]!;

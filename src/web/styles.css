@@ -264,3 +264,7 @@ textarea { resize: vertical; }
 .evidence summary { cursor: pointer; }
 .evidence details { margin: .3rem 0; }
 .attempts { padding-left: 1.2rem; font-size: .88rem; }
+
+.inline-num { width: 4.2rem !important; display: inline-block; padding: .1rem .35rem !important; }
+.wbar { position: relative; overflow: visible; }
+.wbar > .mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--muted); border-radius: 1px; }

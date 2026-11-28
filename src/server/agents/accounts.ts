@@ -23,6 +23,18 @@ export function limitedUntil(a: RoleAssignment): Date | undefined {
   return until ? new Date(until) : undefined;
 }
 
+/** The fullest usage window of an account that has not reset yet (0 to 1 and beyond), or undefined if the tool reports none. */
+export function fullestWindow(a: RoleAssignment, now = new Date()): number | undefined {
+  const windows = Object.values(loadAccounts()[accountKey(a)]?.windows ?? {}).filter((w) => !w.resetsAt || new Date(w.resetsAt) > now);
+  return windows.length ? Math.max(...windows.map((w) => w.utilization)) : undefined;
+}
+
+/** When this account's allowance next resets, taking the latest-resetting window that is still open (normally the weekly one). */
+export function nextReset(a: RoleAssignment, now = new Date()): Date | undefined {
+  const times = Object.values(loadAccounts()[accountKey(a)]?.windows ?? {}).map((w) => (w.resetsAt ? new Date(w.resetsAt) : undefined)).filter((d): d is Date => d !== undefined && d > now);
+  return times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : undefined;
+}
+
 export function recordRun(a: RoleAssignment, seconds: number, usage?: Usage, limit?: LimitInfo): void {
   const all = loadAccounts();
   const acc = entry(all, a);

@@ -335,6 +335,8 @@ export interface Project {
   };
   security?: SecurityResult;
   gate?: Gate;
+  /** Set while the project is paused waiting for an account's usage limit to reset. */
+  waiting?: { until: string; reason: string };
   /** Approvals waiting behind the current one, when several tickets finished together. */
   pendingGates?: Gate[];
   runs: Run[];
@@ -424,6 +426,14 @@ export interface Settings {
   profiles: Profile[];
   /** Per role: accounts to switch to, in order, when the one above hits its usage limit. */
   fallbacks: Record<RoleId, RoleAssignment[]>;
+  /** Move to another interchangeable account once one has used this share of a usage window (0.5 to 1). */
+  switchThreshold: number;
+  /** Among interchangeable accounts, use first the one whose allowance resets soonest, since unused allowance is lost at the reset. */
+  preferSoonestReset: boolean;
+  /** When every account for a role is resting, wait for the earliest reset and carry on, instead of stopping. */
+  waitForReset: boolean;
+  /** The longest the harness will wait for a reset before stopping and asking. */
+  maxWaitHours: number;
   /** How long to avoid an account after a limit, when the tool does not say when it resets. */
   limitCooldownMinutes: number;
 }

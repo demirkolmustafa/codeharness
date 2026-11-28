@@ -24,7 +24,7 @@ const RESET_WHERE: Partial<Record<AgentId, string>> = {
 const windowName = (name: string) => name.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const level = (u: number) => (u >= 1 ? 'full' : u >= 0.8 ? 'high' : 'ok');
 
-function AccountCard({ account, index, now, onChanged }: { account: AccountState; index: number; now: number; onChanged: () => void }) {
+function AccountCard({ account, index, now, threshold, onChanged }: { account: AccountState; index: number; now: number; threshold: number; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const resting = until(account.limitedUntil, now);
@@ -51,14 +51,14 @@ function AccountCard({ account, index, now, onChanged }: { account: AccountState
       <div className="account-head">
         <span className="account-n">{index}</span>
         <strong>{account.label}</strong>
-        {resting ? <span className="pill bad">Limit reached</span> : account.runs === 0 && windows.length === 0 ? <span className="pill off">No data yet</span> : <span className="pill ok">Available</span>}
+        {resting ? <span className="pill bad">Limit reached</span> : windows.some(([, w]) => w.utilization >= threshold && (!w.resetsAt || new Date(w.resetsAt).getTime() > now)) ? <span className="pill sev-medium" title="Another interchangeable account will be used first, if there is one.">Near its limit</span> : account.runs === 0 && windows.length === 0 ? <span className="pill off">No data yet</span> : <span className="pill ok">Available</span>}
       </div>
 
       {windows.length === 0 && <p className="muted small">This tool has not reported a usage window{account.agent === 'claude' ? ' yet. Press "Check now" or run a project.' : '. Only Claude Code reports one at present.'}</p>}
       {windows.map(([name, w]) => (
         <div key={name} className="window">
           <div className="window-top"><span>{windowName(name)}</span><span className={`pct ${level(w.utilization)}`}>{Math.round(w.utilization * 100)}%</span></div>
-          <div className="wbar"><div className={level(w.utilization)} style={{ width: `${Math.min(100, w.utilization * 100)}%` }} /></div>
+          <div className="wbar"><div className={level(w.utilization)} style={{ width: `${Math.min(100, w.utilization * 100)}%` }} /><span className="mark" style={{ left: `${threshold * 100}%` }} title={`The harness switches account at ${Math.round(threshold * 100)}%`} /></div>
           <div className="muted small">{until(w.resetsAt, now) ? `resets ${until(w.resetsAt, now)}` : w.resetsAt ? 'reset time has passed; check again for current figures' : 'reset time not reported'}</div>
         </div>
       ))}
@@ -117,7 +117,7 @@ export function UsageView({ meta, onChanged }: { meta: Meta; onChanged: () => vo
             <span className="muted small">{accounts.length} account{accounts.length === 1 ? '' : 's'} · {accounts.filter((a) => until(a.limitedUntil, now)).length} resting</span>
           </div>
           <div className="account-grid">
-            {accounts.map((a, i) => <AccountCard key={a.key} account={a} index={i + 1} now={now} onChanged={onChanged} />)}
+            {accounts.map((a, i) => <AccountCard key={a.key} account={a} index={i + 1} now={now} threshold={meta.settings.switchThreshold} onChanged={onChanged} />)}
           </div>
         </section>
       ))}
