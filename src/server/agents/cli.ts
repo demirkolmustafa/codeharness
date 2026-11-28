@@ -1,5 +1,6 @@
 import type { AgentConfig, AgentId, AgentStatus } from '../../shared/types.ts';
-import type { AgentAdapter, AgentRunRequest, AgentRunResult } from './adapter.ts';
+import type { AgentAdapter, AgentRunRequest, AgentRunResult, LimitInfo } from './adapter.ts';
+import type { Usage } from '../../shared/types.ts';
 import { runProcess } from './process.ts';
 
 type CliAgentId = Exclude<AgentId, 'mock'>;
@@ -10,6 +11,68 @@ interface CliSpec {
   hint: string;
   /** Build the headless invocation. `pointer` is a one-line prompt that points at the instruction file. */
   build(pointer: string, model: string): { args: string[]; stdin?: string };
+  /** For tools with machine-readable output: turns it into a readable log, usage and limit data. */
+  parser?: () => OutputParser;
+}
+
+interface OutputParser {
+  feed(chunk: string): string;
+  usage?: Usage;
+  limit?: LimitInfo;
+}
+
+/**
+ * Claude Code's `stream-json` output is one JSON object per line. The field
+ * names used here were observed from Claude Code 2.1.332: `assistant` lines
+ * carry text and tool calls, `rate_limit_event` carries the usage window, and
+ * the final `result` line carries token counts and a cost figure.
+ */
+function claudeParser(): OutputParser {
+  let buffer = '';
+  const parser: OutputParser = {
+    feed(chunk) {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      let out = '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let event: any;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          out += `${line}\n`; // not JSON (for example an error message): show it as is
+          continue;
+        }
+        if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
+          for (const part of event.message.content) {
+            if (part.type === 'text' && part.text) out += `${part.text}\n`;
+            if (part.type === 'tool_use') out += `> ${part.name} ${JSON.stringify(part.input ?? {}).slice(0, 160)}\n`;
+          }
+        } else if (event.type === 'rate_limit_event' && event.rate_limit_info) {
+          const info = event.rate_limit_info;
+          const window = info.unifiedWindows?.[info.rateLimitType];
+          parser.limit = {
+            // Any status that is not an "allowed" variant is treated as a stop. Only "allowed" has been observed.
+            limited: typeof info.status === 'string' && !info.status.startsWith('allowed'),
+            utilization: typeof window?.utilization === 'number' ? window.utilization : undefined,
+            window: typeof info.rateLimitType === 'string' ? info.rateLimitType : undefined,
+            resetsAt: typeof info.resetsAt === 'number' ? new Date(info.resetsAt * 1000) : undefined,
+          };
+        } else if (event.type === 'result') {
+          const u = event.usage ?? {};
+          parser.usage = {
+            inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
+            outputTokens: u.output_tokens ?? 0,
+            costUsd: typeof event.total_cost_usd === 'number' ? event.total_cost_usd : undefined,
+          };
+          if (event.is_error && typeof event.result === 'string') out += `${event.result}\n`;
+        }
+      }
+      return out;
+    },
+  };
+  return parser;
 }
 
 // Flags below were checked against each tool's own --help output:
@@ -24,13 +87,15 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     build: (pointer, model) => ({
       args: [
         '-p',
-        '--output-format', 'text',
+        '--output-format', 'stream-json',
+        '--verbose',
         '--permission-mode', 'acceptEdits',
         '--allowedTools', 'Bash,Read,Edit,Write,Glob,Grep',
         ...(model ? ['--model', model] : []),
       ],
       stdin: pointer,
     }),
+    parser: claudeParser,
   },
   codex: {
     label: 'OpenAI Codex',
@@ -86,13 +151,16 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
         `Read the file ${req.promptFile} in the current directory and carry out the instructions in it completely. ` +
         `Work only inside the current directory. Do not ask questions; make reasonable choices and finish the task.`;
       const built = spec.build(pointer, req.model);
+      const parser = spec.parser?.();
       const res = await runProcess(command, [...built.args, ...config.extraArgs], {
         cwd: req.cwd,
         stdin: built.stdin,
         timeoutMs: req.timeoutMs,
-        onOutput: req.onOutput,
+        env: { ...process.env, ...req.env },
+        onOutput: parser ? (chunk) => { const text = parser.feed(chunk); if (text) req.onOutput(text); } : req.onOutput,
       });
-      return { exitCode: res.exitCode, timedOut: res.timedOut };
+      if (parser) { const rest = parser.feed('\n'); if (rest) req.onOutput(rest); }
+      return { exitCode: res.exitCode, timedOut: res.timedOut, usage: parser?.usage, limit: parser?.limit };
     },
   };
 }

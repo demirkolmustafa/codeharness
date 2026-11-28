@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Project, Settings } from '../../shared/types.ts';
+import type { AccountState, Project, Settings } from '../../shared/types.ts';
 
 // All harness state lives outside the project workspaces, so switching git
 // branches inside a workspace can never roll the harness state back.
@@ -75,4 +75,14 @@ export function loadStoredSettings(): Settings | undefined {
 
 export function saveSettings(settings: Settings): void {
   writeJsonAtomic(settingsFile(), settings);
+}
+
+const accountsFile = () => path.join(HOME, 'accounts.json');
+
+export function loadAccounts(): Record<string, AccountState> {
+  return readJson<Record<string, AccountState>>(accountsFile()) ?? {};
+}
+
+export function saveAccounts(accounts: Record<string, AccountState>): void {
+  writeJsonAtomic(accountsFile(), accounts);
 }

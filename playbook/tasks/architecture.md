@@ -1,6 +1,6 @@
 # Task: design the architecture
 
-Read `docs/brief.md`, `docs/spec.md` and `docs/glossary.md`.
+Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md` and `docs/glossary.md`.
 
 {{feedback}}
 
@@ -17,9 +17,9 @@ Produce:
 3. `.harness/checks.json`: the shell commands the harness will run after every ticket to verify the project. Shape:
 
 ```json
-{"install":"...","test":"...","lint":"...","typecheck":"..."}
+{"install":"...","test":"...","acceptance":"...","lint":"...","typecheck":"..."}
 ```
 
-Only `test` is required; omit keys that do not apply. Commands run from the project root and must exit non-zero on failure.
+`test` (unit tests) and `acceptance` (runs the tests in the `acceptance/` folder, which the tester will fill per ticket) are required; omit other keys that do not apply. Commands run from the project root and must exit non-zero on failure.
 
-You may also create the minimal project manifest the checks need (for example `package.json` or `pyproject.toml`). Do not write application code.
+Create the project manifest (for example `package.json` or `pyproject.toml`) and list in it **every dependency the design needs**. Later, any change to that file stops the work and goes to the product owner, so be complete now and keep the list short. Do not write application code. Do not change `docs/spec.md` or `docs/examples.json`.

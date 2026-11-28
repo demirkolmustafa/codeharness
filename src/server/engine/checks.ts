@@ -7,6 +7,7 @@ import { runProcess } from '../agents/process.ts';
 const ChecksSchema = z.object({
   install: z.string().min(1).optional(),
   test: z.string().min(1),
+  acceptance: z.string().min(1),
   lint: z.string().min(1).optional(),
   typecheck: z.string().min(1).optional(),
 });
@@ -26,7 +27,7 @@ export function loadChecks(cwd: string): Checks {
  */
 export async function runChecks(cwd: string, onOutput?: (chunk: string) => void): Promise<CheckResult[]> {
   const checks = loadChecks(cwd);
-  const order: (keyof Checks)[] = ['install', 'typecheck', 'lint', 'test'];
+  const order: (keyof Checks)[] = ['install', 'typecheck', 'lint', 'test', 'acceptance'];
   const results: CheckResult[] = [];
   for (const name of order) {
     const command = checks[name];
@@ -38,6 +39,13 @@ export async function runChecks(cwd: string, onOutput?: (chunk: string) => void)
     if (!ok && name === 'install') break; // nothing else can work without dependencies
   }
   return results;
+}
+
+/** Run only the acceptance tests. Used to confirm they fail before any code is written. */
+export async function runAcceptance(cwd: string): Promise<CheckResult> {
+  const command = loadChecks(cwd).acceptance;
+  const res = await runProcess('sh', ['-c', command], { cwd, timeoutMs: 15 * 60_000 });
+  return { name: 'acceptance', command, ok: res.exitCode === 0 && !res.timedOut, output: res.output.slice(-6000) };
 }
 
 export function describeFailures(results: CheckResult[]): string {

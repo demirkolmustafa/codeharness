@@ -9,8 +9,8 @@ import { createProject, decideGate, submitAnswers, whenSettled } from '../src/se
 
 const reload = (id: string) => loadProject(id) as Project;
 
-async function start(autonomy: Autonomy): Promise<Project> {
-  const p = await createProject({ name: `Demo ${autonomy}`, idea: 'A tool that greets people.', autonomy, demo: true });
+async function start(autonomy: Autonomy, flags = ''): Promise<Project> {
+  const p = await createProject({ name: `Demo ${autonomy}`, idea: `A tool that greets people. ${flags}`, autonomy, demo: true });
   await whenSettled(p.id);
   return reload(p.id);
 }
@@ -93,6 +93,80 @@ describe('pipeline with simulated agents', () => {
       p = reload(p.id);
     }
     expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'T2', 'security']);
+    expect(p.status).toBe('done');
+  });
+
+  it('defines done before code: three viewpoints, frozen examples, acceptance tests first, full traceability', async () => {
+    let p = await start('autonomous');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    const tasks = p.runs.map((r) => `${r.role}:${r.task}`);
+    expect(tasks.slice(2, 6)).toEqual(['analyst:spec_business', 'tester:spec_risk', 'architect:spec_feasibility', 'analyst:spec']);
+    expect(p.spec?.version).toBe(1);
+    expect(p.examples.map((e) => e.id)).toEqual(['E1', 'E2', 'E3']);
+    // the tester writes acceptance tests before the developer starts each ticket
+    expect(tasks.indexOf('tester:acceptance')).toBeLessThan(tasks.indexOf('implementer:implement'));
+    expect(p.tickets.flatMap((t) => t.examples).sort()).toEqual(['E1', 'E2', 'E3']);
+    expect(p.tickets.every((t) => !t.warnings?.length)).toBe(true); // acceptance tests failed first, as they should
+    expect(p.integration?.map((c) => `${c.name}:${c.ok}`)).toEqual(['test:true', 'acceptance:true']);
+    const record = fs.readFileSync(path.join(p.workspace, 'docs/delivery-record.md'), 'utf8');
+    for (const id of ['E1', 'E2', 'E3']) expect(record).toContain(`| ${id} `);
+  });
+
+  it('undoes a developer that rewrites the contract, the tests and the checks, even if it commits', async () => {
+    let p = await start('autonomous', '[demo:tamper]');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    const run = p.runs.find((r) => r.task === 'implement' && r.ticketId === 'T1')!;
+    expect(run.reverted?.sort()).toEqual(['.harness/checks.json', 'acceptance/greet.acceptance.test.js', 'docs/examples.json', 'src/unrelated.js']);
+    expect(JSON.parse(fs.readFileSync(path.join(p.workspace, 'docs/examples.json'), 'utf8')).examples).toHaveLength(3);
+    expect(fs.readFileSync(path.join(p.workspace, 'acceptance/greet.acceptance.test.js'), 'utf8')).toContain('E2 rejecting');
+    expect(fs.existsSync(path.join(p.workspace, 'src/unrelated.js'))).toBe(false);
+    expect(git(p.workspace, 'log', '--oneline')).not.toContain('sneaky');
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/delivery-record.md'), 'utf8')).toContain('tried to change files it was not allowed to');
+  });
+
+  it('hard stop: a specification change request reaches the owner even when autonomous, and approval amends the spec', async () => {
+    let p = await start('autonomous', '[demo:escalate]');
+    p = await answer(p.id);
+    expect(p.status).toBe('awaiting_approval');
+    expect(p.gate?.escalation?.kind).toBe('spec_change');
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done');
+    expect(p.spec?.version).toBe(2);
+    expect(p.examples.map((e) => e.id)).toContain('E4');
+    expect(p.runs.filter((r) => r.task === 'acceptance' && r.ticketId === 'T1').length).toBe(2); // rewritten against version 2
+  });
+
+  it('hard stop: a declined request sends the developer back without changing the spec', async () => {
+    let p = await start('autonomous', '[demo:escalate]');
+    p = await answer(p.id);
+    await expect(decideGate(p.id, 'changes', '')).rejects.toThrow();
+    await decideGate(p.id, 'changes', 'Keep the examples as they are.');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.status).toBe('done');
+    expect(p.spec?.version).toBe(1);
+  });
+
+  it('hard stops: sensitive tickets, dependency changes and serious security findings stop an autonomous run', async () => {
+    let p = await start('autonomous', '[demo:sensitive] [demo:dependency] [demo:insecure]');
+    p = await answer(p.id);
+    expect(p.gate?.ticketId).toBe('T2'); // T1 merged on its own
+    expect(p.gate?.reasons?.join(' ')).toMatch(/sensitive area/);
+    expect(p.gate?.reasons?.join(' ')).toMatch(/dependency file: package\.json/);
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.gate?.stage).toBe('security');
+    expect(p.security?.verdict).toBe('fail');
+    await decideGate(p.id, 'changes', 'Fix the high finding.');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.security?.verdict).toBe('pass');
     expect(p.status).toBe('done');
   });
 });

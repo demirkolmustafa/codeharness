@@ -1,13 +1,14 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Autonomy, Project, SecurityFinding, StageId, Ticket } from '../../shared/types.ts';
+import type { Autonomy, Escalation, Example, Project, SecurityFinding, StageId, Ticket } from '../../shared/types.ts';
 import { getSettings } from '../agents/registry.ts';
 import { isValidId, loadProject, WORKSPACES_DIR } from '../core/store.ts';
-import { describeFailures, loadChecks, runChecks } from './checks.ts';
-import { checkoutBranch, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain } from './git.ts';
-import { persist, runAgent, runAgentForJson } from './runner.ts';
+import { describeFailures, loadChecks, runAcceptance, runChecks } from './checks.ts';
+import { changedFilesFromMain, checkoutBranch, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainIntoCurrent } from './git.ts';
+import { ESCALATION_FILE, persist, runAgent, runAgentForJson, SPEC_FILES } from './runner.ts';
 import { runScanners } from '../security/scan.ts';
 
 // ---------- output contracts the agents must satisfy ----------
@@ -27,20 +28,61 @@ const QuestionsSchema = z.object({
     .max(10),
 });
 
-const TicketsSchema = z.object({
-  tickets: z
+const ExamplesSchema = z.object({
+  examples: z
     .array(
       z.object({
-        id: z.string().regex(/^[A-Za-z0-9-]{1,12}$/),
+        id: z.string().regex(/^E[0-9]{1,3}$/),
+        story: z.string().default(''),
         title: z.string().min(1),
-        description: z.string().default(''),
-        acceptance: z.array(z.string()).default([]),
-        dependsOn: z.array(z.string()).default([]),
-        module: z.string().optional(),
+        given: z.string().min(1),
+        when: z.string().min(1),
+        then: z.string().min(1),
       }),
     )
     .min(1)
-    .max(60),
+    .max(80),
+});
+
+const SafePath = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine((p) => !p.startsWith('/') && !p.includes('..') && !p.startsWith('.harness') && !p.startsWith('.git'), 'must be a relative path inside the project');
+
+/** Tickets must together cover every approved example: nothing specified may be left unplanned. */
+const ticketsSchema = (exampleIds: string[]) =>
+  z
+    .object({
+      tickets: z
+        .array(
+          z.object({
+            id: z.string().regex(/^[A-Za-z0-9-]{1,12}$/),
+            title: z.string().min(1),
+            description: z.string().default(''),
+            acceptance: z.array(z.string()).default([]),
+            dependsOn: z.array(z.string()).default([]),
+            module: z.string().optional(),
+            examples: z.array(z.string()).default([]),
+            allowedPaths: z.array(SafePath).min(1).max(30),
+            sensitive: z.boolean().default(false),
+          }),
+        )
+        .min(1)
+        .max(60),
+    })
+    .superRefine((value, ctx) => {
+      const covered = new Set(value.tickets.flatMap((t) => t.examples));
+      const missing = exampleIds.filter((id) => !covered.has(id));
+      const unknown = [...covered].filter((id) => !exampleIds.includes(id));
+      if (missing.length) ctx.addIssue({ code: 'custom', message: `These examples are not covered by any ticket: ${missing.join(', ')}` });
+      if (unknown.length) ctx.addIssue({ code: 'custom', message: `These example ids do not exist in the specification: ${unknown.join(', ')}` });
+    });
+
+const EscalationSchema = z.object({
+  kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked']),
+  reason: z.string().min(1).max(4000),
+  proposal: z.string().max(4000).default(''),
 });
 
 const ReviewSchema = z.object({
@@ -86,6 +128,7 @@ export async function createProject(input: { name: string; idea: string; autonom
     status: 'idle',
     questions: [],
     feedback: {},
+    examples: [],
     tickets: [],
     runs: [],
   };
@@ -151,9 +194,23 @@ function finishStage(project: Project, stage: Exclude<StageId, 'build' | 'done'>
 }
 
 function advance(project: Project): void {
+  if (project.stage === 'spec') project.spec = { version: 1, hash: specHash(project.workspace) }; // the contract is now frozen
   project.gate = undefined;
   project.stage = nextStage(project.stage);
-  project.status = project.stage === 'done' ? 'done' : 'idle';
+  project.status = 'idle';
+}
+
+/** Fingerprint of the approved specification files. */
+function specHash(ws: string): string {
+  const hash = createHash('sha256');
+  for (const rel of ['docs/spec.md', 'docs/examples.json']) hash.update(fs.existsSync(path.join(ws, rel)) ? fs.readFileSync(path.join(ws, rel)) : '');
+  return hash.digest('hex');
+}
+
+function assertSpecIntact(project: Project): void {
+  if (project.spec && specHash(project.workspace) !== project.spec.hash) {
+    throw new Error('The approved specification files were changed outside the approval process. Restore docs/spec.md and docs/examples.json from git, then retry.');
+  }
 }
 
 export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string): Promise<Project> {
@@ -162,7 +219,18 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
   if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
   const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
   project.gate = undefined;
-  if (decision === 'approve') {
+  if (gate.escalation && ticket) {
+    const esc = gate.escalation;
+    if (decision === 'approve') {
+      if (esc.kind === 'spec_change') project.pendingAmendment = { ticketId: ticket.id, proposal: `${esc.reason}\n\n${esc.proposal}` };
+      ticket.feedback = `You raised this with the product owner: "${esc.reason}". They APPROVED it${esc.kind === 'spec_change' ? ' and the specification and acceptance tests have been updated; read them again' : ''}. Proposal that was approved: ${esc.proposal}`;
+    } else {
+      if (!feedback.trim()) throw new Error('Please say why, so the team knows how to proceed.');
+      ticket.feedback = `You raised this with the product owner: "${esc.reason}". They DECLINED it. Their answer: ${feedback}\n\nComplete the ticket within the existing specification and dependencies.`;
+    }
+    ticket.status = 'todo';
+    project.status = 'idle';
+  } else if (decision === 'approve') {
     if (ticket) {
       await mergeTicket(project, ticket);
       project.status = 'idle';
@@ -225,6 +293,7 @@ const feedbackBlock = (text?: string) =>
 
 async function step(project: Project): Promise<void> {
   const ws = project.workspace;
+  assertSpecIntact(project);
   switch (project.stage) {
     case 'discover': {
       await checkoutMain(ws);
@@ -243,10 +312,19 @@ async function step(project: Project): Promise<void> {
     }
     case 'spec': {
       await checkoutMain(ws);
-      await runAgent(project, { role: 'analyst', task: 'spec', vars: { feedback: feedbackBlock(project.feedback.spec) } });
+      if (!project.feedback.spec) {
+        // Three viewpoints, written separately, so one agent's blind spots are not the specification's.
+        await runAgent(project, { role: 'analyst', task: 'spec_business', outputFile: '.harness/tmp/spec-business.md' });
+        requireFile(ws, '.harness/tmp/spec-business.md', 'analyst');
+        await runAgent(project, { role: 'tester', task: 'spec_risk', outputFile: '.harness/tmp/spec-risk.md' });
+        await runAgent(project, { role: 'architect', task: 'spec_feasibility', outputFile: '.harness/tmp/spec-feasibility.md' });
+      }
+      const out = await runAgentForJson(project, { role: 'analyst', task: 'spec', outputFile: 'docs/examples.json', vars: { feedback: feedbackBlock(project.feedback.spec) } }, ExamplesSchema);
       requireFile(ws, 'docs/spec.md', 'analyst');
-      await commitAll(ws, 'docs: specification');
-      finishStage(project, 'spec', { title: 'Specification', summary: 'This is the contract for the first version. Anything not listed here will not be built.', artifacts: ['docs/spec.md'] });
+      project.examples = out.examples;
+      writeExamplesDoc(ws, project.examples, 1);
+      await commitAll(ws, 'docs: specification and key examples');
+      finishStage(project, 'spec', { title: 'Specification', summary: `This is the contract for the first version: ${project.examples.length} concrete examples of correct behaviour. Anything not listed will not be built. After you approve, the examples are frozen: agents cannot change them, and any request to do so comes back to you.`, artifacts: ['docs/spec-examples.md', 'docs/spec.md'] });
       return;
     }
     case 'architecture': {
@@ -260,62 +338,153 @@ async function step(project: Project): Promise<void> {
     }
     case 'plan': {
       await checkoutMain(ws);
-      const out = await runAgentForJson(project, { role: 'planner', task: 'plan', outputFile: '.harness/tmp/tickets.json', vars: { feedback: feedbackBlock(project.feedback.plan) } }, TicketsSchema);
+      const out = await runAgentForJson(project, { role: 'planner', task: 'plan', outputFile: '.harness/tmp/tickets.json', vars: { feedback: feedbackBlock(project.feedback.plan), examples: examplesText(project.examples) } }, ticketsSchema(project.examples.map((e) => e.id)));
       const ids = new Set(out.tickets.map((t) => t.id));
-      project.tickets = out.tickets.map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => ids.has(d) && d !== t.id), status: 'todo', attempts: 0 }));
-      const list = project.tickets.map((t) => `- **${t.id}** ${t.title}${t.dependsOn.length ? ` (after ${t.dependsOn.join(', ')})` : ''}`).join('\n');
-      finishStage(project, 'plan', { title: 'Ticket plan', summary: `The work was cut into ${project.tickets.length} tickets:\n\n${list}`, artifacts: [] });
+      project.tickets = out.tickets.map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => ids.has(d) && d !== t.id), sensitive: t.sensitive || looksSensitive(t), status: 'todo', attempts: 0 }));
+      const list = project.tickets.map((t) => `- **${t.id}** ${t.title} — examples ${t.examples.join(', ') || 'none'}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}${t.sensitive ? ' — **sensitive**' : ''}`).join('\n');
+      finishStage(project, 'plan', { title: 'Ticket plan', summary: `The work was cut into ${project.tickets.length} tickets. Every approved example is assigned to a ticket.\n\n${list}`, artifacts: [] });
       return;
     }
     case 'build': {
+      if (project.pendingAmendment) await amendSpec(project);
       const ticket = project.tickets.find((t) => t.status === 'todo' && t.dependsOn.every((d) => project.tickets.find((x) => x.id === d)?.status === 'done'));
       if (ticket) return buildTicket(project, ticket);
-      if (project.tickets.every((t) => t.status === 'done')) return advance(project);
-      throw new Error('Some tickets can never start because the tickets they depend on are not finished. Check the ticket plan.');
+      if (!project.tickets.every((t) => t.status === 'done')) throw new Error('Some tickets can never start because the tickets they depend on are not finished. Check the ticket plan.');
+      // Evidence about the integrated result, not about each ticket in isolation.
+      await checkoutMain(ws);
+      project.integration = await runChecks(ws);
+      persist(project);
+      if (project.integration.some((c) => !c.ok)) throw new Error(`All tickets are merged, but the checks fail on the combined result:\n\n${describeFailures(project.integration).slice(0, 1500)}`);
+      return advance(project);
     }
     case 'security':
       return securityStage(project);
     case 'done':
+      await checkoutMain(ws);
+      writeDeliveryRecord(project);
+      await commitAll(ws, 'docs: delivery record');
       project.status = 'done';
       return;
   }
 }
 
-const ticketVars = (t: Ticket) => ({
+const SENSITIVE_RE = /\b(auth\w*|login|log-?in|sign-?in|password|credential|permission|role-based|access control|session|token|payment|billing|checkout|invoice|card|personal data|pii|gdpr|email address|phone number)\b/i;
+const looksSensitive = (t: { title: string; description: string; allowedPaths: string[] }) => SENSITIVE_RE.test(`${t.title} ${t.description} ${t.allowedPaths.join(' ')}`);
+
+const MANIFESTS = new Set(['package.json', 'requirements.txt', 'pyproject.toml', 'Pipfile', 'go.mod', 'Cargo.toml', 'Gemfile', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'Podfile', 'pubspec.yaml', 'composer.json', 'Package.swift']);
+
+const examplesText = (examples: Example[]) => examples.map((e) => `- **${e.id}** ${e.title}\n  - Given ${e.given}\n  - When ${e.when}\n  - Then ${e.then}`).join('\n');
+
+/** The readable form of the examples is generated, so it can never drift from the JSON the tests are traced to. */
+function writeExamplesDoc(ws: string, examples: Example[], version: number): void {
+  const rows = examples.map((e) => `| ${e.id} | ${cell(e.title)} | ${cell(e.given)} | ${cell(e.when)} | ${cell(e.then)} |`).join('\n');
+  fs.writeFileSync(path.join(ws, 'docs/spec-examples.md'), `# Key examples (specification version ${version})\n\nEach row is one concrete case the finished product must handle exactly as written. Acceptance tests are written from these rows.\n\n| Id | Example | Given | When | Then |\n|---|---|---|---|---|\n${rows}\n`);
+}
+const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+/** Apply a specification change the product owner approved, then bring the affected ticket up to date. */
+async function amendSpec(project: Project): Promise<void> {
+  const ws = project.workspace;
+  const { ticketId, proposal } = project.pendingAmendment!;
+  await checkoutMain(ws);
+  const out = await runAgentForJson(project, { role: 'analyst', task: 'spec_amend', outputFile: 'docs/examples.json', vars: { proposal } }, ExamplesSchema);
+  const version = (project.spec?.version ?? 1) + 1;
+  project.examples = out.examples;
+  writeExamplesDoc(ws, project.examples, version);
+  await commitAll(ws, `docs: specification version ${version}`);
+  project.spec = { version, hash: specHash(ws) };
+  project.pendingAmendment = undefined;
+  const ticket = project.tickets.find((t) => t.id === ticketId);
+  if (ticket) {
+    const known = new Set(project.examples.map((e) => e.id));
+    ticket.examples = ticket.examples.filter((id) => known.has(id));
+    ticket.acceptanceWritten = false; // the tests must be rewritten against the new version
+    await checkoutBranch(ws, `ticket/${ticket.id.toLowerCase()}`);
+    await mergeMainIntoCurrent(ws);
+  }
+  persist(project);
+}
+
+function readEscalation(ws: string): Escalation | undefined {
+  const file = path.join(ws, ESCALATION_FILE);
+  if (!fs.existsSync(file)) return undefined;
+  try {
+    const parsed = EscalationSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')));
+    return parsed.success ? parsed.data : { kind: 'blocked', reason: 'The agent asked for a decision but its request could not be read.', proposal: fs.readFileSync(file, 'utf8').slice(0, 2000) };
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}
+
+const ESCALATION_TITLE: Record<Escalation['kind'], string> = {
+  spec_change: 'wants to change the specification',
+  new_dependency: 'wants to add a dependency',
+  new_service: 'wants to use an external service',
+  blocked: 'needs a decision',
+};
+
+const ticketVars = (t: Ticket, examples: Example[]) => ({
   ticketId: t.id,
   ticketTitle: t.title,
   ticketDescription: t.description,
-  ticketAcceptance: t.acceptance.map((a) => `- ${a}`).join('\n') || '- (none listed)',
+  ticketAcceptance: t.acceptance.map((a) => `- ${a}`).join('\n') || '- (see the examples)',
+  ticketExamples: examplesText(examples.filter((e) => t.examples.includes(e.id))) || '- (this ticket has no examples of its own)',
+  ticketPaths: t.allowedPaths.map((p) => `- \`${p}\``).join('\n'),
 });
 
 async function buildTicket(project: Project, ticket: Ticket): Promise<void> {
   const ws = project.workspace;
   const max = getSettings().maxFixAttempts;
+  const vars = ticketVars(ticket, project.examples);
   ticket.status = 'in_progress';
   persist(project);
   await checkoutMain(ws);
   await checkoutBranch(ws, `ticket/${ticket.id.toLowerCase()}`);
 
-  let problem = ticket.feedback ? `The product owner asked for changes:\n\n${ticket.feedback}` : undefined;
+  // Acceptance tests come first and from a different agent than the developer,
+  // so "done" is defined by someone who does not have to make it pass.
+  if (!ticket.acceptanceWritten && ticket.examples.length > 0) {
+    await runAgent(project, { role: 'tester', task: 'acceptance', ticket, vars });
+    await commitAll(ws, `${ticket.id}: acceptance tests`);
+    ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('Acceptance tests passed before'));
+    if ((await runAcceptance(ws)).ok && ticket.attempts === 0) {
+      ticket.warnings.push('Acceptance tests passed before any code was written. They may not really test the behaviour; look at them before trusting this ticket.');
+    }
+    ticket.acceptanceWritten = true;
+    persist(project);
+  }
+
+  let problem = ticket.feedback;
   if (!problem && ticket.attempts > 0) problem = 'The previous attempt did not finish. Inspect the current state of the code and complete the ticket.';
   ticket.feedback = undefined;
 
   let accepted = false;
   for (let i = 0; i < max && !accepted; i++) {
     ticket.attempts++;
-    await runAgent(project, { role: 'implementer', task: problem ? 'fix' : 'implement', ticket, vars: { ...ticketVars(ticket), problem: problem ?? '' } });
+    const run = await runAgent(project, { role: 'implementer', task: problem ? 'fix' : 'implement', ticket, vars: { ...vars, problem: problem ?? '' } });
+
+    const escalation = readEscalation(ws);
+    if (escalation) {
+      await commitAll(ws, `${ticket.id}: work in progress`);
+      ticket.status = 'awaiting_approval';
+      project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: the developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation };
+      project.status = 'awaiting_approval';
+      return;
+    }
+
     await commitAll(ws, `${ticket.id}: ${ticket.title}`);
+    const outOfBounds = run.reverted?.length ? `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.` : '';
     if (!(await hasDiffFromMain(ws))) {
-      problem = 'No changes were made to the code. Implement the ticket.';
+      problem = `No changes were made to the code. Implement the ticket.${outOfBounds}`;
       continue;
     }
     ticket.checks = await runChecks(ws);
     persist(project);
     if (ticket.checks.some((c) => !c.ok)) {
-      problem = describeFailures(ticket.checks);
+      problem = describeFailures(ticket.checks) + outOfBounds;
       continue;
     }
-    ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars: ticketVars(ticket) }, ReviewSchema);
+    ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
     const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');
     if (ticket.review.verdict === 'changes' && serious.length > 0) {
       problem = `The code reviewer requested changes:\n\n${serious.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n')}`;
@@ -328,9 +497,16 @@ async function buildTicket(project: Project, ticket: Ticket): Promise<void> {
     ticket.status = 'blocked';
     throw new Error(`Ticket ${ticket.id} was not accepted after ${max} attempts. Last problem:\n\n${(problem ?? '').slice(0, 1500)}`);
   }
-  if (gateRequired(project.autonomy, 'ticket')) {
+
+  // Hard stops: these need the product owner whatever the autonomy level.
+  const reasons: string[] = [];
+  if (ticket.sensitive) reasons.push('This ticket touches a sensitive area (login, permissions, payments or personal data).');
+  const manifests = (await changedFilesFromMain(ws)).filter((f) => MANIFESTS.has(path.basename(f)));
+  if (manifests.length) reasons.push(`This ticket changed a dependency file: ${manifests.join(', ')}. Check that nothing was added that you did not agree to.`);
+
+  if (reasons.length > 0 || gateRequired(project.autonomy, 'ticket')) {
     ticket.status = 'awaiting_approval';
-    project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: ${ticket.title}`, summary: `Checks passed and the reviewer's verdict is "${ticket.review?.verdict}". ${ticket.review?.summary ?? ''}\n\nApproving merges this ticket into the main branch.`, artifacts: [] };
+    project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: ${ticket.title}`, summary: `Checks passed and the reviewer's verdict is "${ticket.review?.verdict}". ${ticket.review?.summary ?? ''}\n\nApproving merges this ticket into the main branch.`, artifacts: [], reasons: reasons.length ? reasons : undefined };
     project.status = 'awaiting_approval';
   } else {
     await mergeTicket(project, ticket);
@@ -344,33 +520,60 @@ async function mergeTicket(project: Project, ticket: Ticket): Promise<void> {
 
 async function securityStage(project: Project): Promise<void> {
   const ws = project.workspace;
-  const max = getSettings().maxFixAttempts;
-  const gated = gateRequired(project.autonomy, 'security');
   await checkoutMain(ws);
-  let problem = project.feedback.security ? `The product owner asked for these to be fixed:\n\n${project.feedback.security}` : undefined;
-
-  for (let attempt = 0; ; attempt++) {
-    if (problem) {
-      await runAgent(project, { role: 'implementer', task: 'security_fix', vars: { problem } });
-      await commitAll(ws, 'fix: address security findings');
-      const checks = await runChecks(ws);
-      if (checks.some((c) => !c.ok)) throw new Error(`The security fix broke the project's checks:\n\n${describeFailures(checks).slice(0, 1500)}`);
-    }
-    const scan = await runScanners(ws);
-    const scannerResults = [...scan.notes.map((n) => `- ${n}`), ...scan.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`), scan.findings.length === 0 ? '- Scanners reported no findings.' : ''].join('\n');
-    const audit = await runAgentForJson(project, { role: 'security', task: 'security', outputFile: '.harness/tmp/security.json', vars: { scannerResults } }, SecuritySchema);
-    const findings: SecurityFinding[] = [...scan.findings, ...audit.findings.map((f) => ({ ...f, source: 'agent' as const }))];
-    const failing = findings.some((f) => f.severity === 'critical' || f.severity === 'high');
-    project.security = { verdict: failing ? 'fail' : 'pass', summary: `${audit.summary}\n\n${scan.notes.join(' ')}`, findings };
-    await commitAll(ws, 'docs: security report');
-    persist(project);
-    if (!failing || gated) break;
-    if (attempt >= max) throw new Error(`Security findings of high severity remain after ${max} fix attempts. See the security report.`);
-    problem = findings.filter((f) => f.severity === 'critical' || f.severity === 'high').map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'}): ${f.recommendation ?? ''}`).join('\n');
+  if (project.feedback.security) {
+    await runAgent(project, { role: 'implementer', task: 'security_fix', vars: { problem: `The product owner asked for these to be fixed:\n\n${project.feedback.security}` } });
+    await commitAll(ws, 'fix: address security findings');
+    const checks = await runChecks(ws);
+    if (checks.some((c) => !c.ok)) throw new Error(`The security fix broke the project's checks:\n\n${describeFailures(checks).slice(0, 1500)}`);
   }
+  const scan = await runScanners(ws);
+  const scannerResults = [...scan.notes.map((n) => `- ${n}`), ...scan.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`), scan.findings.length === 0 ? '- Scanners reported no findings.' : ''].join('\n');
+  const audit = await runAgentForJson(project, { role: 'security', task: 'security', outputFile: '.harness/tmp/security.json', vars: { scannerResults } }, SecuritySchema);
+  const findings: SecurityFinding[] = [...scan.findings, ...audit.findings.map((f) => ({ ...f, source: 'agent' as const }))];
+  const failing = findings.some((f) => f.severity === 'critical' || f.severity === 'high');
+  project.security = { verdict: failing ? 'fail' : 'pass', summary: `${audit.summary}\n\n${scan.notes.join(' ')}`, findings };
+  await commitAll(ws, 'docs: security report');
+  delete project.feedback.security;
 
-  const s = project.security!;
-  finishStage(project, 'security', { title: `Security report: ${s.verdict.toUpperCase()}`, summary: `${s.summary}\n\n${s.findings.length} finding(s). ${s.verdict === 'fail' ? 'High-severity findings remain. Use "Request changes" to have them fixed, or approve to accept the risk.' : ''}`, artifacts: existing(ws, ['docs/security-report.md']) });
+  const gate = { title: `Security report: ${failing ? 'FAIL' : 'PASS'}`, summary: `${project.security.summary}\n\n${findings.length} finding(s).${failing ? ' Use "Request changes" to have them fixed, or approve to accept the risk.' : ''}`, artifacts: existing(ws, ['docs/security-report.md']) };
+  if (failing) {
+    // Hard stop: a serious finding is never waved through automatically.
+    project.gate = { stage: 'security', ...gate, reasons: ['The security audit found a critical or high severity problem.'] };
+    project.status = 'awaiting_approval';
+  } else {
+    finishStage(project, 'security', gate);
+  }
+}
+
+/** A generated record tracing every approved example to the ticket, checks and review that delivered it. No agent writes this. */
+function writeDeliveryRecord(project: Project): void {
+  const lines = [
+    `# Delivery record: ${project.name}`,
+    '',
+    `Specification version ${project.spec?.version ?? 1}. Security verdict: ${project.security?.verdict ?? 'not run'}.`,
+    '',
+    '## Examples and the tickets that delivered them',
+    '',
+    '| Example | Ticket | Attempts | Checks | Review |',
+    '|---|---|---|---|---|',
+    ...project.examples.map((e) => {
+      const t = project.tickets.find((x) => x.examples.includes(e.id));
+      const checks = t?.checks?.map((c) => `${c.name}: ${c.ok ? 'passed' : 'FAILED'}`).join(', ') ?? 'n/a';
+      return `| ${e.id} ${cell(e.title)} | ${t?.id ?? 'NONE'} | ${t?.attempts ?? '-'} | ${checks} | ${t?.review?.verdict ?? 'n/a'} |`;
+    }),
+    '',
+    '## Checks on the combined result',
+    '',
+    ...(project.integration ?? []).map((c) => `- \`${c.command}\`: ${c.ok ? 'passed' : 'FAILED'}`),
+    '',
+    '## Warnings',
+    '',
+    ...(project.tickets.flatMap((t) => (t.warnings ?? []).map((w) => `- ${t.id}: ${w}`)).concat(project.runs.filter((r) => r.reverted?.length).map((r) => `- ${r.role} (${r.task}${r.ticketId ? ` ${r.ticketId}` : ''}) tried to change files it was not allowed to: ${r.reverted!.join(', ')}`))),
+    '',
+  ];
+  fs.mkdirSync(path.join(project.workspace, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(project.workspace, 'docs/delivery-record.md'), lines.join('\n'));
 }
 
 // ---------- small file helpers ----------

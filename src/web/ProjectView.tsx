@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { AUTONOMY_INFO, ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
-import { AUTONOMY_LEVELS, STAGES, type Autonomy, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
+import { AUTONOMY_LEVELS, STAGES, type Autonomy, type Example, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
 import { api, onServerEvent, type ProjectDetail } from './api.ts';
 import { STATUS_LABEL, TICKET_LABEL } from './labels.ts';
 
@@ -30,7 +30,7 @@ export function ProjectView({ id }: { id: string }) {
     <div className="page">
       <header className="project-head">
         <div>
-          <h1>{project.name}{project.demo && <span className="pill off">demo</span>}</h1>
+          <h1>{project.name}{project.demo && <span className="pill off">demo</span>}{project.spec && <span className="pill ok" title="The approved examples are frozen. Agents cannot change them.">spec v{project.spec.version} frozen</span>}</h1>
           <p className="muted small">Folder: <code>{project.workspace}</code></p>
         </div>
         <label className="field inline">
@@ -75,7 +75,7 @@ export function ProjectView({ id }: { id: string }) {
         ))}
       </div>
       {tab === 'documents' && <Documents id={id} docs={docs} />}
-      {tab === 'tickets' && <Tickets tickets={project.tickets} />}
+      {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} />}
       {tab === 'activity' && <Activity id={id} runs={project.runs} />}
     </div>
   );
@@ -148,8 +148,14 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
   return (
     <div>
       <h3>{gate.title}</h3>
+      {gate.reasons && gate.reasons.length > 0 && (
+        <div className="banner warn">
+          <strong>This always needs you, at any autonomy level:</strong>
+          <ul>{gate.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+        </div>
+      )}
       <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
-      {ticket && <TicketDetail ticket={ticket} />}
+      {ticket && <TicketDetail ticket={ticket} examples={project.examples} />}
       {gate.stage === 'security' && project.security && project.security.findings.length > 0 && (
         <ul className="findings">
           {project.security.findings.map((f, i) => (
@@ -160,14 +166,14 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
       {gate.artifacts.map((path) => <ArtifactView key={path} id={project.id} path={path} />)}
       {asking && (
         <label className="field">
-          <span>What should change?</span>
-          <textarea rows={3} autoFocus value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="Describe it in plain words. The team will redo this step with your feedback." />
+          <span>{gate.escalation ? 'How should the team proceed instead?' : 'What should change?'}</span>
+          <textarea rows={3} autoFocus value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder={gate.escalation ? 'For example: keep the specification as it is and handle that case with an error.' : 'Describe it in plain words. The team will redo this step with your feedback.'} />
         </label>
       )}
       <div className="actions">
-        {!asking && <button className="btn primary" onClick={() => onDecide('approve', '')}>Approve and continue</button>}
-        {!asking && <button className="btn" onClick={() => setAsking(true)}>Request changes</button>}
-        {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>Send feedback</button>}
+        {!asking && <button className="btn primary" onClick={() => onDecide('approve', '')}>{gate.escalation ? 'Approve the request' : 'Approve and continue'}</button>}
+        {!asking && <button className="btn" onClick={() => setAsking(true)}>{gate.escalation ? 'Decline' : 'Request changes'}</button>}
+        {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>{gate.escalation ? 'Decline with this answer' : 'Send feedback'}</button>}
         {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
       </div>
     </div>
@@ -205,7 +211,7 @@ function Documents({ id, docs }: { id: string; docs: string[] }) {
 
 const COLUMNS: TicketStatus[] = ['todo', 'in_progress', 'awaiting_approval', 'done', 'blocked'];
 
-function Tickets({ tickets }: { tickets: Ticket[] }) {
+function Tickets({ tickets, examples }: { tickets: Ticket[]; examples: Example[] }) {
   if (tickets.length === 0) return <p className="muted">Tickets appear here after the planning stage.</p>;
   return (
     <div className="board">
@@ -214,8 +220,8 @@ function Tickets({ tickets }: { tickets: Ticket[] }) {
           <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
           {tickets.filter((t) => t.status === col).map((t) => (
             <details key={t.id} className="ticket">
-              <summary><strong>{t.id}</strong> {t.title}</summary>
-              <TicketDetail ticket={t} />
+              <summary><strong>{t.id}</strong> {t.title} {t.sensitive && <span className="pill sev-medium">sensitive</span>}</summary>
+              <TicketDetail ticket={t} examples={examples} />
             </details>
           ))}
         </div>
@@ -224,11 +230,16 @@ function Tickets({ tickets }: { tickets: Ticket[] }) {
   );
 }
 
-function TicketDetail({ ticket }: { ticket: Ticket }) {
+function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[] }) {
+  const mine = examples.filter((e) => ticket.examples.includes(e.id));
   return (
     <div className="ticket-detail">
       <p>{ticket.description}</p>
-      {ticket.acceptance.length > 0 && <ul>{ticket.acceptance.map((a) => <li key={a}>{a}</li>)}</ul>}
+      {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
+      {mine.length > 0 && (
+        <ul>{mine.map((e) => <li key={e.id}><strong>{e.id}</strong> {e.title}: given {e.given}, when {e.when}, then {e.then}.</li>)}</ul>
+      )}
+      {ticket.allowedPaths.length > 0 && <p className="muted small">May change: {ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</p>}
       {ticket.dependsOn.length > 0 && <p className="muted small">Depends on: {ticket.dependsOn.join(', ')}</p>}
       {ticket.checks && (
         <p>{ticket.checks.map((c) => <span key={c.name} className={`pill ${c.ok ? 'ok' : 'bad'}`} title={c.command}>{c.name}: {c.ok ? 'passed' : 'failed'}</span>)}</p>
@@ -249,7 +260,7 @@ function Activity({ id, runs }: { id: string; runs: Run[] }) {
   if (runs.length === 0) return <p className="muted">Every agent run is listed here with its full log.</p>;
   return (
     <table className="table">
-      <thead><tr><th>When</th><th>Role</th><th>Task</th><th>Agent</th><th>Result</th><th /></tr></thead>
+      <thead><tr><th>When</th><th>Role</th><th>Task</th><th>Agent</th><th>Time</th><th>Tokens</th><th>Result</th><th /></tr></thead>
       <tbody>
         {[...runs].reverse().map((r) => (
           <FragmentRow key={r.id} run={r} id={id} open={open === r.id} toggle={() => setOpen(open === r.id ? undefined : r.id)} />
@@ -266,11 +277,13 @@ function FragmentRow({ run, id, open, toggle }: { run: Run; id: string; open: bo
         <td>{new Date(run.startedAt).toLocaleTimeString()}</td>
         <td>{ROLE_INFO[run.role].title}</td>
         <td>{run.task}{run.ticketId ? ` (${run.ticketId})` : ''}</td>
-        <td>{run.agent}{run.model ? ` · ${run.model}` : ''}</td>
+        <td>{run.agent}{run.profile ? ` (${run.profile})` : ''}{run.model ? ` · ${run.model}` : ''}</td>
+        <td>{run.endedAt ? `${Math.round((new Date(run.endedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)}s` : '…'}</td>
+        <td>{run.usage ? `${((run.usage.inputTokens ?? 0) + (run.usage.outputTokens ?? 0)).toLocaleString()}` : <span className="muted">n/a</span>}</td>
         <td><span className={`pill ${run.status === 'ok' ? 'ok' : run.status === 'error' ? 'bad' : 'off'}`}>{run.status}</span> {run.note && <span className="muted small">{run.note}</span>}</td>
         <td><button className="btn small" onClick={toggle}>{open ? 'Hide log' : 'Log'}</button></td>
       </tr>
-      {open && <tr><td colSpan={6}><LogView id={id} runId={run.id} live={run.status === 'running'} /></td></tr>}
+      {open && <tr><td colSpan={8}><LogView id={id} runId={run.id} live={run.status === 'running'} /></td></tr>}
     </>
   );
 }

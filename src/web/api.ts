@@ -1,4 +1,4 @@
-import type { Autonomy, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
+import type { AccountState, Autonomy, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -20,6 +20,7 @@ export interface ProjectDetail {
 export const api = {
   meta: () => call<Meta>('GET', '/api/meta'),
   saveSettings: (s: Settings) => call<Settings>('PUT', '/api/settings', s),
+  clearLimit: (key: string) => call<{ accounts: AccountState[] }>('POST', `/api/accounts/${encodeURIComponent(key)}/clear-limit`, {}),
   projects: () => call<ProjectSummary[]>('GET', '/api/projects'),
   project: (id: string) => call<ProjectDetail>('GET', `/api/projects/${id}`),
   create: (input: { name: string; idea: string; autonomy: Autonomy; demo: boolean }) => call<Project>('POST', '/api/projects', input),

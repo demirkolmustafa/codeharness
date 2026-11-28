@@ -1,14 +1,27 @@
-# Task: fix ticket {{ticketId}}
+# Task: continue ticket {{ticketId}}
 
 **{{ticketTitle}}**
 
 {{ticketDescription}}
 
-Acceptance criteria:
-{{ticketAcceptance}}
+The ticket is done when these approved examples hold (acceptance tests are in `acceptance/`):
 
-A previous attempt at this ticket is already in the working directory. It was not accepted for this reason:
+{{ticketExamples}}
+
+You may change only these paths:
+
+{{ticketPaths}}
+
+Earlier work on this ticket is already in the working directory. What you need to know:
 
 {{problem}}
 
 Fix the cause, not the symptom. Do not weaken tests or checks. Run the commands in `.harness/checks.json` yourself before finishing.
+
+If you cannot finish within these limits, stop and ask by writing `.harness/tmp/escalation.json`:
+
+```json
+{"kind":"spec_change","reason":"what is wrong or impossible","proposal":"what you suggest instead"}
+```
+
+`kind` is one of `spec_change`, `new_dependency`, `new_service`, `blocked`.

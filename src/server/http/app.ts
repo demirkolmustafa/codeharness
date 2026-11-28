@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AGENTS, AUTONOMY_LEVELS, ROLES, type Meta, type Settings } from '../../shared/types.ts';
+import { clearLimit, listAccounts } from '../agents/accounts.ts';
 import { detectAgents, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
 import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
@@ -17,8 +18,27 @@ const NewProject = z.object({
   demo: z.boolean().default(false),
 });
 
+const Assignment = z.object({
+  agent: z.enum(AGENTS),
+  model: z.string().max(120).regex(/^[\w./:@-]*$/, 'Model names may only contain letters, digits and . / : @ - _'),
+  profile: z.string().max(40).regex(/^[a-z0-9-]*$/).optional(),
+});
+
+// Variables that change what program runs or what code it loads are refused,
+// so a profile can only redirect a tool's own configuration.
+const ENV_DENY = /^(PATH|HOME|SHELL|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|BASH_ENV|ENV|IFS|LD_.*|DYLD_.*)$/;
+const ProfileBody = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/, 'Profile ids use lowercase letters, digits and dashes'),
+  label: z.string().trim().min(1).max(60),
+  agent: z.enum(AGENTS),
+  env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,60}$/, 'Variable names use capital letters, digits and underscores').refine((k) => !ENV_DENY.test(k), 'That variable may not be set in a profile'), z.string().max(500)),
+});
+
 const SettingsBody = z.object({
-  roles: z.record(z.enum(ROLES), z.object({ agent: z.enum(AGENTS), model: z.string().max(120).regex(/^[\w./:@-]*$/, 'Model names may only contain letters, digits and . / : @ - _') })),
+  roles: z.record(z.enum(ROLES), Assignment),
+  profiles: z.array(ProfileBody).max(30).default([]),
+  fallbacks: z.record(z.enum(ROLES), z.array(Assignment).max(5)),
+  limitCooldownMinutes: z.number().int().min(1).max(10_080).default(60),
   agents: z.record(
     z.enum(['claude', 'codex', 'gemini', 'opencode']),
     z.object({ command: z.string().trim().min(1).max(300), extraArgs: z.array(z.string().max(300)).max(20) }),
@@ -54,13 +74,18 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
 
   app.get('/api/meta', async (): Promise<Meta> => {
     const settings = getSettings();
-    return { agents: await detectAgents(settings), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
+    return { agents: await detectAgents(settings), accounts: listAccounts(), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
   });
 
   app.put('/api/settings', async (req) => {
     const settings = SettingsBody.parse(req.body) as Settings;
     saveSettings(settings);
     return settings;
+  });
+
+  app.post<{ Params: { key: string } }>('/api/accounts/:key/clear-limit', async (req) => {
+    clearLimit(req.params.key);
+    return { accounts: listAccounts() };
   });
 
   app.get('/api/projects', async () => listProjects().map(({ runs: _runs, ...p }) => p));

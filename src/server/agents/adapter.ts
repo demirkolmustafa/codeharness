@@ -1,4 +1,4 @@
-import type { AgentId, AgentStatus, TaskId, Ticket } from '../../shared/types.ts';
+import type { AgentId, AgentStatus, TaskId, Ticket, Usage } from '../../shared/types.ts';
 
 /** Everything an agent needs to perform one task in a workspace. */
 export interface AgentRunRequest {
@@ -8,14 +8,26 @@ export interface AgentRunRequest {
   task: TaskId;
   model: string;
   timeoutMs: number;
+  /** Extra environment variables from the account profile. */
+  env: Record<string, string>;
   onOutput: (chunk: string) => void;
   /** Structured context. Real agents read the prompt file; the mock agent uses this. */
   ctx: { projectName: string; idea: string; ticket?: Ticket; outputFile?: string };
 }
 
+export interface LimitInfo {
+  /** True when the tool itself reported that the account may not continue. */
+  limited: boolean;
+  utilization?: number;
+  window?: string;
+  resetsAt?: Date;
+}
+
 export interface AgentRunResult {
   exitCode: number;
   timedOut: boolean;
+  usage?: Usage;
+  limit?: LimitInfo;
 }
 
 /**

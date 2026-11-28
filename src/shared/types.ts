@@ -4,7 +4,7 @@
 export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'security', 'done'] as const;
 export type StageId = (typeof STAGES)[number];
 
-export const ROLES = ['analyst', 'architect', 'planner', 'implementer', 'reviewer', 'security'] as const;
+export const ROLES = ['analyst', 'tester', 'architect', 'planner', 'implementer', 'reviewer', 'security'] as const;
 export type RoleId = (typeof ROLES)[number];
 
 export const AGENTS = ['claude', 'codex', 'gemini', 'opencode', 'mock'] as const;
@@ -16,7 +16,12 @@ export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 export type TaskId =
   | 'questions'
   | 'brief'
+  | 'spec_business'
+  | 'spec_risk'
+  | 'spec_feasibility'
   | 'spec'
+  | 'spec_amend'
+  | 'acceptance'
   | 'architecture'
   | 'plan'
   | 'implement'
@@ -40,6 +45,23 @@ export interface Question {
   options?: string[];
   recommended?: string;
   answer?: string;
+}
+
+/** One key example of required behaviour. The set of examples is the contract for "done". */
+export interface Example {
+  id: string;
+  story: string;
+  title: string;
+  given: string;
+  when: string;
+  then: string;
+}
+
+/** A request from an agent for a decision only the product owner may take. */
+export interface Escalation {
+  kind: 'spec_change' | 'new_dependency' | 'new_service' | 'blocked';
+  reason: string;
+  proposal: string;
 }
 
 export type TicketStatus = 'todo' | 'in_progress' | 'awaiting_approval' | 'done' | 'blocked';
@@ -70,8 +92,16 @@ export interface Ticket {
   acceptance: string[];
   dependsOn: string[];
   module?: string;
+  /** Ids of the examples this ticket must make pass. */
+  examples: string[];
+  /** Path prefixes the developer agent may change for this ticket. */
+  allowedPaths: string[];
+  /** Touches login, permissions, payments or personal data. */
+  sensitive: boolean;
   status: TicketStatus;
   attempts: number;
+  acceptanceWritten?: boolean;
+  warnings?: string[];
   feedback?: string;
   review?: Review;
   checks?: CheckResult[];
@@ -97,6 +127,9 @@ export interface Gate {
   title: string;
   summary: string;
   artifacts: string[];
+  /** Why this stop happened regardless of the autonomy level. */
+  reasons?: string[];
+  escalation?: Escalation;
 }
 
 export interface Run {
@@ -110,6 +143,11 @@ export interface Run {
   endedAt?: string;
   status: 'running' | 'ok' | 'error';
   note?: string;
+  /** Paths the harness reverted because the task was not allowed to change them. */
+  reverted?: string[];
+  /** Which account profile ran this, if not the default. */
+  profile?: string;
+  usage?: Usage;
 }
 
 export interface Project {
@@ -125,7 +163,12 @@ export interface Project {
   error?: string;
   questions: Question[];
   feedback: Partial<Record<StageId, string>>;
+  examples: Example[];
+  /** Set when the specification is approved. Later changes need the product owner. */
+  spec?: { version: number; hash: string };
+  pendingAmendment?: { ticketId: string; proposal: string };
   tickets: Ticket[];
+  integration?: CheckResult[];
   security?: SecurityResult;
   gate?: Gate;
   runs: Run[];
@@ -134,6 +177,46 @@ export interface Project {
 export interface RoleAssignment {
   agent: AgentId;
   model: string; // empty string = let the agent CLI use its own default model
+  /** Id of an account profile, or empty for the agent's default sign-in. */
+  profile?: string;
+}
+
+/** What one agent run consumed, where the agent tool reports it. */
+export interface Usage {
+  inputTokens?: number;
+  outputTokens?: number;
+  /** As reported by the tool. On a subscription this is an estimate, not a charge. */
+  costUsd?: number;
+}
+
+/**
+ * A named sign-in for an agent tool. Environment variables point the tool at a
+ * separate configuration folder, so each profile keeps its own login.
+ */
+export interface Profile {
+  id: string;
+  label: string;
+  agent: AgentId;
+  env: Record<string, string>;
+}
+
+/** Running totals and limit status for one account (agent + profile). */
+export interface AccountState {
+  key: string;
+  agent: AgentId;
+  profile: string;
+  runs: number;
+  seconds: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  /** Share of the usage window consumed (0 to 1), where the tool reports it. */
+  utilization?: number;
+  window?: string;
+  resetsAt?: string;
+  /** The harness will not use this account before this time. */
+  limitedUntil?: string;
+  lastLimitAt?: string;
 }
 
 export interface AgentConfig {
@@ -146,6 +229,11 @@ export interface Settings {
   agents: Record<Exclude<AgentId, 'mock'>, AgentConfig>;
   maxFixAttempts: number;
   runTimeoutMinutes: number;
+  profiles: Profile[];
+  /** Per role: accounts to switch to, in order, when the one above hits its usage limit. */
+  fallbacks: Record<RoleId, RoleAssignment[]>;
+  /** How long to avoid an account after a limit, when the tool does not say when it resets. */
+  limitCooldownMinutes: number;
 }
 
 export interface AgentStatus {
@@ -158,6 +246,7 @@ export interface AgentStatus {
 
 export interface Meta {
   agents: AgentStatus[];
+  accounts: AccountState[];
   settings: Settings;
   home: string;
   workspacesDir: string;

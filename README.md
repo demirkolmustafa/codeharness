@@ -22,14 +22,17 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 
 ## How it works
 
-| Stage | Role | Output |
+| Stage | Roles | Output |
 |---|---|---|
-| Discover | Product analyst | Interview questions for you, then `docs/brief.md` and `docs/glossary.md` |
-| Specify | Product analyst | `docs/spec.md`: user stories, acceptance criteria, out of scope |
-| Architect | Architect | `docs/architecture.md`, decision records in `docs/adr/`, and `.harness/checks.json` |
-| Plan | Planner | Tickets: thin vertical slices with dependencies |
-| Build | Developer + Code reviewer | Per ticket: branch, test-first implementation, checks, review, merge |
+| Discover | Product analyst | Interview questions for you, then `docs/brief.md` (goal, users, constraints) and `docs/glossary.md` |
+| Specify | Analyst, tester, architect | Three separate viewpoints (business need, what could go wrong, feasibility) merged into `docs/spec.md` and a set of key examples in Given / When / Then form |
+| Architect | Architect | `docs/architecture.md`, decision records in `docs/adr/`, the dependency manifest and `.harness/checks.json` |
+| Plan | Planner | Tickets. Every example belongs to a ticket, and every ticket lists the files it may change |
+| Build | Tester, developer, reviewer | Per ticket: acceptance tests written first by the tester, then implementation, checks, review, merge |
 | Secure | Security auditor | Secret scan, dependency audit, `docs/security-report.md` |
+| Done | (generated) | `docs/delivery-record.md`: each example traced to its ticket, checks and review |
+
+**The examples are the contract.** When the specification is approved it is frozen and versioned. Acceptance tests are written from the examples by a different agent than the one that writes the code, before the code exists. Neither can be edited by the developer agent.
 
 **Autonomy** is a per-project setting you can change at any time:
 
@@ -37,14 +40,33 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 - *Key decisions only*: you approve the specification, architecture and security report.
 - *Mostly autonomous*: after the interview it runs to the end and stops only when blocked.
 
+**Four things always come to you, at every autonomy level:**
+
+1. An agent asks to change the approved specification or its acceptance tests.
+2. A ticket touches login, permissions, payments or personal data (flagged by the planner, plus a keyword check).
+3. A ticket changes a dependency file, or an agent asks to add a package or external service.
+4. The security audit reports a critical or high finding.
+
 **Any model in any role.** The harness does not call models itself. Each role is assigned an agent CLI and optionally a model. OpenCode covers direct API keys and local models; the others use your existing subscriptions. The harness stores no API keys.
 
 **Brakes that do not depend on an agent behaving.**
 
-- The project's own check commands (`.harness/checks.json`) run after every ticket. "Tests pass" is never taken on an agent's word.
+- The project's own check commands (`.harness/checks.json`) run after every ticket and again on the combined result. "Tests pass" is never taken on an agent's word.
 - A separate reviewer run reads each change before it can merge.
-- Each task may only change certain paths; anything else is reverted. A developer agent cannot edit the checks to get a pass.
+- Each task may only change certain paths; anything else is reverted, even if the agent committed it. A developer agent cannot edit the specification, the acceptance tests or the checks.
 - Fix loops are capped (default 3 attempts), then the project stops and asks you.
+
+## Accounts, fallbacks and usage
+
+Under **Agents & settings**:
+
+- **Accounts.** An account is a separate sign-in for one agent tool, kept in its own folder through an environment variable (`CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex).
+- **Fallbacks.** Each role has a primary account and an ordered list of fallbacks. When an account reaches its usage limit the harness rests it until the reset time and continues with the next one. If all are resting, the project stops with a clear message.
+- **Usage.** Per account: runs, agent time, tokens, reported cost, how much of the usage window is consumed, and whether it is resting.
+
+Limits on what is measured: token, cost and usage-window figures are read from Claude Code only, because it is the only tool whose output format was verified. For the other tools the harness records time and run counts, and detects limits by looking for limit wording in a failed run's output, which is a heuristic. Figures cover only what ran through the harness.
+
+Check each provider's terms before using several accounts of the same service to get past usage limits; whether that is allowed has not been verified here. Falling back from one provider to another raises no such question.
 
 ## Editing the team's behaviour
 
@@ -59,7 +81,7 @@ The `playbook/` folder is plain Markdown. `playbook/roles/` says how each agent 
 
 ## What has and has not been verified
 
-- Verified: the full pipeline with simulated agents (automated tests and a browser walkthrough); the path guard, secret scanner and HTTP guards (tests); a real task through the **Claude Code** adapter.
+- Verified: the full pipeline with simulated agents, the four hard stops, tamper reversal and account switching (17 automated tests and browser walkthroughs); a real task through the **Claude Code** adapter, including its usage and limit data.
 - Not yet verified with a live run: the **Codex**, **Gemini CLI** and **OpenCode** adapters. Their command-line flags were taken from each tool's `--help` (Codex 0.172.0, Gemini CLI 0.71.1, OpenCode 1.19.6), but they have not been run signed-in. Expect to adjust `src/server/agents/cli.ts` or the *extra arguments* setting.
 - Not yet run: a complete real project with real models end to end.
 
@@ -84,13 +106,22 @@ Harness state is kept in `~/.codeharness`; project folders in `~/codeharness-pro
 ## Roadmap
 
 1. Run a real project end to end on each agent CLI and fix what breaks.
-2. Follow-up interview rounds; architecture options presented side by side.
-3. Parallel tickets in git worktrees.
-4. Dedicated scanners (static analysis, secret scanning, per-stack dependency audit).
-5. Cost and token tracking per run.
-6. Remote operation on a Linux server: login, HTTPS, each run in a container.
-7. Stack-specific playbooks for web, mobile, API and ML projects.
+2. Usage and limit parsing for Codex, Gemini CLI and OpenCode.
+3. Follow-up interview rounds; architecture options presented side by side; throwaway prototypes for open design questions.
+4. Parallel tickets in git worktrees with a limit on work in progress.
+5. Lessons carried from one project to the next.
+6. Dedicated scanners (static analysis, secret scanning, per-stack dependency audit).
+7. Remote operation on a Linux server: login, HTTPS, each run in a container.
+8. Stack-specific playbooks for web, mobile, API and ML projects.
 
-## Influences
+## Where the method comes from
 
-The process draws on ideas from two MIT-licensed projects, without copying their code: [mattpocock/skills](https://github.com/mattpocock/skills) (interview before building, a shared glossary, deep modules, tracer-bullet tickets, test-first, two-axis review, capped loops) and [affaan-m/ECC](https://github.com/affaan-m/ecc) (plan, test, implement, review, verify as a fixed loop; fresh-context review; specialised agent roles).
+The practices are written in the playbook in this project's own words. Their sources:
+
+- *Specification by Example* (Gojko Adzic): scope derived from a goal, several viewpoints on the specification, a small set of precise key examples, examples that double as acceptance tests and documentation.
+- *Extreme Programming Explained* (Kent Beck): a failing test first, small steps, checks run constantly, quality fixed and scope negotiable, overlapping independent checks.
+- *Team Topologies* (Skelton and Pais): one owner per part, small explicit interfaces, limiting what any one worker must hold in mind. Here that becomes per-ticket file ownership and modules with one responsibility.
+- *The Principles of Product Development Flow* (Donald Reinertsen): small batches, fast feedback, decision rules so routine decisions do not queue for one person. Here that becomes autonomy levels plus fixed hard stops.
+- [mattpocock/skills](https://github.com/mattpocock/skills) and [affaan-m/ECC](https://github.com/affaan-m/ecc) (both MIT): interview before building, a shared glossary, deep modules, tracer-bullet tickets, two-axis review, looking for silent failures. Their ideas were ported into the playbook; their code is not used.
+
+These books describe human teams. Applying them to AI agents is an interpretation that this project is testing, not something the books claim.

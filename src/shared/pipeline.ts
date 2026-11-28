@@ -19,7 +19,7 @@ export const STAGE_INFO: Record<StageId, StageInfo> = {
     id: 'spec',
     title: 'Specify',
     role: 'analyst',
-    plain: 'The brief becomes a specification: user stories, acceptance criteria, and what is deliberately out of scope.',
+    plain: 'Three agents look at your brief from three angles (what the business needs, what could go wrong, what is feasible) and agree on concrete examples of correct behaviour. Once you approve, the examples are frozen.',
   },
   architecture: {
     id: 'architecture',
@@ -37,7 +37,7 @@ export const STAGE_INFO: Record<StageId, StageInfo> = {
     id: 'build',
     title: 'Build',
     role: 'implementer',
-    plain: 'For each ticket: a developer agent writes tests and code, automated checks run, then a different agent reviews the change.',
+    plain: 'For each ticket: a tester agent turns the examples into acceptance tests, a developer agent makes them pass, automated checks run, then a reviewer reads the change.',
   },
   security: {
     id: 'security',
@@ -70,6 +70,7 @@ export const AUTONOMY_INFO: Record<Autonomy, { title: string; plain: string }> =
 
 export const ROLE_INFO: Record<RoleId, { title: string; plain: string }> = {
   analyst: { title: 'Product analyst', plain: 'Interviews you, writes the brief and the specification.' },
+  tester: { title: 'Tester', plain: 'Challenges the specification for edge cases, and writes the acceptance tests before any code exists.' },
   architect: { title: 'Architect', plain: 'Chooses the stack, designs modules, records decisions.' },
   planner: { title: 'Planner', plain: 'Breaks the specification into small tickets.' },
   implementer: { title: 'Developer', plain: 'Writes tests and code for each ticket.' },
@@ -95,3 +96,11 @@ export function nextStage(stage: StageId): StageId {
   const i = order.indexOf(stage);
   return order[Math.min(i + 1, order.length - 1)]!;
 }
+
+/** Stops that apply at every autonomy level. */
+export const HARD_STOPS: string[] = [
+  'An agent asks to change the approved specification or its acceptance tests.',
+  'A ticket touches login, permissions, payments or personal data.',
+  'A ticket changes a dependency file, or an agent asks to add a package or external service.',
+  'The security audit reports a critical or high finding.',
+];
