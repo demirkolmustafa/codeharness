@@ -33,13 +33,19 @@ function count(tickets: Ticket[]): Counts {
 }
 
 /**
- * An example counts as passed only when its ticket is merged and the
- * acceptance command passed for that ticket. The acceptance command runs all
- * of a ticket's tests together, so a failure marks every example of that
- * ticket as failed.
+ * An example counts as passed only when its ticket is merged and a line in the
+ * acceptance test output shows that example passing. Where no per-example
+ * record exists (older projects), it falls back to the acceptance command's
+ * overall result for the ticket.
  */
 export function exampleState(example: Example, tickets: Ticket[]): ExampleState {
   const ticket = tickets.find((t) => t.examples.includes(example.id));
+  // Best evidence: the line in the acceptance output that names this example.
+  const seen = ticket?.exampleResults?.[example.id];
+  if (ticket && seen) {
+    if (seen.state === 'failed') return 'failed';
+    return seen.state === 'passed' && ticket.status === 'done' ? 'passed' : 'not_verified';
+  }
   const acceptance = ticket?.checks?.find((c) => c.name === 'acceptance');
   if (!ticket || !acceptance) return 'not_verified';
   if (!acceptance.ok) return 'failed';

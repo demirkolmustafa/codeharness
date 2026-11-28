@@ -7,9 +7,9 @@ import type { Autonomy, Discipline, Escalation, Example, Project, SecurityFindin
 import { DISCIPLINES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
-import { isValidId, loadProject, WORKSPACES_DIR } from '../core/store.ts';
-import { describeFailures, loadChecks, runAcceptance, runChecks } from './checks.ts';
-import { changedFilesFromMain, checkoutBranch, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainIntoCurrent } from './git.ts';
+import { isValidId, loadProject, verifyDir, WORKSPACES_DIR } from '../core/store.ts';
+import { describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
+import { changedFilesFromMain, checkoutBranch, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainIntoCurrent, shaOf, treeOf } from './git.ts';
 import { ESCALATION_FILE, persist, runAgent, runAgentForJson, SPEC_FILES } from './runner.ts';
 import { runScanners } from '../security/scan.ts';
 
@@ -194,7 +194,7 @@ export function recoverInterrupted(projects: Project[]): void {
   for (const p of projects) {
     if (p.status !== 'running') continue;
     p.status = 'failed';
-    p.error = 'The harness was stopped while this step was running. Press Retry to run the step again.';
+    p.error = 'The harness was stopped while this step was running. Press Retry to continue from the last saved point; work that already finished is not repeated.';
     for (const r of p.runs) if (r.status === 'running') Object.assign(r, { status: 'error', note: 'Interrupted', endedAt: new Date().toISOString() });
     persist(p);
   }
@@ -290,7 +290,10 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
 export function retry(id: string): Project {
   const project = mustLoad(id);
   if (project.status !== 'failed') throw new Error('Only a failed project can be retried.');
-  for (const t of project.tickets) if (t.status === 'blocked' || t.status === 'in_progress') t.status = 'todo';
+  for (const t of project.tickets) {
+    if (t.status === 'blocked') t.lastFailure = undefined; // the owner asked for another go: a fresh set of attempts
+    if (t.status === 'blocked' || t.status === 'in_progress') t.status = 'todo';
+  }
   project.status = 'idle';
   project.error = undefined;
   persist(project);
@@ -393,9 +396,13 @@ async function step(project: Project): Promise<void> {
       if (!project.tickets.every((t) => t.status === 'done')) throw new Error('Some tickets can never start because the tickets they depend on are not finished. Check the ticket plan.');
       // Evidence about the integrated result, not about each ticket in isolation.
       await checkoutMain(ws);
-      project.integration = await runChecks(ws);
+      const combined = await verify(project, 'main');
+      project.integration = combined.results;
+      // The combined run is the last word on every example, whatever each ticket saw on its own.
+      for (const t of project.tickets) t.exampleResults = exampleEvidence(combined, t.examples);
       persist(project);
-      if (project.integration.some((c) => !c.ok)) throw new Error(`All tickets are merged, but the checks fail on the combined result:\n\n${describeFailures(project.integration).slice(0, 1500)}`);
+      if (!combined.ok) throw new Error(`All tickets are merged, but the checks fail on the combined result (commit ${combined.sha.slice(0, 8)}):\n\n${describeFailures(combined.results).slice(0, 1500)}`);
+      rememberVerified(project, combined.tree);
       return advance(project);
     }
     case 'verify':
@@ -578,14 +585,46 @@ const ticketVars = (t: Ticket, examples: Example[]) => ({
   ticketPaths: t.allowedPaths.map((p) => `- \`${p}\``).join('\n'),
 });
 
+// ---------- verification of exact commits ----------
+
+/** Run the project's checks on a clean copy of one commit. */
+const verify = (project: Project, ref = 'HEAD', only?: Parameters<typeof verifyCommit>[3]): Promise<Verified> => verifyCommit(project.workspace, ref, verifyDir(project.id), only);
+
+const exampleEvidence = (v: Verified, ids: string[]) => parseExampleResults(v.results.find((r) => r.name === 'acceptance')?.output ?? '', ids);
+
+function rememberVerified(project: Project, tree: string): void {
+  const p = (project.progress ??= {});
+  p.verifiedTrees = [...new Set([...(p.verifiedTrees ?? []), tree])].slice(-30);
+}
+
+/**
+ * Before a ticket starts, make sure the main branch itself passes its checks.
+ * Otherwise a failure that was already there would be blamed on the ticket and
+ * the developer would spend its attempts on something it did not break.
+ */
+export async function ensureBaseline(project: Project, ticket: Ticket): Promise<void> {
+  if (!project.tickets.some((t) => t.status === 'done')) return; // nothing has been built yet, so there is nothing to protect
+  const tree = await treeOf(project.workspace, 'main');
+  if (project.progress?.verifiedTrees?.includes(tree)) return; // this exact content already passed
+  const base = await verify(project, 'main');
+  if (!base.ok) {
+    throw new Error(`The main branch already fails its checks (commit ${base.sha.slice(0, 8)}) before ticket ${ticket.id} was started, so this is not that ticket's doing. It has to be fixed first:\n\n${describeFailures(base.results).slice(0, 1500)}`);
+  }
+  rememberVerified(project, base.tree);
+  persist(project);
+}
+
 async function buildTicket(project: Project, ticket: Ticket): Promise<void> {
   const ws = project.workspace;
   const max = getSettings().maxFixAttempts;
   const vars = ticketVars(ticket, project.examples);
+  const branch = `ticket/${ticket.id.toLowerCase()}`;
   ticket.status = 'in_progress';
   persist(project);
   await checkoutMain(ws);
-  await checkoutBranch(ws, `ticket/${ticket.id.toLowerCase()}`);
+  await ensureBaseline(project, ticket);
+  const baseSha = await shaOf(ws, 'main');
+  await checkoutBranch(ws, branch);
 
   // Acceptance tests come first and from a different agent than the developer,
   // so "done" is defined by someone who does not have to make it pass.
@@ -593,56 +632,90 @@ async function buildTicket(project: Project, ticket: Ticket): Promise<void> {
     await runAgent(project, { role: 'tester', task: 'acceptance', ticket, vars });
     await commitAll(ws, `${ticket.id}: acceptance tests`);
     ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('Acceptance tests passed before'));
-    if ((await runAcceptance(ws)).ok && ticket.attempts === 0) {
+    if (ticket.attempts === 0 && (await verify(project, 'HEAD', ['acceptance'])).ok) {
       ticket.warnings.push('Acceptance tests passed before any code was written. They may not really test the behaviour; look at them before trusting this ticket.');
     }
     ticket.acceptanceWritten = true;
     persist(project);
   }
 
+  // Resuming: if earlier work on this ticket is already committed and nobody
+  // asked for changes, check that work first instead of paying a developer to redo it.
+  await commitAll(ws, `${ticket.id}: work in progress`);
+  let checkExisting = ticket.attempts > 0 && !ticket.feedback && (await hasDiffFromMain(ws));
   let problem = ticket.feedback;
-  if (!problem && ticket.attempts > 0) problem = 'The previous attempt did not finish. Inspect the current state of the code and complete the ticket.';
+  if (!problem && ticket.attempts > 0 && !checkExisting) problem = 'The previous attempt did not finish. Inspect the current state of the code and complete the ticket.';
   ticket.feedback = undefined;
 
-  let accepted = false;
-  for (let i = 0; i < max && !accepted; i++) {
-    ticket.attempts++;
-    const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : 'implement', ticket, vars: { ...vars, problem: problem ?? '' } });
+  let accepted: Verified | undefined;
+  let stalled = false;
+  for (let tries = 0; tries < max && !accepted && !stalled; ) {
+    const developerRan = !checkExisting;
+    let outOfBounds = '';
+    if (developerRan) {
+      tries++;
+      ticket.attempts++;
+      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : 'implement', ticket, vars: { ...vars, problem: problem ?? '' } });
 
-    const escalation = readEscalation(ws);
-    if (escalation) {
-      await commitAll(ws, `${ticket.id}: work in progress`);
-      ticket.status = 'awaiting_approval';
-      project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation };
-      project.status = 'awaiting_approval';
-      return;
+      const escalation = readEscalation(ws);
+      if (escalation) {
+        await commitAll(ws, `${ticket.id}: work in progress`);
+        ticket.status = 'awaiting_approval';
+        project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation };
+        project.status = 'awaiting_approval';
+        return;
+      }
+      await commitAll(ws, `${ticket.id}: ${ticket.title}`);
+      if (run.reverted?.length) outOfBounds = `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.`;
     }
+    checkExisting = false;
 
-    await commitAll(ws, `${ticket.id}: ${ticket.title}`);
-    const outOfBounds = run.reverted?.length ? `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.` : '';
+    let signature: string;
     if (!(await hasDiffFromMain(ws))) {
       problem = `No changes were made to the code. Implement the ticket.${outOfBounds}`;
-      continue;
+      signature = 'no-changes';
+    } else {
+      // Evidence is about one exact commit, checked out clean: not about the folder the developer worked in.
+      const v = await verify(project, 'HEAD');
+      ticket.checks = v.results;
+      ticket.exampleResults = exampleEvidence(v, ticket.examples);
+      persist(project);
+      if (!v.ok) {
+        problem = describeFailures(v.results) + outOfBounds;
+        signature = failureSignature(v.results.filter((c) => !c.ok).flatMap((c) => [c.name, c.output.slice(-2500)]));
+      } else {
+        ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
+        const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');
+        if (ticket.review.verdict === 'changes' && serious.length > 0) {
+          problem = `The code reviewer requested changes:\n\n${serious.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n')}`;
+          signature = failureSignature(['review', ...serious.map((f) => `${f.file ?? ''} ${f.summary}`).sort()]);
+        } else {
+          accepted = v;
+          break;
+        }
+      }
     }
-    ticket.checks = await runChecks(ws);
+    // A repair that fails in exactly the same way as the attempt before it has learned nothing; more of the same will not help.
+    if (developerRan && signature === ticket.lastFailure) stalled = true;
+    ticket.lastFailure = signature;
     persist(project);
-    if (ticket.checks.some((c) => !c.ok)) {
-      problem = describeFailures(ticket.checks) + outOfBounds;
-      continue;
-    }
-    ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
-    const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');
-    if (ticket.review.verdict === 'changes' && serious.length > 0) {
-      problem = `The code reviewer requested changes:\n\n${serious.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n')}`;
-      continue;
-    }
-    accepted = true;
   }
 
   if (!accepted) {
     ticket.status = 'blocked';
-    throw new Error(`Ticket ${ticket.id} was not accepted after ${max} attempts. Last problem:\n\n${(problem ?? '').slice(0, 1500)}`);
+    throw new Error(
+      stalled
+        ? `Ticket ${ticket.id}: the last repair attempt failed in exactly the same way as the one before it, so automatic attempts were stopped early. The problem:\n\n${(problem ?? '').slice(0, 1500)}`
+        : `Ticket ${ticket.id} was not accepted after ${max} attempts. Last problem:\n\n${(problem ?? '').slice(0, 1500)}`,
+    );
   }
+
+  ticket.lastFailure = undefined;
+  ticket.evidence = { baseSha, candidateSha: accepted.sha, verifiedAt: new Date().toISOString() };
+  rememberVerified(project, accepted.tree);
+  const unseen = ticket.examples.filter((id) => ticket.exampleResults?.[id]?.state !== 'passed');
+  ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('No passing acceptance test could be matched'));
+  if (unseen.length) ticket.warnings.push(`No passing acceptance test could be matched to ${unseen.join(', ')} in the test output. The acceptance command passed as a whole, but there is no line showing these examples were exercised. Check that their tests exist and are named with the example id.`);
 
   // Hard stops: these need the product owner whatever the autonomy level.
   const reasons: string[] = [];
@@ -652,15 +725,38 @@ async function buildTicket(project: Project, ticket: Ticket): Promise<void> {
 
   if (reasons.length > 0 || gateRequired(project.autonomy, 'ticket')) {
     ticket.status = 'awaiting_approval';
-    project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: ${ticket.title}`, summary: `Checks passed and the reviewer's verdict is "${ticket.review?.verdict}". ${ticket.review?.summary ?? ''}\n\nApproving merges this ticket into the main branch.`, artifacts: [], reasons: reasons.length ? reasons : undefined };
+    project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: ${ticket.title}`, summary: `Checks passed on a clean copy of commit \`${accepted.sha.slice(0, 8)}\` and the reviewer's verdict is "${ticket.review?.verdict}". ${ticket.review?.summary ?? ''}\n\nApproving merges this ticket into the main branch.`, artifacts: [], reasons: reasons.length ? reasons : undefined };
     project.status = 'awaiting_approval';
   } else {
     await mergeTicket(project, ticket);
   }
 }
 
+/**
+ * Merge a ticket, but only on evidence that still applies. If the ticket's
+ * branch or the main branch moved since the checks ran, that result is about
+ * something else: bring the branch up to date and check again first.
+ */
 async function mergeTicket(project: Project, ticket: Ticket): Promise<void> {
-  await mergeIntoMain(project.workspace, `ticket/${ticket.id.toLowerCase()}`, `Merge ${ticket.id}: ${ticket.title}`);
+  const ws = project.workspace;
+  const branch = `ticket/${ticket.id.toLowerCase()}`;
+  const [head, main] = [await shaOf(ws, branch), await shaOf(ws, 'main')];
+  if (!ticket.evidence || head !== ticket.evidence.candidateSha || main !== ticket.evidence.baseSha) {
+    await checkoutBranch(ws, branch);
+    if (main !== ticket.evidence?.baseSha) await mergeMainIntoCurrent(ws);
+    const v = await verify(project, 'HEAD');
+    ticket.checks = v.results;
+    ticket.exampleResults = exampleEvidence(v, ticket.examples);
+    if (!v.ok) {
+      ticket.evidence = undefined;
+      ticket.status = 'todo';
+      ticket.feedback = `Since this ticket was checked, the code or the main branch changed, and the checks no longer pass:\n\n${describeFailures(v.results)}`;
+      return;
+    }
+    ticket.evidence = { baseSha: main, candidateSha: v.sha, verifiedAt: new Date().toISOString() };
+    rememberVerified(project, v.tree);
+  }
+  await mergeIntoMain(ws, branch, `Merge ${ticket.id}: ${ticket.title}`);
   ticket.status = 'done';
 }
 
@@ -686,18 +782,33 @@ async function verifyStage(project: Project): Promise<void> {
       await commitAll(ws, `fix: ${area} problems found in testing`);
     }
     if (Object.keys(problems).length > 0) {
-      const checks = await runChecks(ws);
-      if (checks.some((c) => !c.ok)) throw new Error(`A fix for problems found in testing broke the project's checks:\n\n${describeFailures(checks).slice(0, 1500)}`);
+      const v = await verify(project, 'HEAD');
+      if (!v.ok) throw new Error(`A fix for problems found in testing broke the project's checks:\n\n${describeFailures(v.results).slice(0, 1500)}`);
+      rememberVerified(project, v.tree);
     }
+    // Each tester's report is saved as it arrives. If the stage is interrupted, testers that
+    // already reported on this exact content are not run again.
+    const tree = await treeOf(ws, 'HEAD');
+    const saved = (project.progress ??= {});
+    if (saved.testing?.tree !== tree) saved.testing = { tree, reports: {} };
+    const reports = saved.testing.reports;
+    const testWith = async (name: string, job: Parameters<typeof runAgentForJson>[1]) => {
+      const earlier = TestReportSchema.safeParse(reports[name]);
+      if (earlier.success && reports[name] !== undefined) return earlier.data;
+      const out = await runAgentForJson(project, job, TestReportSchema);
+      reports[name] = out;
+      persist(project);
+      return out;
+    };
 
     const coverage: NonNullable<Project['verification']>['coverage'] = [];
     const findings: TestFinding[] = [];
     for (const persona of personas) {
-      const out = await runAgentForJson(project, { role: 'persona_tester', task: 'persona_test', persona: persona.name, outputFile: `.harness/tmp/test-${slug(persona.name)}.json`, vars: { personaName: persona.name, persona: persona.text } }, TestReportSchema);
+      const out = await testWith(persona.name, { role: 'persona_tester', task: 'persona_test', persona: persona.name, outputFile: `.harness/tmp/test-${slug(persona.name)}.json`, vars: { personaName: persona.name, persona: persona.text } });
       coverage.push({ tester: persona.name, applicable: out.applicable, summary: out.summary, exercised: out.exercised });
       if (out.applicable) findings.push(...out.findings.map((f) => ({ ...f, source: persona.name })));
     }
-    const ux = await runAgentForJson(project, { role: 'ux_tester', task: 'ux_test', outputFile: '.harness/tmp/test-ux.json' }, TestReportSchema);
+    const ux = await testWith('UX tester', { role: 'ux_tester', task: 'ux_test', outputFile: '.harness/tmp/test-ux.json' });
     coverage.push({ tester: 'UX tester', applicable: ux.applicable, summary: ux.summary, exercised: ux.exercised });
     if (ux.applicable) findings.push(...ux.findings.map((f) => ({ ...f, source: 'UX tester' })));
 
@@ -765,13 +876,26 @@ async function securityStage(project: Project): Promise<void> {
   if (project.feedback.security) {
     await runAgent(project, { role: dominantDiscipline(project), task: 'security_fix', vars: { problem: `The product owner asked for these to be fixed:\n\n${project.feedback.security}` } });
     await commitAll(ws, 'fix: address security findings');
-    const checks = await runChecks(ws);
-    if (checks.some((c) => !c.ok)) throw new Error(`The security fix broke the project's checks:\n\n${describeFailures(checks).slice(0, 1500)}`);
+    const v = await verify(project, 'HEAD');
+    if (!v.ok) throw new Error(`The security fix broke the project's checks:\n\n${describeFailures(v.results).slice(0, 1500)}`);
+    rememberVerified(project, v.tree);
+    delete project.feedback.security; // the fix is committed; an interrupted stage must not apply it twice
+    persist(project);
   }
   const scan = await runScanners(ws);
   const scannerResults = [...scan.notes.map((n) => `- ${n}`), ...scan.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`), scan.findings.length === 0 ? '- Scanners reported no findings.' : ''].join('\n');
-  const audit = await runAgentForJson(project, { role: 'security', task: 'security', outputFile: '.harness/tmp/security.json', vars: { scannerResults } }, SecuritySchema);
-  await commitAll(ws, 'docs: security audit report');
+  // The audit is saved once done, so an interruption during the penetration test does not repeat it.
+  const saved = (project.progress ??= {});
+  const earlier = saved.audit?.tree === (await treeOf(ws, 'HEAD')) ? SecuritySchema.safeParse(saved.audit.result) : undefined;
+  let audit: z.infer<typeof SecuritySchema>;
+  if (earlier?.success) {
+    audit = earlier.data;
+  } else {
+    audit = await runAgentForJson(project, { role: 'security', task: 'security', outputFile: '.harness/tmp/security.json', vars: { scannerResults } }, SecuritySchema);
+    await commitAll(ws, 'docs: security audit report');
+    saved.audit = { tree: await treeOf(ws, 'HEAD'), result: audit };
+    persist(project);
+  }
   const auditResults = audit.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`).join('\n') || '- The audit reported no findings.';
   const pentest = await runAgentForJson(project, { role: 'pentester', task: 'pentest', outputFile: '.harness/tmp/pentest.json', vars: { auditResults } }, SecuritySchema);
   const findings: SecurityFinding[] = [...scan.findings, ...audit.findings.map((f) => ({ ...f, source: 'agent' as const })), ...pentest.findings.map((f) => ({ ...f, source: 'pentest' as const }))];
@@ -797,19 +921,20 @@ function writeDeliveryRecord(project: Project): void {
     '',
     `Specification version ${project.spec?.version ?? 1}. Security verdict: ${project.security?.verdict ?? 'not run'}.`,
     '',
-    '## Examples and the tickets that delivered them',
+    '## Examples, the check that exercised each, and the revisions verified',
     '',
-    '| Example | Ticket | Attempts | Checks | Review |',
-    '|---|---|---|---|---|',
+    '| Example | Ticket | Result | Line in the acceptance test output | Verified commit | On base | Attempts | Review |',
+    '|---|---|---|---|---|---|---|---|',
     ...project.examples.map((e) => {
       const t = project.tickets.find((x) => x.examples.includes(e.id));
-      const checks = t?.checks?.map((c) => `${c.name}: ${c.ok ? 'passed' : 'FAILED'}`).join(', ') ?? 'n/a';
-      return `| ${e.id} ${cell(e.title)} | ${t?.id ?? 'NONE'} | ${t?.attempts ?? '-'} | ${checks} | ${t?.review?.verdict ?? 'n/a'} |`;
+      const ev = t?.exampleResults?.[e.id];
+      const result = ev?.state === 'passed' ? 'passed' : ev?.state === 'failed' ? 'FAILED' : 'no matching test line seen';
+      return `| ${e.id} ${cell(e.title)} | ${t?.id ?? 'NONE'} | ${result} | ${ev?.line ? `\`${cell(ev.line)}\`` : '-'} | ${t?.evidence ? `\`${t.evidence.candidateSha.slice(0, 8)}\`` : '-'} | ${t?.evidence ? `\`${t.evidence.baseSha.slice(0, 8)}\`` : '-'} | ${t?.attempts ?? '-'} | ${t?.review?.verdict ?? 'n/a'} |`;
     }),
     '',
     '## Checks on the combined result',
     '',
-    ...(project.integration ?? []).map((c) => `- \`${c.command}\`: ${c.ok ? 'passed' : 'FAILED'}`),
+    ...(project.integration ?? []).map((c) => `- \`${c.command}\`: ${c.ok ? 'passed' : 'FAILED'}${c.sha ? ` on commit \`${c.sha.slice(0, 8)}\`` : ''}, run on a clean copy`),
     '',
     '## Testing by personas and UX',
     '',

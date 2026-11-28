@@ -56,8 +56,8 @@ export function ProjectView({ id }: { id: string }) {
           <div>
             <h3>The team is blocked</h3>
             <pre className="log short">{project.error}</pre>
-            <p className="muted">Retrying runs the failed step again. If it keeps failing, open the Activity tab and read the last run's log.</p>
-            <button className="btn primary" onClick={() => act(() => api.retry(id))}>Retry this step</button>
+            <p className="muted">Retrying continues from the last saved point: work that already finished is checked, not redone. If it keeps failing, open the Activity tab and read the last run's log.</p>
+            <button className="btn primary" onClick={() => act(() => api.retry(id))}>Retry from here</button>
           </div>
         )}
         {project.status === 'done' && (
@@ -276,7 +276,17 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
       <p>{ticket.description}</p>
       {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
       {mine.length > 0 && (
-        <ul>{mine.map((e) => <li key={e.id}><strong>{e.id}</strong> {e.title}: given {e.given}, when {e.when}, then {e.then}.</li>)}</ul>
+        <ul>
+          {mine.map((e) => {
+            const ev = ticket.exampleResults?.[e.id];
+            return (
+              <li key={e.id}>
+                <strong>{e.id}</strong> {e.title}: given {e.given}, when {e.when}, then {e.then}.{' '}
+                {ev && <span className={`pill ${ev.state === 'passed' ? 'ok' : ev.state === 'failed' ? 'bad' : 'off'}`} title={ev.line ?? 'No line in the acceptance test output named this example.'}>{ev.state === 'passed' ? 'test passed' : ev.state === 'failed' ? 'test failed' : 'no test line seen'}</span>}
+              </li>
+            );
+          })}
+        </ul>
       )}
       {ticket.allowedPaths.length > 0 && <p className="muted small">May change: {ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</p>}
       {ticket.dependsOn.length > 0 && <p className="muted small">Depends on: {ticket.dependsOn.join(', ')}</p>}
@@ -289,7 +299,10 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           {ticket.review.findings.length > 0 && <ul className="findings">{ticket.review.findings.map((f, i) => <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.file && <code>{f.file}</code>} {f.summary}</li>)}</ul>}
         </div>
       )}
-      <p className="muted small">Attempts: {ticket.attempts}</p>
+      <p className="muted small">
+        Attempts: {ticket.attempts}
+        {ticket.evidence && <> · checks passed on a clean copy of commit <code>{ticket.evidence.candidateSha.slice(0, 8)}</code>, built on <code>{ticket.evidence.baseSha.slice(0, 8)}</code></>}
+      </p>
     </div>
   );
 }

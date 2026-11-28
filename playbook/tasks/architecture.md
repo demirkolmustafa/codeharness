@@ -21,6 +21,6 @@ Produce:
 {"install":"...","test":"...","acceptance":"...","lint":"...","typecheck":"..."}
 ```
 
-`test` (unit tests) and `acceptance` (runs the tests in the `acceptance/` folder, which the tester will fill per ticket) are required; omit other keys that do not apply. Commands run from the project root and must exit non-zero on failure.
+`test` (unit tests) and `acceptance` (runs the tests in the `acceptance/` folder, which the tester will fill per ticket) are required; omit other keys that do not apply. Commands run from the project root and must exit non-zero on failure. They run on a fresh copy of the committed files with nothing installed, so if the project needs anything installed before it can be tested, `install` is required and must do all of it. Make the test and acceptance commands print one line per test with its name and whether it passed.
 
 Create the project manifest (for example `package.json` or `pyproject.toml`) and list in it **every dependency the design needs**. Later, any change to that file stops the work and goes to the product owner, so be complete now and keep the list short. Do not write application code. Do not change `docs/spec.md` or `docs/examples.json`.

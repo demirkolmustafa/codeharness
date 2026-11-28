@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Autonomy, Project } from '../src/shared/types.ts';
 import { gateRequired } from '../src/shared/pipeline.ts';
 import { loadProject } from '../src/server/core/store.ts';
-import { createProject, decideGate, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
+import { createProject, decideGate, ensureBaseline, retry, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
 
 const reload = (id: string) => loadProject(id) as Project;
 
@@ -317,5 +317,118 @@ describe('pipeline with simulated agents', () => {
     expect(p.gate?.stage).toBe('security');
     expect(p.security?.findings.map((f) => f.source)).toEqual(['pentest']);
     expect(p.gate?.reasons?.[0]).toMatch(/penetration test/);
+  });
+});
+
+describe('verification you can rely on', () => {
+  it('checks a clean copy of the commit: code that only works with leftover files is caught', async () => {
+    let p = await start('autonomous', '[demo:leftover]');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    const t1 = p.tickets.find((t) => t.id === 'T1')!;
+    // The first attempt imported a file that exists in the developer's folder but is not in git.
+    // Checked in place it would have passed; checked clean it failed, and a repair followed.
+    expect(p.runs.filter((r) => r.ticketId === 'T1' && (r.task === 'implement' || r.task === 'fix')).map((r) => r.task)).toEqual(['implement', 'fix']);
+    expect(t1.attempts).toBe(2);
+    expect(fs.existsSync(path.join(p.workspace, 'node_modules/local-helper.js'))).toBe(true); // the leftover is still there, and did not help
+  });
+
+  it('ties every result to exact commits and records which test line exercised each example', async () => {
+    let p = await start('autonomous');
+    p = await answer(p.id);
+    const t1 = p.tickets.find((t) => t.id === 'T1')!;
+    expect(t1.evidence?.candidateSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(t1.checks?.every((c) => c.sha === t1.evidence?.candidateSha)).toBe(true);
+    expect(git(p.workspace, 'merge-base', '--is-ancestor', t1.evidence!.candidateSha, 'main')).toBe(''); // the verified commit is what was merged
+    expect(Object.fromEntries(Object.entries(t1.exampleResults!).map(([id, e]) => [id, e.state]))).toEqual({ E1: 'passed', E2: 'passed' });
+    expect(t1.exampleResults!.E2!.line).toContain('E2 rejecting an empty name');
+    expect(p.integration?.every((c) => c.sha === git(p.workspace, 'rev-parse', 'main~1').trim() || c.sha?.length === 40)).toBe(true);
+    const record = fs.readFileSync(path.join(p.workspace, 'docs/delivery-record.md'), 'utf8');
+    expect(record).toContain(t1.evidence!.candidateSha.slice(0, 8));
+    expect(record).toContain('E3 greeting from the command line');
+  });
+
+  it('checks again, instead of merging, when the main branch moved after a ticket was verified', async () => {
+    let p = await start('every_stage');
+    p = await answer(p.id);
+    while (p.gate?.ticketId !== 'T1') {
+      await decideGate(p.id, 'approve', '');
+      await whenSettled(p.id);
+      p = await answer(p.id);
+    }
+    const before = p.tickets[0]!.evidence!;
+    // Someone commits to main while the ticket waits for approval.
+    git(p.workspace, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(p.workspace, 'NOTES.md'), 'a change on main\n');
+    git(p.workspace, 'add', '-A');
+    git(p.workspace, 'commit', '-q', '-m', 'unrelated change on main');
+    const movedMain = git(p.workspace, 'rev-parse', 'main').trim();
+
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    const after = p.tickets[0]!.evidence!;
+    expect(after.baseSha).toBe(movedMain); // the old result was about a different base, so it was not used
+    expect(after.candidateSha).not.toBe(before.candidateSha);
+    expect(p.tickets[0]!.status).toBe('done');
+    expect(fs.existsSync(path.join(p.workspace, 'NOTES.md'))).toBe(true);
+  });
+
+  it('refuses to start a ticket on a main branch that already fails, and says so', async () => {
+    let p = await start('autonomous');
+    p = await answer(p.id);
+    const ticket = p.tickets[1]!;
+    await expect(ensureBaseline(p, ticket)).resolves.toBeUndefined(); // main is healthy
+
+    fs.writeFileSync(path.join(p.workspace, 'test/broken.test.js'), "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('broken before the ticket', () => assert.equal(1, 2));\n");
+    git(p.workspace, 'add', '-A');
+    git(p.workspace, 'commit', '-q', '-m', 'break main');
+    await expect(ensureBaseline(p, ticket)).rejects.toThrow(/main branch already fails its checks.*not that ticket's doing/s);
+  });
+
+  it('stops repairing when an attempt fails in exactly the same way as the one before', async () => {
+    let p = await start('autonomous', '[demo:stuck]');
+    p = await answer(p.id);
+    expect(p.status).toBe('failed');
+    expect(p.error).toMatch(/failed in exactly the same way/);
+    const t1 = p.tickets[0]!;
+    expect(t1.status).toBe('blocked');
+    expect(t1.attempts).toBe(2); // not the full three: the second told us nothing new
+    expect(t1.exampleResults!.E1!.state).toBe('failed');
+  });
+});
+
+describe('resuming instead of restarting', () => {
+  it('does not pay the developer again when only the review was interrupted', async () => {
+    let p = await start('autonomous', '[demo:crash-review]');
+    p = await answer(p.id);
+    expect(p.status).toBe('failed');
+    const devRuns = () => p.runs.filter((r) => r.ticketId === 'T1' && (r.task === 'implement' || r.task === 'fix')).length;
+    expect(devRuns()).toBe(1);
+    retry(p.id);
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.status).toBe('done');
+    expect(devRuns()).toBe(1); // the committed work was checked and reviewed, not redone
+    expect(p.runs.filter((r) => r.task === 'acceptance' && r.ticketId === 'T1').length).toBe(1);
+    expect(p.tickets[0]!.attempts).toBe(1);
+  });
+
+  it('does not rerun testers or the audit that already reported', async () => {
+    let p = await start('autonomous', '[demo:crash-ux] [demo:crash-pentest]');
+    p = await answer(p.id);
+    expect(p.stage).toBe('verify');
+    expect(p.status).toBe('failed');
+    retry(p.id);
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.stage).toBe('security'); // testing finished; the penetration tester's tool then died once
+    expect(p.runs.filter((r) => r.task === 'persona_test').length).toBe(5); // five personas, each once
+    retry(p.id);
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.status).toBe('done');
+    expect(p.runs.filter((r) => r.task === 'security').length).toBe(1); // the audit was not repeated
+    expect(p.runs.filter((r) => r.task === 'pentest').length).toBe(2);
   });
 });

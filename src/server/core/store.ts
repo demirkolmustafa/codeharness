@@ -94,3 +94,8 @@ export function loadAccounts(): Record<string, AccountState> {
 export function saveAccounts(accounts: Record<string, AccountState>): void {
   writeJsonAtomic(accountsFile(), accounts);
 }
+
+/** Where a project's commits are checked out, clean, to be verified. Outside the workspace on purpose. */
+export function verifyDir(projectId: string): string {
+  return path.join(projectDir(projectId), 'verify');
+}

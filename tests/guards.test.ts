@@ -70,3 +70,25 @@ describe('http guards', () => {
     await app.close();
   });
 });
+
+describe('reading results out of test output', () => {
+  it('matches examples to pass and fail lines from different test runners, and never guesses', async () => {
+    const { parseExampleResults, failureSignature } = await import('../src/server/engine/checks.ts');
+    const out = [
+      '✔ E1 greeting a named person (0.6ms)',
+      'not ok 2 - E2 rejecting an empty name',
+      'PASS  acceptance/cli.test.js > E3 greeting from the command line',
+      'tests/test_api.py::test_E4_upgrade PASSED',
+      '✖ E5 duplicate webhook is ignored (1.2ms)',
+      'E12 is mentioned here without any result',
+      '✔ E10 something else',
+    ].join('\n');
+    const r = parseExampleResults(out, ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E12']);
+    expect(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.state]))).toEqual({ E1: 'passed', E2: 'failed', E3: 'passed', E4: 'passed', E5: 'failed', E6: 'not_seen', E12: 'not_seen' });
+    expect(r.E1!.line).toContain('E1 greeting');
+
+    // the same failure with different timings and counts has the same fingerprint; a different failure does not
+    expect(failureSignature(['test', 'expected 1 to equal 2 (3.21ms) at line 14'])).toBe(failureSignature(['test', 'expected 9 to equal 7 (0.5ms) at line 99']));
+    expect(failureSignature(['test', 'expected 1 to equal 2'])).not.toBe(failureSignature(['test', 'cannot find module greet']));
+  });
+});

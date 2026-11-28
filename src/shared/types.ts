@@ -134,6 +134,22 @@ export interface CheckResult {
   command: string;
   ok: boolean;
   output: string;
+  /** The exact commit this result is about. A result says nothing about any other commit. */
+  sha?: string;
+}
+
+/** What was seen in the acceptance test output for one example. */
+export interface ExampleEvidence {
+  state: 'passed' | 'failed' | 'not_seen';
+  /** The line of test output that named this example. */
+  line?: string;
+}
+
+/** Which revisions a ticket's passing checks were run on. */
+export interface TicketEvidence {
+  baseSha: string;
+  candidateSha: string;
+  verifiedAt: string;
 }
 
 export interface Ticket {
@@ -158,6 +174,10 @@ export interface Ticket {
   feedback?: string;
   review?: Review;
   checks?: CheckResult[];
+  evidence?: TicketEvidence;
+  exampleResults?: Record<string, ExampleEvidence>;
+  /** Fingerprint of the last failure, to notice when a repair changes nothing. */
+  lastFailure?: string;
 }
 
 export interface SecurityFinding {
@@ -225,6 +245,13 @@ export interface Project {
   tickets: Ticket[];
   integration?: CheckResult[];
   verification?: Verification;
+  /** Checkpoints inside long stages, so an interrupted stage resumes instead of starting over. */
+  progress?: {
+    /** Content fingerprints (git tree ids) of states whose checks passed. */
+    verifiedTrees?: string[];
+    testing?: { tree: string; reports: Record<string, unknown> };
+    audit?: { tree: string; result: unknown };
+  };
   security?: SecurityResult;
   gate?: Gate;
   runs: Run[];

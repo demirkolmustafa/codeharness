@@ -71,6 +71,32 @@ export async function changedFilesFromMain(cwd: string): Promise<string[]> {
   return (await git(cwd, ['diff', '--name-only', 'main...HEAD'])).split('\n').filter(Boolean);
 }
 
+export async function shaOf(cwd: string, ref: string): Promise<string> {
+  return (await git(cwd, ['rev-parse', '--verify', `${ref}^{commit}`])).trim();
+}
+
+/** Fingerprint of a commit's content. Two commits with the same files have the same tree id. */
+export async function treeOf(cwd: string, ref: string): Promise<string> {
+  return (await git(cwd, ['rev-parse', '--verify', `${ref}^{tree}`])).trim();
+}
+
+/**
+ * Check a commit out into an empty folder: exactly the committed files and
+ * nothing else. Whatever the agent left lying around in the workspace
+ * (installed packages, untracked files, caches) is not there.
+ */
+export async function checkoutClean(cwd: string, sha: string, dir: string): Promise<void> {
+  await removeClean(cwd, dir);
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  await git(cwd, ['worktree', 'add', '--detach', '--force', dir, sha]);
+}
+
+export async function removeClean(cwd: string, dir: string): Promise<void> {
+  await git(cwd, ['worktree', 'remove', '--force', dir], true);
+  fs.rmSync(dir, { recursive: true, force: true });
+  await git(cwd, ['worktree', 'prune'], true);
+}
+
 export async function trackedFiles(cwd: string): Promise<string[]> {
   return (await git(cwd, ['ls-files', '-z'])).split('\0').filter(Boolean);
 }

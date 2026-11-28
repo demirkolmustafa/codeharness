@@ -68,10 +68,16 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 
 **Brakes that do not depend on an agent behaving.**
 
-- The project's own check commands (`.harness/checks.json`) run after every ticket and again on the combined result. "Tests pass" is never taken on an agent's word.
-- A separate reviewer run reads each change before it can merge.
-- Each task may only change certain paths; anything else is reverted, even if the agent committed it. A developer agent cannot edit the specification, the acceptance tests or the checks.
-- Fix loops are capped (default 3 attempts), then the project stops and asks you.
+- **Checks run on a clean copy of one exact commit.** After every ticket, and again on the combined result, the project's check commands (`.harness/checks.json`) run in a fresh checkout that contains only committed files. Anything the agent left in its working folder (installed packages, untracked files, caches) is not there. "Tests pass" is never taken on an agent's word or on the state of its folder.
+- **Every result names the commit it is about.** A ticket records the commit that passed and the main-branch commit it was built on. If either has moved by the time the ticket is merged, the old result is not used: the branch is brought up to date and checked again.
+- **Each example is matched to a line of test output.** Acceptance tests are named with their example id, and the harness records the line that shows each one passing or failing. An example with no matching line is reported as "no test line seen", never as passed.
+- **The main branch is checked before a ticket starts.** If it already fails, the work stops and says so, instead of blaming the ticket and spending its repair attempts.
+- **Repairs stop when they stop helping.** Fix loops are capped (default 3 attempts), and end earlier if an attempt fails in exactly the same way as the one before it.
+- **A separate reviewer run reads each change before it can merge.**
+- **Each task may only change certain paths; anything else is reverted,** even if the agent committed it. A developer agent cannot edit the specification, the acceptance tests or the checks.
+- **Interrupted work resumes.** Work already committed for a ticket is checked and reviewed, not rebuilt; testers and the security audit that already reported on the same content are not run again.
+
+Limits of this: the clean copy runs on the same computer as the same user, not on a separate machine, and dependencies are installed again for every check, which is slower. Matching examples to test lines recognises the common pass and fail markers of test runners; an unusual output format shows up as "no test line seen" and a warning on the ticket.
 
 ## How agents talk while working
 

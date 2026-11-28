@@ -130,12 +130,27 @@ export const mockAdapter: AgentAdapter = {
           write(cwd, 'src/cli.js', "import { greet } from './greet.js';\n\nexport function main(argv) {\n  return greet(argv[0] ?? '');\n}\n");
           write(cwd, 'test/cli.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { main } from '../src/cli.js';\n\ntest('main greets the first argument', () => {\n  assert.equal(main(['Ada']), 'Hello, Ada!');\n});\n");
           if (has('dependency')) write(cwd, 'package.json', json({ name: 'demo', version: '0.0.1', type: 'module', private: true, dependencies: { 'left-pad': '1.3.0' } }) + '\n');
+        } else if (has('leftover') && req.task === 'implement') {
+          // Scenario: works only because of a file the developer left lying around, which git ignores.
+          write(cwd, 'node_modules/local-helper.js', "export const hello = (n) => `Hello, ${n}!`;\n");
+          write(cwd, 'src/greet.js', "import { hello } from '../node_modules/local-helper.js';\n\nexport function greet(name) {\n  if (typeof name !== 'string' || name.trim() === '') throw new Error('name is required');\n  return hello(name.trim());\n}\n");
+          write(cwd, 'test/greet.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('greets by name', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n");
+        } else if (has('stuck')) {
+          // Scenario: every attempt produces the same wrong code.
+          write(cwd, 'src/greet.js', "export function greet(name) {\n  return `Hi ${name}`;\n}\n");
+          write(cwd, 'test/greet.test.js', `import test from 'node:test';\ntest('placeholder ${Date.now()}', () => {});\n`);
         } else {
           write(cwd, 'src/greet.js', "export function greet(name) {\n  if (typeof name !== 'string' || name.trim() === '') {\n    throw new Error('name is required');\n  }\n  return `Hello, ${name.trim()}!`;\n}\n");
           write(cwd, 'test/greet.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('greets by name', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n");
         }
         break;
       case 'review':
+        // Scenario: the reviewer's tool dies once, after the developer's work is already committed.
+        if (has('crash-review') && !exists('.harness/tmp/review-crashed')) {
+          write(cwd, '.harness/tmp/review-crashed', 'x');
+          req.onOutput('reviewer tool crashed\n');
+          return { exitCode: 1, timedOut: false };
+        }
         write(cwd, out, json({ verdict: 'approve', summary: 'Matches the ticket and is covered by tests.', findings: [{ severity: 'minor', file: 'src', summary: 'Consider documenting the public function.' }] }));
         break;
       case 'security': {
@@ -156,12 +171,20 @@ export const mockAdapter: AgentAdapter = {
         break;
       }
       case 'ux_test':
+        if (has('crash-ux') && !exists('.harness/tmp/ux-crashed')) {
+          write(cwd, '.harness/tmp/ux-crashed', 'x');
+          return { exitCode: 1, timedOut: false };
+        }
         write(cwd, out, json({ applicable: true, summary: 'Both flows in the design work as written.', exercised: 'Ran both flows from docs/ux.md.', findings: [] }));
         break;
       case 'verify_fix':
         write(cwd, 'src/usability-fix.js', 'export const HINT = "Example: greet Ada";\n');
         break;
       case 'pentest': {
+        if (has('crash-pentest') && !exists('.harness/tmp/pentest-crashed')) {
+          write(cwd, '.harness/tmp/pentest-crashed', 'x');
+          return { exitCode: 1, timedOut: false };
+        }
         const exploit = has('exploit');
         write(cwd, 'docs/pentest-report.md', exploit ? '# Penetration test\n\nStarted the tool locally. A very long name made it use unbounded memory.\n\n**Verdict: fail.**\n' : '# Penetration test\n\nStarted the tool locally and tried malformed, oversized and hostile input. Nothing exploitable found.\n\n**Verdict: pass.**\n');
         write(cwd, out, json(exploit ? { verdict: 'fail', summary: 'One exploitable weakness.', findings: [{ severity: 'high', title: 'Oversized input exhausts memory', file: 'src/greet.js', recommendation: 'Reject names over a fixed length.' }] } : { verdict: 'pass', summary: 'Ran the tool locally with hostile input; nothing exploitable.', findings: [] }));
