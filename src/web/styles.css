@@ -205,3 +205,41 @@ textarea { resize: vertical; }
 
 .advice { font-style: italic; margin-top: .2rem; }
 .banner.small { padding: .35rem .5rem; margin: .3rem 0; }
+
+/* ---- interview: one decision per block, readable line length, calm type ---- */
+.interview { max-width: 46rem; }
+.iv-head h3 { font-size: 1.25rem; margin-bottom: .3rem; }
+.iv-head p { margin: 0 0 .3rem; color: var(--ink); line-height: 1.55; }
+.iv-meta { color: var(--muted) !important; font-size: .85rem; }
+.iv-earlier { border: 1px solid var(--line); border-radius: 8px; margin: 1rem 0; background: var(--panel); }
+.iv-earlier summary { padding: .55rem .8rem; cursor: pointer; color: var(--muted); }
+.iv-earlier dl { margin: 0; padding: 0 .9rem .6rem; }
+.iv-earlier dl > div { padding: .5rem 0; border-top: 1px solid var(--line); }
+.iv-earlier dt { font-weight: 600; font-size: .9rem; }
+.iv-earlier dd { margin: .15rem 0 0; color: var(--muted); white-space: pre-wrap; }
+
+.iv-q { display: grid; grid-template-columns: 2rem 1fr; gap: .9rem; padding: 1.5rem 0; border-top: 1px solid var(--line); scroll-margin-top: 1rem; }
+.iv-q.missing { border-left: 3px solid var(--bad); padding-left: .8rem; margin-left: -.95rem; }
+.iv-num { width: 1.9rem; height: 1.9rem; border-radius: 50%; background: var(--code-bg); color: var(--muted); display: grid; place-items: center; font-weight: 700; font-size: .9rem; margin-top: .1rem; }
+.iv-body { min-width: 0; }
+.iv-body h4 { font-size: 1.08rem; margin: 0 0 .35rem; font-weight: 700; line-height: 1.35; }
+.iv-context { margin: 0 0 .5rem; color: var(--muted); line-height: 1.55; }
+.iv-question { margin: 0 0 .6rem; line-height: 1.55; font-size: 1rem; }
+.iv-question.solo { font-weight: 600; font-size: 1.05rem; }
+.iv-why { margin: 0 0 .9rem; padding: .5rem .75rem; background: var(--code-bg); border-radius: 6px; font-size: .9rem; line-height: 1.5; color: var(--ink); }
+.iv-why span { font-weight: 700; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-right: .4rem; }
+
+.iv-options { display: grid; gap: .4rem; margin-bottom: .6rem; }
+.iv-opt { display: grid; grid-template-columns: auto 1fr auto; align-items: start; gap: .65rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; line-height: 1.45; }
+.iv-opt:hover { border-color: var(--muted); }
+.iv-opt.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.iv-opt input { margin: .25rem 0 0; accent-color: var(--accent); width: 1rem; height: 1rem; }
+.iv-opt.quiet { border-style: dashed; color: var(--muted); }
+.iv-opt.quiet.on { color: var(--ink); border-style: solid; }
+.iv-rec { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ok); background: var(--ok-bg); padding: .15rem .5rem; border-radius: 99px; white-space: nowrap; margin-top: .1rem; }
+.iv-body textarea { margin-top: .2rem; line-height: 1.5; }
+.iv-link { font: inherit; font-size: .88rem; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.iv-unsure { display: flex; gap: .5rem; align-items: center; margin-top: .6rem; color: var(--muted); font-size: .9rem; cursor: pointer; }
+.iv-missing { color: var(--bad); font-size: .88rem; margin: .5rem 0 0; }
+.iv-foot { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+@media (max-width: 760px) { .iv-q { grid-template-columns: 1fr; gap: .4rem; } .iv-opt { grid-template-columns: auto 1fr; } .iv-rec { grid-column: 2; justify-self: start; } }

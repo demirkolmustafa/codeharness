@@ -70,6 +70,11 @@ export type ProjectStatus =
 
 export interface Question {
   id: string;
+  /** A few words naming the decision, shown as the heading. */
+  title?: string;
+  /** Background the owner needs before the question makes sense. */
+  context?: string;
+  /** The question itself, one sentence. */
   question: string;
   why?: string;
   options?: string[];

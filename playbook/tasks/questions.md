@@ -19,14 +19,24 @@ In this round, ask **every question that can be answered now**: the ones whose a
 
 Rules:
 - Ask only for decisions and preferences. The product owner is not technical: never ask them to choose technology, and never ask for a fact you could work out yourself.
-- Give each question a short reason it matters, and where sensible 2 to 4 answer options with the one you recommend.
 - At most 6 questions per round.
 - **When no decision is left open, return an empty list.** Do not invent questions to fill a round.
+
+How to write each question, so a non-technical person can read it at a glance:
+
+- `title`: three to six words naming the decision, like a heading. No question mark.
+- `context`: only if needed, one or two short sentences of background: what they said earlier, or what the situation is. Leave it out when the question stands alone.
+- `question`: the question itself in one plain sentence of at most 25 words. Never put background in here.
+- `why`: one sentence on what changes depending on the answer.
+- `options`: 2 to 4 answers, each at most 12 words, each a complete answer that does not need the others to make sense. Do not add an "other" option; the form has one.
+- `recommended`: exactly one of the options, copied word for word.
+
+One decision per question. If you are asking two things, write two questions.
 
 Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json
-{"questions":[{"id":"q1","question":"...","why":"...","options":["...","..."],"recommended":"..."}]}
+{"questions":[{"id":"q1","title":"...","context":"...","question":"...","why":"...","options":["...","..."],"recommended":"..."}]}
 ```
 
-`options` and `recommended` are optional. An empty list ends the interview. Do not create any other file.
+`context`, `options` and `recommended` are optional. An empty list ends the interview. Do not create any other file.

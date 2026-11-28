@@ -17,14 +17,25 @@ Before the specification is written, every point that would otherwise be decided
 - edge cases the tester raised that have more than one sensible outcome;
 - cheaper variations or external services the feasibility paper raised, which change what the product owner gets or pays.
 
-Ask every such question that can be answered now. Leave out anything the brief or an earlier answer already settles, and anything that is purely a technical choice. Phrase each question in plain language with a concrete example of the situation, a reason it matters, and 2 to 4 options with the one you recommend. At most 6 questions per round.
+Ask every such question that can be answered now. Leave out anything the brief or an earlier answer already settles, and anything that is purely a technical choice. Put the concrete example of the situation in `context`. At most 6 questions per round.
 
 **When nothing is left that needs the product owner, return an empty list.**
+
+How to write each question, so a non-technical person can read it at a glance:
+
+- `title`: three to six words naming the decision, like a heading. No question mark.
+- `context`: only if needed, one or two short sentences of background: what they said earlier, or what the situation is. Leave it out when the question stands alone.
+- `question`: the question itself in one plain sentence of at most 25 words. Never put background in here.
+- `why`: one sentence on what changes depending on the answer.
+- `options`: 2 to 4 answers, each at most 12 words, each a complete answer that does not need the others to make sense. Do not add an "other" option; the form has one.
+- `recommended`: exactly one of the options, copied word for word.
+
+One decision per question. If you are asking two things, write two questions.
 
 Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json
-{"questions":[{"id":"q1","question":"...","why":"...","options":["...","..."],"recommended":"..."}]}
+{"questions":[{"id":"q1","title":"...","context":"...","question":"...","why":"...","options":["...","..."],"recommended":"..."}]}
 ```
 
 Do not create any other file.

@@ -246,7 +246,8 @@ describe('pipeline with simulated agents', () => {
     expect(p.status).toBe('awaiting_answers');
     const fromSpec = p.questions.filter((q) => q.answer === undefined);
     expect(fromSpec).toHaveLength(1); // the "None" bullet is not a question
-    expect(fromSpec[0]!.question).toContain('Names are treated as case-sensitive.');
+    expect(fromSpec[0]!.context).toContain('Names are treated as case-sensitive.');
+    expect(fromSpec[0]!.question).toBe('Is that what you want?');
     expect(fromSpec[0]!.stage).toBe('spec');
 
     submitAnswers(p.id, { [fromSpec[0]!.id]: 'Yes, that is right' });

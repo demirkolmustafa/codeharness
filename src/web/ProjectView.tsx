@@ -5,6 +5,7 @@ import { AUTONOMY_INFO, ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
 import { AUTONOMY_LEVELS, STAGES, type Autonomy, type Example, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
 import { api, onServerEvent, type ProjectDetail } from './api.ts';
 import { STATUS_LABEL, TICKET_LABEL } from './labels.ts';
+import { Interview } from './Interview.tsx';
 import { ProgressView } from './ProgressView.tsx';
 
 export function ProjectView({ id }: { id: string }) {
@@ -111,54 +112,6 @@ function Working({ project }: { project: Project }) {
       </p>
       <LogView id={project.id} runId={run.id} live />
     </div>
-  );
-}
-
-function Interview({ project, onSubmit }: { project: Project; onSubmit: (answers: Record<string, string>, finish: boolean) => void }) {
-  const pending = project.questions.filter((q) => q.answer === undefined);
-  const earlier = project.questions.filter((q) => q.answer !== undefined);
-  const round = pending[0]?.round ?? 1;
-  const atSpec = pending[0]?.stage === 'spec';
-  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(pending.map((q) => [q.id, q.recommended ?? ''])));
-  const set = (qid: string, value: string) => setAnswers((a) => ({ ...a, [qid]: value }));
-  return (
-    <form onSubmit={(e) => { e.preventDefault(); onSubmit(answers, false); }}>
-      <h3>{atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'} <span className="pill off">round {round}</span></h3>
-      <p className="muted">
-        {atSpec
-          ? 'Three agents looked at your brief from different angles and found points that could be read more than one way. These are your decisions, not theirs.'
-          : round === 1
-            ? 'Answer in your own words. The suggested answer is pre-filled where the analyst had a recommendation; change it freely.'
-            : 'These follow from your earlier answers.'}{' '}
-        The questions continue in rounds until nothing is left to assume.
-      </p>
-      {earlier.length > 0 && (
-        <details className="artifact">
-          <summary>Your {earlier.length} earlier answers</summary>
-          <div className="doc"><ul>{earlier.map((q) => <li key={q.id}><strong>{q.question}</strong><br />{q.answer}</li>)}</ul></div>
-        </details>
-      )}
-      {pending.map((q, i) => (
-        <div key={q.id} className="question">
-          <label htmlFor={q.id}><strong>{i + 1}. {q.question}</strong></label>
-          {q.why && <p className="muted small">Why it matters: {q.why}</p>}
-          {q.options && q.options.length > 0 && (
-            <div className="chips">
-              {q.options.map((o) => (
-                <button type="button" key={o} className={`chip ${answers[q.id] === o ? 'selected' : ''}`} onClick={() => set(q.id, o)}>
-                  {o}{o === q.recommended ? ' (recommended)' : ''}
-                </button>
-              ))}
-            </div>
-          )}
-          <textarea id={q.id} rows={2} value={answers[q.id] ?? ''} onChange={(e) => set(q.id, e.target.value)} placeholder="Your answer" />
-        </div>
-      ))}
-      <div className="actions">
-        <button className="btn primary">Send answers</button>
-        <button type="button" className="btn" title="The team stops asking. Anything still unsettled is written down as an assumption for you to review." onClick={() => onSubmit(answers, true)}>Send answers and stop asking</button>
-      </div>
-    </form>
   );
 }
 

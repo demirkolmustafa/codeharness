@@ -20,6 +20,8 @@ const QuestionsSchema = z.object({
     .array(
       z.object({
         id: z.string().min(1).max(20),
+        title: z.string().max(120).optional(),
+        context: z.string().max(1500).optional(),
         question: z.string().min(1),
         why: z.string().optional(),
         options: z.array(z.string()).max(6).optional(),
@@ -500,7 +502,7 @@ function clearOpenItems(ws: string): void {
 /** Tells the writing agent what to do with anything it cannot settle from the answers. */
 function openPolicy(project: Project, stage: Stage): string {
   return mayAskMore(project, stage)
-    ? `Do not write assumptions or open questions into the document, and do not decide unsettled points yourself. For every point you would otherwise have to assume, add a question to \`${OPEN_FILE}\`, in this shape, with the assumption you would have made as the recommended answer:\n\n\`\`\`json\n{"questions":[{"id":"q1","question":"...","why":"...","options":["...","..."],"recommended":"..."}]}\n\`\`\`\n\nThe product owner will answer and you will be asked to write the document again. If nothing is unsettled, write \`{"questions":[]}\`.`
+    ? `Do not write assumptions or open questions into the document, and do not decide unsettled points yourself. For every point you would otherwise have to assume, add a question to \`${OPEN_FILE}\`, in this shape, with the assumption you would have made as the recommended answer:\n\n\`\`\`json\n{"questions":[{"id":"q1","title":"a few words naming the decision","context":"background, if needed","question":"one short question","why":"...","options":["...","..."],"recommended":"..."}]}\n\`\`\`\n\nThe product owner will answer and you will be asked to write the document again. If nothing is unsettled, write \`{"questions":[]}\`.`
     : 'The product owner has ended the questions. For every point that is still unsettled, choose the most cautious reasonable reading and list it under a heading "Assumptions", marked as yours and not the product owner\'s.';
 }
 
@@ -533,7 +535,9 @@ function openItems(ws: string, docs: string[]): z.infer<typeof QuestionsSchema>[
   }
   const fromDoc = written.slice(0, 12).map((text, i) => ({
     id: `d${i}`,
-    question: `The analyst wrote this down without asking you: "${text.slice(0, 400)}" Is that what you want?`,
+    title: 'An assumption to confirm',
+    context: `The analyst wrote this down without asking you: "${text.slice(0, 400)}"`,
+    question: 'Is that what you want?',
     why: 'It was recorded as an assumption or open question. It should be your decision.',
     options: ['Yes, that is right', 'No (I will explain below)'],
     recommended: 'Yes, that is right',

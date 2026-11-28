@@ -39,18 +39,18 @@ export const mockAdapter: AgentAdapter = {
       case 'questions':
         write(cwd, out, json({
           questions: ctx.round === 1 ? [
-            { id: 'q1', question: 'Who is the main user of this product?', why: 'It decides which features matter first.', options: ['Just me', 'A small team', 'The public'], recommended: 'Just me' },
-            { id: 'q2', question: 'What is the single most important thing it must do?', why: 'The first version is built around this.' },
-            { id: 'q3', question: 'Does it store personal or sensitive data?', why: 'It changes the security requirements.', options: ['Yes', 'No', 'Not sure'], recommended: 'No' },
+            { id: 'q1', title: 'Main user', question: 'Who is the main user of this product?', why: 'It decides which features matter first.', options: ['Just me', 'A small team', 'The public'], recommended: 'Just me' },
+            { id: 'q2', title: 'The one essential job', question: 'What is the single most important thing it must do?', why: 'The first version is built around this.' },
+            { id: 'q3', title: 'Sensitive data', question: 'Does it store personal or sensitive data?', why: 'It changes the security requirements.', options: ['Yes', 'No', 'Not sure'], recommended: 'No' },
           ] : ctx.round === 2 ? [
-            { id: 'q1', question: 'You said who the user is. Should the greeting address them formally or casually?', why: 'It follows from your earlier answer and changes the wording of every greeting.', options: ['Casual ("Hello, Ada!")', 'Formal ("Good day, Ada.")'], recommended: 'Casual ("Hello, Ada!")' },
+            { id: 'q1', title: 'Tone of the greeting', context: 'You said who the main user is.', question: 'Should the greeting address them formally or casually?', why: 'It follows from your earlier answer and changes the wording of every greeting.', options: ['Casual ("Hello, Ada!")', 'Formal ("Good day, Ada.")'], recommended: 'Casual ("Hello, Ada!")' },
           ] : [],
         }));
         break;
       case 'spec_questions':
         write(cwd, out, json({
           questions: ctx.round === 1 ? [
-            { id: 'q1', question: 'The tester asks: what should happen when the name is empty or only spaces?', why: 'The draft does not say, and the two obvious readings give different products.', options: ['Reject it with an error', 'Greet a default name such as "friend"'], recommended: 'Reject it with an error' },
+            { id: 'q1', title: 'Empty names', context: 'The tester found that the draft does not say what happens when no name is given, or only spaces.', question: 'What should happen when the name is empty?', why: 'The draft does not say, and the two obvious readings give different products.', options: ['Reject it with an error', 'Greet a default name such as "friend"'], recommended: 'Reject it with an error' },
           ] : [],
         }));
         break;
