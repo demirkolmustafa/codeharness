@@ -51,6 +51,12 @@ export const STAGE_INFO: Record<StageId, StageInfo> = {
     role: 'security',
     plain: 'Scanners look for leaked secrets and vulnerable dependencies, a security auditor reads the code for weaknesses, and a penetration tester attacks a running copy of the product.',
   },
+  document: {
+    id: 'document',
+    title: 'Document',
+    role: 'writer',
+    plain: 'A technical writer writes a guide for each kind of reader: the people who use the product, the people who run it, and the developers who will maintain it. A second agent then follows the guides step by step to check they work.',
+  },
   done: {
     id: 'done',
     title: 'Done',
@@ -87,13 +93,14 @@ export const ROLE_INFO: Record<RoleId, { title: string; plain: string; group: st
   persona_tester: { title: 'Persona tester', group: 'Test', plain: 'Uses the finished product as different kinds of people would. Plays each persona in the playbook in turn.' },
   ux_tester: { title: 'UX tester', group: 'Test', plain: 'Checks the finished product against the UX design and usability and accessibility basics.' },
   security: { title: 'Security auditor', group: 'Secure', plain: 'Reads the code, configuration and dependencies for weaknesses.' },
+  writer: { title: 'Technical writer', group: 'Document', plain: 'Writes the user guide, the administrator guide and the developer guide from the finished product.' },
   pentester: { title: 'Penetration tester', group: 'Secure', plain: 'Attacks a running copy of the product on this computer to prove which weaknesses are real.' },
 };
 
 export type GateKind = Exclude<StageId, 'build' | 'done'> | 'ticket';
 
 const GATES: Record<Autonomy, ReadonlySet<GateKind>> = {
-  every_stage: new Set<GateKind>(['discover', 'spec', 'architecture', 'plan', 'ticket', 'verify', 'security']),
+  every_stage: new Set<GateKind>(['discover', 'spec', 'architecture', 'plan', 'ticket', 'verify', 'security', 'document']),
   key_decisions: new Set<GateKind>(['spec', 'architecture', 'security']),
   autonomous: new Set<GateKind>(),
 };
@@ -104,7 +111,7 @@ export function gateRequired(autonomy: Autonomy, kind: GateKind): boolean {
 }
 
 export function nextStage(stage: StageId): StageId {
-  const order: StageId[] = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'done'];
+  const order: StageId[] = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'document', 'done'];
   const i = order.indexOf(stage);
   return order[Math.min(i + 1, order.length - 1)]!;
 }
@@ -116,4 +123,5 @@ export const HARD_STOPS: string[] = [
   'A ticket changes a dependency file, or an agent asks to add a package or external service.',
   'The security audit or penetration test reports a critical or high finding.',
   'Testers find serious problems that automatic fixes did not resolve.',
+  'Following the documentation still fails after it was corrected.',
 ];

@@ -195,6 +195,13 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
           </ul>
         </div>
       )}
+      {gate.stage === 'document' && project.documentation && project.documentation.findings.length > 0 && (
+        <ul className="findings">
+          {project.documentation.findings.map((f, i) => (
+            <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.title} {f.detail && <span className="muted">— {f.detail}</span>}</li>
+          ))}
+        </ul>
+      )}
       {gate.stage === 'security' && project.security && project.security.findings.length > 0 && (
         <ul className="findings">
           {project.security.findings.map((f, i) => (

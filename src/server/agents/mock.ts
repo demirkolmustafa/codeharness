@@ -190,6 +190,24 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, out, json(exploit ? { verdict: 'fail', summary: 'One exploitable weakness.', findings: [{ severity: 'high', title: 'Oversized input exhausts memory', file: 'src/greet.js', recommendation: 'Reject names over a fixed length.' }] } : { verdict: 'pass', summary: 'Ran the tool locally with hostile input; nothing exploitable.', findings: [] }));
         break;
       }
+      case 'docs_write': {
+        const corrected = has('baddocs') && exists('docs/user-guide.md');
+        write(cwd, 'README.md', '# Greeting tool\n\nPrints a greeting for a name.\n\n- [User guide](docs/user-guide.md)\n- [Developer guide](docs/developer-guide.md)\n');
+        write(cwd, 'docs/user-guide.md', `# User guide\n\n## Greet someone\n\nRun \`${has('baddocs') && !corrected ? 'greet Ada' : 'node src/cli.js Ada'}\`. You will see \`Hello, Ada!\`.\n`);
+        write(cwd, 'docs/developer-guide.md', '# Developer guide\n\n## Run the tests\n\n`node --test "test/*.test.js"`\n\n## Layout\n\n`src/greet.js` builds the greeting; `src/cli.js` reads the arguments.\n');
+        write(cwd, out, json({ guides: [
+          { audience: 'end_user', file: 'docs/user-guide.md', applicable: true, summary: 'How to get a greeting.' },
+          { audience: 'administrator', file: 'docs/admin-guide.md', applicable: false, summary: 'Nothing to install centrally or administer.' },
+          { audience: 'developer', file: 'docs/developer-guide.md', applicable: true, summary: 'Running tests and code layout.' },
+        ] }));
+        break;
+      }
+      case 'docs_check': {
+        const guide = exists('docs/user-guide.md') ? fs.readFileSync(path.join(cwd, 'docs/user-guide.md'), 'utf8') : '';
+        const wrong = guide.includes('`greet Ada`');
+        write(cwd, out, json({ applicable: true, summary: wrong ? 'The user guide\'s only command does not exist.' : 'Every command in the guides worked as described.', exercised: 'Ran every command in the README, user guide and developer guide.', findings: wrong ? [{ severity: 'blocker', title: 'The command in the user guide does not exist', detail: 'docs/user-guide.md says to run `greet Ada`; there is no such command.', area: 'backend' }] : [] }));
+        break;
+      }
       case 'security_fix':
         write(cwd, 'src/hardening.js', 'export const MAX_NAME_LENGTH = 200;\n');
         break;

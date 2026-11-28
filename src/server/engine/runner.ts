@@ -16,6 +16,8 @@ const newRunId = () => `r${Date.now().toString(36)}${(counter++ % 1296).toString
 /** The approved contract. Only the specification tasks may touch these. */
 export const SPEC_FILES = ['docs/spec.md', 'docs/examples.json', 'docs/spec-examples.md'];
 export const ACCEPTANCE_DIR = 'acceptance/';
+/** The only files the technical writer may write. */
+export const GUIDE_FILES = ['README.md', 'docs/user-guide.md', 'docs/admin-guide.md', 'docs/developer-guide.md'];
 export const ESCALATION_FILE = '.harness/tmp/escalation.json';
 
 /**
@@ -47,6 +49,10 @@ function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
       return { allow: ['docs/pentest-report.md'] };
     case 'ux_design':
       return { allow: ['docs/ux.md'] };
+    case 'docs_write':
+      return { allow: GUIDE_FILES };
+    case 'docs_check':
+      return { allow: [] }; // the checker follows the guides; it does not edit them or the product
     case 'persona_test':
     case 'ux_test':
       return { allow: [] }; // testers report; they never change the product

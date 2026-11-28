@@ -1,7 +1,7 @@
 // Domain vocabulary shared by the server and the web UI.
 // Keep this file free of imports so both sides can use it.
 
-export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'done'] as const;
+export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'document', 'done'] as const;
 export type StageId = (typeof STAGES)[number];
 
 export const ROLES = [
@@ -18,6 +18,7 @@ export const ROLES = [
   'ux_tester',
   'security',
   'pentester',
+  'writer',
 ] as const;
 export type RoleId = (typeof ROLES)[number];
 
@@ -55,7 +56,9 @@ export type TaskId =
   | 'verify_fix'
   | 'security'
   | 'pentest'
-  | 'security_fix';
+  | 'security_fix'
+  | 'docs_write'
+  | 'docs_check';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -106,6 +109,19 @@ export interface TestFinding {
   area: Discipline;
   /** Who found it: a persona name, or "UX tester". */
   source: string;
+}
+
+export const AUDIENCES = ['end_user', 'administrator', 'developer'] as const;
+export type Audience = (typeof AUDIENCES)[number];
+
+/** The guides written for the people who will use, run and maintain the product. */
+export interface Documentation {
+  verdict: 'pass' | 'fail';
+  guides: { audience: Audience; file: string; applicable: boolean; summary: string }[];
+  /** What the checker actually followed step by step, and what it could only read. */
+  exercised: string;
+  /** Places where following a guide did not work or did not match the product. */
+  findings: { severity: 'blocker' | 'major' | 'minor'; title: string; detail?: string }[];
 }
 
 export interface Verification {
@@ -245,6 +261,7 @@ export interface Project {
   tickets: Ticket[];
   integration?: CheckResult[];
   verification?: Verification;
+  documentation?: Documentation;
   /** Checkpoints inside long stages, so an interrupted stage resumes instead of starting over. */
   progress?: {
     /** Content fingerprints (git tree ids) of states whose checks passed. */

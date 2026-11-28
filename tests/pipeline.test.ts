@@ -96,7 +96,7 @@ describe('pipeline with simulated agents', () => {
       await whenSettled(p.id);
       p = await answer(p.id); // the specification stage asks its own questions after the brief is approved
     }
-    expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'T2', 'verify', 'security']);
+    expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'T2', 'verify', 'security', 'document']);
     expect(p.status).toBe('done');
   });
 
@@ -430,5 +430,45 @@ describe('resuming instead of restarting', () => {
     expect(p.status).toBe('done');
     expect(p.runs.filter((r) => r.task === 'security').length).toBe(1); // the audit was not repeated
     expect(p.runs.filter((r) => r.task === 'pentest').length).toBe(2);
+  });
+});
+
+describe('documentation', () => {
+  it('writes a guide per kind of reader after everything else, and has a different agent follow them', async () => {
+    let p = await start('autonomous');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    const tasks = p.runs.map((r) => `${r.role}:${r.task}`);
+    expect(tasks.indexOf('writer:docs_write')).toBeGreaterThan(tasks.indexOf('pentester:pentest')); // the final product is what gets documented
+    expect(tasks.indexOf('tester:docs_check')).toBeGreaterThan(tasks.indexOf('writer:docs_write'));
+    expect(p.documentation?.verdict).toBe('pass');
+    expect(p.documentation?.guides.map((g) => `${g.audience}:${g.applicable}`)).toEqual(['end_user:true', 'administrator:false', 'developer:true']);
+    for (const f of ['README.md', 'docs/user-guide.md', 'docs/developer-guide.md']) expect(fs.existsSync(path.join(p.workspace, f)), f).toBe(true);
+    expect(fs.existsSync(path.join(p.workspace, 'docs/admin-guide.md'))).toBe(false); // not invented for a product with nothing to administer
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/delivery-record.md'), 'utf8')).toContain('administrator: not applicable');
+    expect(git(p.workspace, 'status', '--porcelain').trim()).toBe('');
+  });
+
+  it('sends the writer back when following a guide does not work', async () => {
+    let p = await start('autonomous', '[demo:baddocs]');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    expect(p.runs.filter((r) => r.task === 'docs_write').length).toBe(2);
+    expect(p.documentation?.verdict).toBe('pass');
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/user-guide.md'), 'utf8')).toContain('node src/cli.js Ada');
+  });
+
+  it('cannot change the product or the specification while documenting', async () => {
+    const { buildPrompt } = await import('../src/server/engine/playbook.ts');
+    expect(buildPrompt('writer', 'docs_write', { outputFile: 'x.json', problem: '' }, 'ultracave')).toContain('always plain language');
+    const { enforcePathRule } = await import('../src/server/engine/git.ts');
+    const { GUIDE_FILES } = await import('../src/server/engine/runner.ts');
+    let p = await start('autonomous');
+    p = await answer(p.id);
+    fs.writeFileSync(path.join(p.workspace, 'src/greet.js'), 'export const greet = () => "changed";\n');
+    fs.writeFileSync(path.join(p.workspace, 'docs/user-guide.md'), '# revised\n');
+    fs.writeFileSync(path.join(p.workspace, 'docs/spec.md'), '# rewritten\n');
+    expect((await enforcePathRule(p.workspace, { allow: GUIDE_FILES })).sort()).toEqual(['docs/spec.md', 'src/greet.js']);
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/user-guide.md'), 'utf8')).toBe('# revised\n');
   });
 });

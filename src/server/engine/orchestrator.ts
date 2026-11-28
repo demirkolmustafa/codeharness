@@ -3,15 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Autonomy, Discipline, Escalation, Example, Project, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
-import { DISCIPLINES } from '../../shared/types.ts';
+import type { Autonomy, Discipline, Documentation, Escalation, Example, Project, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
+import { AUDIENCES, DISCIPLINES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
 import { isValidId, loadProject, verifyDir, WORKSPACES_DIR } from '../core/store.ts';
 import { describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
 import { changedFilesFromMain, checkoutBranch, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainIntoCurrent, shaOf, treeOf } from './git.ts';
-import { ESCALATION_FILE, persist, runAgent, runAgentForJson, SPEC_FILES } from './runner.ts';
-import { runScanners } from '../security/scan.ts';
+import { ESCALATION_FILE, GUIDE_FILES, persist, runAgent, runAgentForJson, SPEC_FILES } from './runner.ts';
+import { runScanners, scanSecrets } from '../security/scan.ts';
 
 // ---------- output contracts the agents must satisfy ----------
 
@@ -96,6 +96,16 @@ const TestReportSchema = z.object({
   exercised: z.string().default(''),
   findings: z.array(TestFindingSchema).max(40).default([]),
 });
+
+/** What the technical writer hands back: one entry per kind of reader, each either written or declared not applicable. */
+const GuidesSchema = z
+  .object({
+    guides: z.array(z.object({ audience: z.enum(AUDIENCES), file: z.string(), applicable: z.boolean().default(true), summary: z.string().default('') })).max(6),
+  })
+  .superRefine((value, ctx) => {
+    for (const audience of AUDIENCES) if (!value.guides.some((g) => g.audience === audience)) ctx.addIssue({ code: 'custom', message: `There is no entry for the ${audience} audience. Every audience needs an entry, even if it is "not applicable".` });
+    for (const g of value.guides) if (g.applicable && !GUIDE_FILES.includes(g.file)) ctx.addIssue({ code: 'custom', message: `${g.file} is not one of the guide files: ${GUIDE_FILES.join(', ')}` });
+  });
 
 const EscalationSchema = z.object({
   kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked']),
@@ -409,6 +419,8 @@ async function step(project: Project): Promise<void> {
       return verifyStage(project);
     case 'security':
       return securityStage(project);
+    case 'document':
+      return documentStage(project);
     case 'done':
       await checkoutMain(ws);
       writeDeliveryRecord(project);
@@ -914,6 +926,55 @@ async function securityStage(project: Project): Promise<void> {
   }
 }
 
+/**
+ * The Document stage. A technical writer writes for three readers from the
+ * finished product. Because documentation that describes things the product
+ * does not do is worse than none, a different agent then follows each guide
+ * step by step, and the writer revises what did not hold up.
+ */
+async function documentStage(project: Project): Promise<void> {
+  const ws = project.workspace;
+  const max = getSettings().maxFixAttempts;
+  await checkoutMain(ws);
+  let problem = project.feedback.document ? `The product owner asked for these changes to the documentation:\n\n${project.feedback.document}` : '';
+
+  for (let attempt = 0; ; attempt++) {
+    const out = await runAgentForJson(project, { role: 'writer', task: 'docs_write', outputFile: '.harness/tmp/docs.json', vars: { problem: problem || '(This is the first draft; nothing to correct yet.)' } }, GuidesSchema);
+    for (const g of out.guides) if (g.applicable) requireFile(ws, g.file, 'technical writer');
+    requireFile(ws, 'README.md', 'technical writer');
+    await commitAll(ws, 'docs: user, administrator and developer guides');
+
+    const check = await runAgentForJson(project, { role: 'tester', task: 'docs_check', outputFile: '.harness/tmp/docs-check.json' }, TestReportSchema);
+    // Guides are the place a real key or password most easily gets pasted as an "example".
+    const leaked = (await scanSecrets(ws)).filter((f) => GUIDE_FILES.some((g) => f.file?.startsWith(g)));
+    const findings: Documentation['findings'] = [
+      ...leaked.map((f) => ({ severity: 'blocker' as const, title: `${f.title} (${f.file})`, detail: 'Replace it with an obviously fake placeholder.' })),
+      ...check.findings.map((f) => ({ severity: f.severity, title: f.title, detail: f.detail })),
+    ];
+    const serious = findings.filter((f) => f.severity !== 'minor');
+    project.documentation = { verdict: serious.length ? 'fail' : 'pass', guides: out.guides, exercised: check.exercised, findings };
+    persist(project);
+    if (serious.length === 0 || attempt >= max) break;
+    problem = `Someone followed your guides step by step and these things did not work or did not match the product. Correct the guides; do not change the product:\n\n${serious.map((f) => `- [${f.severity}] ${f.title}${f.detail ? `\n  ${f.detail}` : ''}`).join('\n')}`;
+  }
+
+  delete project.feedback.document;
+  const d = project.documentation!;
+  const written = d.guides.filter((g) => g.applicable);
+  const serious = d.findings.filter((f) => f.severity !== 'minor').length;
+  const gate = {
+    title: `Documentation: ${d.verdict === 'pass' ? 'checked' : 'problems remain'}`,
+    summary: `${written.length} guide(s) written${d.guides.some((g) => !g.applicable) ? `; not applicable to this product: ${d.guides.filter((g) => !g.applicable).map((g) => g.audience.replace('_', ' ')).join(', ')}` : ''}. A second agent followed them: ${d.exercised || 'it did not say what it ran'}. ${d.findings.length} finding(s), ${serious} serious.`,
+    artifacts: ['README.md', ...written.map((g) => g.file).filter((f) => f !== 'README.md')],
+  };
+  if (serious > 0) {
+    project.gate = { stage: 'document', ...gate, reasons: [`Following the guides still fails in places after ${max} round(s) of corrections.`] };
+    project.status = 'awaiting_approval';
+  } else {
+    finishStage(project, 'document', gate);
+  }
+}
+
 /** A generated record tracing every approved example to the ticket, checks and review that delivered it. No agent writes this. */
 function writeDeliveryRecord(project: Project): void {
   const lines = [
@@ -939,6 +1000,10 @@ function writeDeliveryRecord(project: Project): void {
     '## Testing by personas and UX',
     '',
     project.verification ? `Verdict: ${project.verification.verdict}. ${project.verification.findings.length} finding(s); see \`docs/test-report.md\`.` : 'Not run.',
+    '',
+    '## Documentation',
+    '',
+    ...(project.documentation ? project.documentation.guides.map((g) => `- ${g.audience.replace('_', ' ')}: ${g.applicable ? `\`${g.file}\`` : 'not applicable to this product'}`).concat(`- Checked by following the guides: ${project.documentation.verdict}, ${project.documentation.findings.length} finding(s).`) : ['Not written.']),
     '',
     '## Warnings',
     '',

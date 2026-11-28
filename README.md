@@ -31,14 +31,16 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 | Build | QA engineer; backend, frontend and DevOps developers; reviewer | Per ticket: acceptance tests written first by the QA engineer, then implementation by the developer of the ticket's discipline, checks, review, merge |
 | Test | Persona tester, UX tester | Each persona in `playbook/personas/` uses the finished product their own way, and a UX tester checks it against the design. Serious findings go to the right developer and everything is tested again. `docs/test-report.md` |
 | Secure | Security auditor, penetration tester | Secret scan and dependency audit, a code audit (`docs/security-report.md`), then an attack on a locally running copy (`docs/pentest-report.md`) |
+| Document | Technical writer, QA engineer | `README.md`, `docs/user-guide.md`, `docs/admin-guide.md` and `docs/developer-guide.md`, written from the finished product. A second agent follows each guide step by step; what does not work goes back to the writer |
 | Done | (generated) | `docs/delivery-record.md`: each example traced to its ticket, checks and review |
 
-**The team.** Thirteen roles in four groups, each assignable to its own agent, account and model:
+**The team.** Fourteen roles in five groups, each assignable to its own agent, account and model:
 
 - *Define*: product analyst, UX designer, architect, planner.
 - *Build*: QA engineer, backend developer, frontend developer, DevOps engineer, code reviewer.
 - *Test*: persona tester, UX tester.
 - *Secure*: security auditor, penetration tester.
+- *Document*: technical writer.
 
 **Personas.** The persona tester plays each file in `playbook/personas/` in turn: administrator, power user, everyday user, first-time user and assistive-technology user. Each has its own goals, knowledge and behaviour. A persona that does not exist for a product reports itself as not applicable. Add a file to add a persona; delete one to drop it. Each persona is one more agent run per test round.
 
@@ -56,13 +58,14 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 - *Key decisions only*: you approve the specification, architecture and security report.
 - *Mostly autonomous*: after the interview it runs to the end and stops only when blocked.
 
-**Five things always come to you, at every autonomy level:**
+**Six things always come to you, at every autonomy level:**
 
 1. An agent asks to change the approved specification or its acceptance tests.
 2. A ticket touches login, permissions, payments or personal data (flagged by the planner, plus a keyword check).
 3. A ticket changes a dependency file, or an agent asks to add a package or external service.
 4. The security audit or the penetration test reports a critical or high finding.
 5. Testers find serious problems that the capped rounds of automatic fixes did not resolve.
+6. Following the documentation still fails after the capped rounds of corrections.
 
 **Any model in any role.** The harness does not call models itself. Each role is assigned an agent CLI and optionally a model. OpenCode covers direct API keys and local models; the others use your existing subscriptions. The harness stores no API keys.
 
@@ -98,7 +101,7 @@ Under **Agents & settings**:
 - **Update notices.** For each installed tool the harness shows its version, whether a newer one is published (looked up from the npm registry, at most every six hours) and the command to update it. After updating, press *Check tools again*.
 - **Compatibility check.** The harness reads each tool's own help text and warns if an option it relies on is no longer listed. That is how you find out an update changed something, before a project fails on it.
 - **Model dropdowns.** The model boxes offer what each tool reports: Codex and OpenCode list their models, newer Gemini CLI versions do, and Claude Code names the aliases it accepts. You can still type any name. A tool listing a model does not mean your subscription includes it; *Check now* on the Accounts & usage page tests that.
-- **Recommended setup.** You choose a strongest, balanced and fastest model per tool (pre-filled from the tool's list where possible), and one button assigns all thirteen roles, with the other installed tools as fallbacks at the same tier. The rules: the strongest model where a mistake is expensive and runs are few (analyst, architect, planner, reviewer, security auditor, penetration tester); a balanced one for building; a fast one for persona testing, which repeats; and a checker never on the same tool as what it checks. These are judgements, not benchmark results. The Accounts & usage page and each project's delivery record are there to compare setups on your own projects.
+- **Recommended setup.** You choose a strongest, balanced and fastest model per tool (pre-filled from the tool's list where possible), and one button assigns all fourteen roles, with the other installed tools as fallbacks at the same tier. The rules: the strongest model where a mistake is expensive and runs are few (analyst, architect, planner, reviewer, security auditor, penetration tester); a balanced one for building; a fast one for persona testing, which repeats; and a checker never on the same tool as what it checks. These are judgements, not benchmark results. The Accounts & usage page and each project's delivery record are there to compare setups on your own projects.
 
 ## Accounts, fallbacks and usage
 

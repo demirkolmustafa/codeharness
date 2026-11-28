@@ -54,7 +54,7 @@ const SettingsBody = z.object({
   runTimeoutMinutes: z.number().int().min(1).max(240),
 });
 
-const ARTIFACT_RE = /^(docs\/[\w./-]+\.md|\.harness\/checks\.json)$/;
+const ARTIFACT_RE = /^(docs\/[\w./-]+\.md|README\.md|\.harness\/checks\.json)$/;
 
 export async function buildApp(opts: { port: number; serveWeb?: boolean }): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
