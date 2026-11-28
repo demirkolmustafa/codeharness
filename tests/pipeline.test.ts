@@ -331,7 +331,7 @@ describe('verification you can rely on', () => {
     // Checked in place it would have passed; checked clean it failed, and a repair followed.
     expect(p.runs.filter((r) => r.ticketId === 'T1' && (r.task === 'implement' || r.task === 'fix')).map((r) => r.task)).toEqual(['implement', 'fix']);
     expect(t1.attempts).toBe(2);
-    expect(fs.existsSync(path.join(p.workspace, 'node_modules/local-helper.js'))).toBe(true); // the leftover is still there, and did not help
+    expect(fs.existsSync(path.join(p.workspace, 'node_modules'))).toBe(false); // the leftover never reached the project folder either
   });
 
   it('ties every result to exact commits and records which test line exercised each example', async () => {

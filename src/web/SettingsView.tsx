@@ -223,7 +223,7 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
 
       <section className="card">
         <h3>Limits</h3>
-        <div className="row four">
+        <div className="row five">
           <label className="field">
             <span>Fix attempts per ticket before asking you</span>
             <input type="number" min={1} max={10} value={settings.maxFixAttempts} onChange={(e) => edit((d) => { d.maxFixAttempts = Number(e.target.value); })} />
@@ -231,6 +231,10 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           <label className="field">
             <span>Minutes before a single agent run is stopped</span>
             <input type="number" min={1} max={240} value={settings.runTimeoutMinutes} onChange={(e) => edit((d) => { d.runTimeoutMinutes = Number(e.target.value); })} />
+          </label>
+          <label className="field">
+            <span>Agents working at the same time</span>
+            <input type="number" min={1} max={8} value={settings.parallelAgents} onChange={(e) => edit((d) => { d.parallelAgents = Number(e.target.value); })} />
           </label>
           <label className="field">
             <span>Most interview rounds per stage</span>
@@ -241,6 +245,11 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <input type="number" min={1} max={10080} value={settings.limitCooldownMinutes} onChange={(e) => edit((d) => { d.limitCooldownMinutes = Number(e.target.value); })} />
           </label>
         </div>
+        <p className="muted small">
+          <strong>Agents working at the same time:</strong> with more than 1, tickets that do not depend on each other and do not touch the same files are built side by side,
+          and so are the testers. Each agent gets its own copy of the code; merging still happens one at a time. It is faster, not cheaper, and one account drains proportionally
+          faster. To give each agent its own account, add accounts above and list them as fallbacks for a role <em>with the same tool and model</em> as its first choice.
+        </p>
         <p className="muted small">Project folders: <code>{meta.workspacesDir}</code> · Harness data: <code>{meta.home}</code></p>
       </section>
 

@@ -96,6 +96,13 @@ export function saveAccounts(accounts: Record<string, AccountState>): void {
 }
 
 /** Where a project's commits are checked out, clean, to be verified. Outside the workspace on purpose. */
+let verifyCounter = 0;
+/** A fresh folder for each check, so several checks can run at the same time. */
 export function verifyDir(projectId: string): string {
-  return path.join(projectDir(projectId), 'verify');
+  return path.join(projectDir(projectId), 'verify', `${process.pid}-${verifyCounter++}`);
+}
+
+/** Where one piece of parallel work (a ticket, a tester) has its own copy of the code. Outside the workspace on purpose. */
+export function workDir(projectId: string, name: string): string {
+  return path.join(projectDir(projectId), 'work', name.toLowerCase().replace(/[^a-z0-9-]+/g, '-'));
 }

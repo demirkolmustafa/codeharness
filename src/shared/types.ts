@@ -309,6 +309,8 @@ export interface Project {
   };
   security?: SecurityResult;
   gate?: Gate;
+  /** Approvals waiting behind the current one, when several tickets finished together. */
+  pendingGates?: Gate[];
   runs: Run[];
 }
 
@@ -385,6 +387,8 @@ export interface Settings {
   tiers?: Partial<Record<AgentId, TierModels>>;
   /** Style of the agents' working commentary. */
   agentVoice: Voice;
+  /** How many agents may work at the same time within one project. 1 = one after another. */
+  parallelAgents: number;
   /** Upper bound on interview rounds per stage, so questioning cannot go on forever. */
   maxQuestionRounds: number;
   profiles: Profile[];

@@ -80,21 +80,70 @@ export async function treeOf(cwd: string, ref: string): Promise<string> {
   return (await git(cwd, ['rev-parse', '--verify', `${ref}^{tree}`])).trim();
 }
 
+// Git keeps one shared list of working copies per repository. Adding and
+// removing them from several agents at once can collide, so those few
+// bookkeeping commands go through one queue per repository. The agents' own
+// work (editing, committing in their own copy) is not queued.
+const queues = new Map<string, Promise<unknown>>();
+function queued<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
+  const next = (queues.get(cwd) ?? Promise.resolve()).then(fn, fn);
+  queues.set(cwd, next.catch(() => undefined));
+  return next;
+}
+
+async function forget(cwd: string, dir: string): Promise<void> {
+  await git(cwd, ['worktree', 'remove', '--force', dir], true);
+  fs.rmSync(dir, { recursive: true, force: true });
+  await git(cwd, ['worktree', 'prune'], true);
+}
+
 /**
  * Check a commit out into an empty folder: exactly the committed files and
  * nothing else. Whatever the agent left lying around in the workspace
  * (installed packages, untracked files, caches) is not there.
  */
-export async function checkoutClean(cwd: string, sha: string, dir: string): Promise<void> {
-  await removeClean(cwd, dir);
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-  await git(cwd, ['worktree', 'add', '--detach', '--force', dir, sha]);
+export function checkoutClean(cwd: string, sha: string, dir: string): Promise<void> {
+  return queued(cwd, async () => {
+    await forget(cwd, dir);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    await git(cwd, ['worktree', 'add', '--detach', '--force', dir, sha]);
+  });
 }
 
-export async function removeClean(cwd: string, dir: string): Promise<void> {
-  await git(cwd, ['worktree', 'remove', '--force', dir], true);
-  fs.rmSync(dir, { recursive: true, force: true });
-  await git(cwd, ['worktree', 'prune'], true);
+export function removeClean(cwd: string, dir: string): Promise<void> {
+  return queued(cwd, () => forget(cwd, dir));
+}
+
+/**
+ * Give a branch its own working copy, so an agent can work on it while others
+ * work elsewhere. If the copy already exists (an interrupted ticket), it is
+ * kept as it is.
+ */
+export function branchWorkspace(cwd: string, branch: string, dir: string): Promise<void> {
+  return queued(cwd, async () => {
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      const current = (await runProcess('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dir, timeoutMs: 60_000 })).output.trim();
+      if (current === branch) return;
+    }
+    await forget(cwd, dir);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const exists = (await git(cwd, ['branch', '--list', branch])).trim() !== '';
+    await git(cwd, exists ? ['worktree', 'add', '--force', dir, branch] : ['worktree', 'add', '--force', '-b', branch, dir, 'main']);
+  });
+}
+
+/** Bring the main branch's latest state into the branch checked out in `dir`. Returns false, leaving the copy untouched, if the two conflict. */
+export async function mergeMainInto(dir: string): Promise<boolean> {
+  const res = await runProcess('git', ['merge', '--no-edit', 'main'], { cwd: dir, timeoutMs: 120_000 });
+  if (res.exitCode === 0) return true;
+  await runProcess('git', ['merge', '--abort'], { cwd: dir, timeoutMs: 60_000 });
+  return false;
+}
+
+/** True if a change under one path entry could touch what the other covers. */
+export function pathsOverlap(a: string[], b: string[]): boolean {
+  const norm = (e: string) => e.replace(/^\.\//, '').replace(/\*+$/, '');
+  return a.some((x) => b.some((y) => { const [p, q] = [norm(x), norm(y)]; return p === q || (p.endsWith('/') && q.startsWith(p)) || (q.endsWith('/') && p.startsWith(q)) || p === '' || q === ''; }));
 }
 
 export async function trackedFiles(cwd: string): Promise<string[]> {

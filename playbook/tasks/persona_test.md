@@ -8,7 +8,7 @@ The product is in the current directory. `docs/brief.md` says what it is for; tr
 
 1. Decide whether this persona exists for this product. If not, report it as not applicable and stop.
 2. Get the product running, then do what this person came to do, the way they would. Then try what they would try when it goes wrong, and what they should not be allowed to do.
-3. Stop anything you started.
+3. Stop anything you started, and only what you started: other testers may be using their own copy of the product at the same time. If the environment variable `PORT` is set and the product lets you choose its port, start it on that port so you do not collide with them.
 
 Write your report as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 

@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter, AgentRunRequest } from './adapter.ts';
 
@@ -30,6 +32,11 @@ export const mockAdapter: AgentAdapter = {
     // Test scenarios, switched on by markers in the project idea.
     const has = (flag: string) => ctx.idea.includes(`[demo:${flag}]`);
     const exists = (rel: string) => fs.existsSync(path.join(cwd, rel));
+    // "This already happened once" markers for the crash scenarios. They are kept outside the
+    // working copy, because working copies are thrown away between runs.
+    const markerDir = path.join(os.tmpdir(), 'codeharness-mock', createHash('sha256').update(`${process.env.CODEHARNESS_HOME}|${ctx.projectName}|${ctx.idea}`).digest('hex').slice(0, 16));
+    const happened = (name: string) => fs.existsSync(path.join(markerDir, name));
+    const mark = (name: string) => { fs.mkdirSync(markerDir, { recursive: true }); fs.writeFileSync(path.join(markerDir, name), 'x'); };
     const examples = [
       { id: 'E1', story: 'S1', title: 'Greeting a named person', given: 'the name "Ada"', when: 'a greeting is requested', then: 'the result is "Hello, Ada!"' },
       { id: 'E2', story: 'S1', title: 'Rejecting an empty name', given: 'a name that is empty or only spaces', when: 'a greeting is requested', then: 'an error is raised and nothing is returned' },
@@ -102,7 +109,8 @@ export const mockAdapter: AgentAdapter = {
       case 'plan':
         write(cwd, out, json({
           tickets: [
-            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
+            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: has('parallel') ? ['src/greet.js', 'test/greet.test.js'] : ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
+            ...(has('parallel') ? [{ id: 'P1', title: 'Farewell function', description: 'Implement farewell(name). Independent of the greeting.', acceptance: [], dependsOn: [], module: 'farewell', examples: [], allowedPaths: ['src/farewell.js', 'test/farewell.test.js'], sensitive: false, discipline: 'backend' }] : []),
             { id: 'T2', title: 'Command-line entry', description: 'main(argv) reads a name and returns the greeting.', acceptance: [], dependsOn: ['T1'], module: 'cli', examples: ['E3'], allowedPaths: ['src/cli.js', 'test/', ...(has('dependency') ? ['package.json'] : [])], sensitive: has('sensitive'), discipline: 'frontend' },
             ...(has('devops') ? [{ id: 'T3', title: 'Reproducible run command', description: 'Add a script that runs the tool the same way everywhere.', acceptance: [], dependsOn: ['T2'], module: 'tooling', examples: [], allowedPaths: ['scripts/'], sensitive: false, discipline: 'devops' }] : []),
           ],
@@ -148,6 +156,9 @@ export const mockAdapter: AgentAdapter = {
         if (ctx.ticket?.kind === 'refactor') {
           // a repair attempt on a refactoring: the simulated developer repeats itself
           write(cwd, 'src/validate.js', "export const isValidName = (n) => typeof n === 'string';\n");
+        } else if (ctx.ticket?.id === 'P1') {
+          write(cwd, 'src/farewell.js', "export const farewell = (name) => `Goodbye, ${name}!`;\n");
+          write(cwd, 'test/farewell.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { farewell } from '../src/farewell.js';\n\ntest('says goodbye', () => {\n  assert.equal(farewell('Ada'), 'Goodbye, Ada!');\n});\n");
         } else if (ctx.ticket?.id === 'T3') {
           write(cwd, 'scripts/run.sh', '#!/bin/sh\nexec node src/cli.js "$@"\n');
         } else if (ctx.ticket?.id === 'T2') {
@@ -170,8 +181,8 @@ export const mockAdapter: AgentAdapter = {
         break;
       case 'review':
         // Scenario: the reviewer's tool dies once, after the developer's work is already committed.
-        if (has('crash-review') && !exists('.harness/tmp/review-crashed')) {
-          write(cwd, '.harness/tmp/review-crashed', 'x');
+        if (has('crash-review') && !happened('review')) {
+          mark('review');
           req.onOutput('reviewer tool crashed\n');
           return { exitCode: 1, timedOut: false };
         }
@@ -195,8 +206,8 @@ export const mockAdapter: AgentAdapter = {
         break;
       }
       case 'ux_test':
-        if (has('crash-ux') && !exists('.harness/tmp/ux-crashed')) {
-          write(cwd, '.harness/tmp/ux-crashed', 'x');
+        if (has('crash-ux') && !happened('ux')) {
+          mark('ux');
           return { exitCode: 1, timedOut: false };
         }
         write(cwd, out, json({ applicable: true, summary: 'Both flows in the design work as written.', exercised: 'Ran both flows from docs/ux.md.', findings: [] }));
@@ -205,8 +216,8 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, 'src/usability-fix.js', 'export const HINT = "Example: greet Ada";\n');
         break;
       case 'pentest': {
-        if (has('crash-pentest') && !exists('.harness/tmp/pentest-crashed')) {
-          write(cwd, '.harness/tmp/pentest-crashed', 'x');
+        if (has('crash-pentest') && !happened('pentest')) {
+          mark('pentest');
           return { exitCode: 1, timedOut: false };
         }
         const exploit = has('exploit');

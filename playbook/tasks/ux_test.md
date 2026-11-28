@@ -5,7 +5,7 @@ The product is in the current directory. Read `docs/ux.md` (the design it was bu
 1. Get the product running and walk every flow in `docs/ux.md` from start to finish, including the empty first-time state and the error paths.
 2. Compare what was built with what was designed, state by state and word by word.
 3. Check the usability and accessibility basics listed in your role.
-4. Stop anything you started.
+4. Stop anything you started, and only what you started: other testers may be using their own copy of the product at the same time. If the environment variable `PORT` is set and the product lets you choose its port, start it on that port so you do not collide with them.
 
 Write your report as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 

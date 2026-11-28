@@ -13,7 +13,7 @@ export function defaultSettings(preferred: AgentId = 'claude'): Settings {
     CLI_IDS.map((id) => [id, { command: CLI_SPECS[id].defaultCommand, extraArgs: [] }]),
   ) as unknown as Settings['agents'];
   const fallbacks = Object.fromEntries(ROLES.map((r) => [r, []])) as unknown as Settings['fallbacks'];
-  return { roles, agents, maxFixAttempts: 3, runTimeoutMinutes: 30, maxQuestionRounds: 6, agentVoice: 'ultracave', profiles: [], fallbacks, limitCooldownMinutes: 60 };
+  return { roles, agents, maxFixAttempts: 3, runTimeoutMinutes: 30, maxQuestionRounds: 6, parallelAgents: 1, agentVoice: 'ultracave', profiles: [], fallbacks, limitCooldownMinutes: 60 };
 }
 
 export function getSettings(): Settings {

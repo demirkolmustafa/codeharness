@@ -78,6 +78,10 @@ export interface AgentJob {
   ticket?: Ticket;
   /** Workspace-relative file the agent must write its structured result to. */
   outputFile?: string;
+  /** Folder to work in, when this run has its own copy of the code. Defaults to the project workspace. */
+  cwd?: string;
+  /** Extra environment variables for this run. */
+  env?: Record<string, string>;
   /** Persona name, for persona test tasks. */
   persona?: string;
   /** Interview round number, for question tasks. */
@@ -98,8 +102,7 @@ export function persist(project: Project): void {
 export async function runAgent(project: Project, job: AgentJob): Promise<Run> {
   const settings = getSettings();
   const chain = chainFor(job.role, project.demo, settings);
-  const usable = chain.filter((a) => !isLimited(a));
-  for (const assignment of usable) {
+  for (const assignment of spread(chain.filter((a) => !isLimited(a)), chain[0]!)) {
     const outcome = await runOnce(project, job, assignment, settings);
     if (!outcome.limited) return outcome.run;
   }
@@ -109,6 +112,21 @@ export async function runAgent(project: Project, job: AgentJob): Promise<Run> {
       (resets ? ` The earliest is expected back at ${resets.toLocaleString()}.` : '') +
       ' Press Retry after that, or add another account for this role under Agents & settings.',
   );
+}
+
+// How many agents are using each account right now.
+const inUse = new Map<string, number>();
+
+/**
+ * When several agents work at once, give each its own account where the role
+ * has more than one that are interchangeable (same tool and model as the first
+ * choice). Accounts on a different tool or model stay what they were: a
+ * fallback for when a limit is hit, not a way to spread load.
+ */
+function spread(usable: RoleAssignment[], primary: RoleAssignment): RoleAssignment[] {
+  const same = (a: RoleAssignment) => a.agent === primary.agent && a.model === primary.model;
+  const equivalent = usable.filter(same).map((a, i) => ({ a, i })).sort((x, y) => (inUse.get(accountKey(x.a)) ?? 0) - (inUse.get(accountKey(y.a)) ?? 0) || x.i - y.i).map((x) => x.a);
+  return [...equivalent, ...usable.filter((a) => !same(a))];
 }
 
 async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignment, settings: Settings): Promise<{ run: Run; limited: boolean }> {
@@ -135,26 +153,32 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
     emit({ type: 'log', projectId: project.id, runId: run.id, chunk });
   };
 
-  const tmpDir = path.join(project.workspace, '.harness', 'tmp');
+  const dir = job.cwd ?? project.workspace;
+  const tmpDir = path.join(dir, '.harness', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   const promptFile = `.harness/tmp/prompt-${run.id}.md`;
   const vars = { projectName: project.name, idea: project.idea, outputFile: job.outputFile ?? '', ...job.vars };
-  fs.writeFileSync(path.join(project.workspace, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
-  if (job.outputFile) fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
+  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
+  if (job.outputFile) {
+    fs.rmSync(path.join(dir, job.outputFile), { force: true });
+    fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
+  }
+  const key = accountKey(assignment);
+  inUse.set(key, (inUse.get(key) ?? 0) + 1);
   // Work left uncommitted by an earlier step must not be judged by this task's
   // path rule, so it is checkpointed first. The rule then only sees this run's changes.
-  await commitAll(project.workspace, 'chore: checkpoint before agent run');
-  const before = await headSha(project.workspace);
+  await commitAll(dir, 'chore: checkpoint before agent run');
+  const before = await headSha(dir);
   const started = Date.now();
 
   try {
     const result = await adapter.run({
-      cwd: project.workspace,
+      cwd: dir,
       promptFile,
       task: job.task,
       model: assignment.model,
       timeoutMs: settings.runTimeoutMinutes * 60_000,
-      env: profile?.env ?? {},
+      env: { ...profile?.env, ...job.env },
       onOutput: log,
       ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, outputFile: job.outputFile, round: job.round, persona: job.persona },
     });
@@ -162,8 +186,13 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
     recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);
 
     // Whatever happened, the agent's changes are checked against the task's path rule.
-    if (await uncommitTo(project.workspace, before)) log('\n[harness] The agent committed on its own; the commit was undone so its changes could be checked.\n');
-    const reverted = await enforcePathRule(project.workspace, pathRuleFor(job.task, job.ticket));
+    if (await uncommitTo(dir, before)) log('\n[harness] The agent committed on its own; the commit was undone so its changes could be checked.\n');
+    const reverted = await enforcePathRule(dir, pathRuleFor(job.task, job.ticket));
+    // A run in its own copy hands its result file back to the project workspace, where the engine reads it.
+    if (dir !== project.workspace && job.outputFile && fs.existsSync(path.join(dir, job.outputFile))) {
+      fs.mkdirSync(path.dirname(path.join(project.workspace, job.outputFile)), { recursive: true });
+      fs.copyFileSync(path.join(dir, job.outputFile), path.join(project.workspace, job.outputFile));
+    }
     if (reverted.length > 0) {
       run.note = `Reverted changes outside this task's permitted paths: ${reverted.join(', ')}`;
       run.reverted = reverted;
@@ -188,9 +217,27 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
     log(`\n[harness] ${run.note}\n`);
     throw err;
   } finally {
+    inUse.set(key, Math.max(0, (inUse.get(key) ?? 1) - 1));
     run.endedAt = new Date().toISOString();
     persist(project);
   }
+}
+
+/** Run `fn` over `items`, at most `limit` at a time, keeping the order of results. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    for (let i = next++; i < items.length; i = next++) {
+      try {
+        results[i] = { status: 'fulfilled', value: await fn(items[i]!, i) };
+      } catch (reason) {
+        results[i] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return results;
 }
 
 /** Run an agent that must produce a JSON file, and validate it. One retry on bad output. */

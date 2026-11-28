@@ -102,16 +102,53 @@ function Stepper({ project }: { project: Project }) {
 }
 
 function Working({ project }: { project: Project }) {
-  const run = [...project.runs].reverse().find((r) => r.status === 'running');
-  if (!run) return <p className="muted"><span className="spinner" /> Running checks or preparing the next step…</p>;
+  const running = project.runs.filter((r) => r.status === 'running');
+  if (running.length === 0) return <p className="muted"><span className="spinner" /> Running checks or preparing the next step…</p>;
+  if (running.length === 1) {
+    const run = running[0]!;
+    return (
+      <div>
+        <p>
+          <span className="spinner" /> <strong>{ROLE_INFO[run.role].title}</strong> is working ({run.agent}{run.profile ? `, ${run.profile}` : ''}{run.model ? `, ${run.model}` : ''})
+          {run.ticketId && <> on ticket <strong>{run.ticketId}</strong></>}. This can take several minutes.
+        </p>
+        <LogView id={project.id} runId={run.id} live />
+      </div>
+    );
+  }
   return (
     <div>
-      <p>
-        <span className="spinner" /> <strong>{ROLE_INFO[run.role].title}</strong> is working ({run.agent}{run.model ? `, ${run.model}` : ''})
-        {run.ticketId && <> on ticket <strong>{run.ticketId}</strong></>}. This can take several minutes.
-      </p>
-      <LogView id={project.id} runId={run.id} live />
+      <p><span className="spinner" /> <strong>{running.length} agents</strong> are working at the same time. Open one to follow it.</p>
+      <div className="agents">{running.map((run) => <AgentRun key={run.id} id={project.id} run={run} />)}</div>
     </div>
+  );
+}
+
+/** One row per agent working right now: who, on what, for how long, and its latest line of output. */
+function AgentRun({ id, run }: { id: string; run: Run }) {
+  const [last, setLast] = useState('');
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    const off = onServerEvent((e) => {
+      if (e.type !== 'log' || e.runId !== run.id) return;
+      const line = e.chunk.trim().split('\n').pop();
+      if (line) setLast(line.slice(0, 200));
+    });
+    return () => { clearInterval(tick); off(); };
+  }, [run.id]);
+  const secs = Math.max(0, Math.round((now - new Date(run.startedAt).getTime()) / 1000));
+  return (
+    <details className="agent-run">
+      <summary>
+        <span className="spinner" />
+        <span className="who">{ROLE_INFO[run.role].title}</span>
+        {run.ticketId && <span className="pill off">{run.ticketId}</span>}
+        <span className="muted small">{run.agent}{run.profile ? ` · ${run.profile}` : ''}{run.model ? ` · ${run.model}` : ''} · {secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`}</span>
+        <span className="last">{last}</span>
+      </summary>
+      <LogView id={id} runId={run.id} live />
+    </details>
   );
 }
 

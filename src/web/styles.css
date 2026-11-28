@@ -249,3 +249,13 @@ textarea { resize: vertical; }
 .rf-line { display: block; font-size: .9rem; color: var(--muted); line-height: 1.45; }
 .rf-line em { font-style: normal; font-weight: 600; color: var(--ink); }
 .rf-tags { display: flex; flex-direction: column; gap: .25rem; align-items: flex-end; }
+
+.row.five { grid-template-columns: repeat(5, 1fr); align-items: end; }
+@media (max-width: 900px) { .row.five { grid-template-columns: 1fr 1fr; } }
+/* ---- several agents at once ---- */
+.agents { display: grid; gap: .6rem; }
+.agent-run { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.agent-run > summary { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; cursor: pointer; flex-wrap: wrap; }
+.agent-run > summary .who { font-weight: 600; }
+.agent-run > summary .last { flex: 1 1 14rem; min-width: 0; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-run .log { margin: 0 .6rem .6rem; max-height: 220px; }

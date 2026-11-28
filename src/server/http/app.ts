@@ -43,6 +43,7 @@ const SettingsBody = z.object({
   fallbacks: z.record(z.enum(ROLES), z.array(Assignment).max(5)),
   limitCooldownMinutes: z.number().int().min(1).max(10_080).default(60),
   maxQuestionRounds: z.number().int().min(1).max(20).default(6),
+  parallelAgents: z.number().int().min(1).max(8).default(1),
   agentVoice: z.enum(VOICES).default('ultracave'),
   // Only the installed tools have tiers, so this must not demand an entry for every tool.
   tiers: z.partialRecord(z.enum(AGENTS), z.object({ strong: ModelName, balanced: ModelName, fast: ModelName })).optional(),

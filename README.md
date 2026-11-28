@@ -85,6 +85,18 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 
 Limits of this: the clean copy runs on the same computer as the same user, not on a separate machine, and dependencies are installed again for every check, which is slower. Matching examples to test lines recognises the common pass and fail markers of test runners; an unusual output format shows up as "no test line seen" and a warning on the ticket.
 
+## Several agents at once
+
+Under **Agents & settings**, *Agents working at the same time* (default 1) lets one project use several agents in parallel:
+
+- **Tickets** that do not depend on each other and do not share any permitted file are built side by side, each in its own copy of the code on its own branch.
+- **Merging is never parallel.** Finished tickets are merged one after another, and each one after the first is brought up to date with the main branch and checked again before it goes in. If two tickets turn out to conflict, the later one goes back to its developer.
+- **Testers** (the personas and the UX tester) and the two specification challenges also run side by side, each in a throwaway copy, with a different port number suggested to each tester.
+- **Accounts.** Where a role's fallbacks use the same tool and model as its first choice, parallel agents are spread across those accounts. Fallbacks on a different tool or model are only used when a limit is hit.
+- **Approvals** for tickets that finished together are queued and shown one after another.
+
+It is faster, not cheaper. How much faster depends on how many tickets are independent; the first ticket, which sets the project up, always runs alone. Two testers that both start a product which ignores the suggested port can still collide.
+
 ## How agents talk while working
 
 Agents narrate as they work, and that narration costs tokens. Under **Agents & settings** you choose its style: *Ultracave* (the default: fragments, one word where one is enough, each fact once), *Caveman* (terse but grammatical) or *Normal*. The styles follow the approach of the open-source [Caveman](https://github.com/JuliusBrussee/caveman) project (Apache-2.0); the rules here are written for this harness and live in `playbook/style/`. CodeHarness is not affiliated with that project.
