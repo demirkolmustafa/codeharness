@@ -24,6 +24,13 @@ export type RoleId = (typeof ROLES)[number];
 export const AGENTS = ['claude', 'codex', 'gemini', 'opencode', 'mock'] as const;
 export type AgentId = (typeof AGENTS)[number];
 
+/**
+ * How agents phrase their working commentary. Anything the product owner reads
+ * or answers is always written in plain language, whatever this is set to.
+ */
+export const VOICES = ['normal', 'caveman', 'ultracave'] as const;
+export type Voice = (typeof VOICES)[number];
+
 export const AUTONOMY_LEVELS = ['every_stage', 'key_decisions', 'autonomous'] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
@@ -292,6 +299,8 @@ export interface Settings {
   agents: Record<Exclude<AgentId, 'mock'>, AgentConfig>;
   maxFixAttempts: number;
   runTimeoutMinutes: number;
+  /** Style of the agents' working commentary. */
+  agentVoice: Voice;
   /** Upper bound on interview rounds per stage, so questioning cannot go on forever. */
   maxQuestionRounds: number;
   profiles: Profile[];

@@ -73,6 +73,14 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 - Each task may only change certain paths; anything else is reverted, even if the agent committed it. A developer agent cannot edit the specification, the acceptance tests or the checks.
 - Fix loops are capped (default 3 attempts), then the project stops and asks you.
 
+## How agents talk while working
+
+Agents narrate as they work, and that narration costs tokens. Under **Agents & settings** you choose its style: *Ultracave* (the default: fragments, one word where one is enough, each fact once), *Caveman* (terse but grammatical) or *Normal*. The styles follow the approach of the open-source [Caveman](https://github.com/JuliusBrussee/caveman) project (Apache-2.0); the rules here are written for this harness and live in `playbook/style/`. CodeHarness is not affiliated with that project.
+
+The compressed style applies only to the agents' terminal commentary, which appears in run logs, and to three working papers that only another agent reads. **Everything you read or answer is always in plain language**: questions and their options, every document under `docs/`, reports, findings, approval summaries, and anything written into the product (code comments, user-facing text). That rule is added to every prompt in every style.
+
+What to expect: most of what an agent produces is file content, which stays uncompressed, so the saving is in the commentary only. Whether a given model follows the style is up to the model; the harness does not check prose style.
+
 ## Progress dashboard
 
 Each project opens on a **Progress** tab: definitions completed, work items (in progress, blocked, completed), acceptance examples verified, and effort, followed by one stacked bar per work package (the module the planner assigned each ticket to) with an All / Active / Blocked filter. An example counts as verified only when its ticket is merged and the acceptance tests for that ticket passed; nothing on the dashboard comes from an agent's own report.

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AGENTS, AUTONOMY_LEVELS, ROLES, type Meta, type Settings } from '../../shared/types.ts';
+import { AGENTS, AUTONOMY_LEVELS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
 import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
@@ -42,6 +42,7 @@ const SettingsBody = z.object({
   fallbacks: z.record(z.enum(ROLES), z.array(Assignment).max(5)),
   limitCooldownMinutes: z.number().int().min(1).max(10_080).default(60),
   maxQuestionRounds: z.number().int().min(1).max(20).default(6),
+  agentVoice: z.enum(VOICES).default('ultracave'),
   agents: z.record(
     z.enum(['claude', 'codex', 'gemini', 'opencode']),
     z.object({ command: z.string().trim().min(1).max(300), extraArgs: z.array(z.string().max(300)).max(20) }),

@@ -1,10 +1,16 @@
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
-import { AGENTS, ROLES, type AgentId, type Meta, type RoleAssignment, type Settings } from '../shared/types.ts';
+import { AGENTS, ROLES, VOICES, type AgentId, type Meta, type RoleAssignment, type Settings, type Voice } from '../shared/types.ts';
 import { AgentBadge } from './AgentBadge.tsx';
 import { api } from './api.ts';
 
 const CLI_IDS = ['claude', 'codex', 'gemini', 'opencode'] as const;
+
+const VOICE_INFO: Record<Voice, { title: string; plain: string }> = {
+  ultracave: { title: 'Ultracave (default)', plain: 'Maximum compression: fragments, one word where one is enough, each fact stated once.' },
+  caveman: { title: 'Caveman', plain: 'Terse but grammatical: answer first, no pleasantries or filler.' },
+  normal: { title: 'Normal', plain: 'No compression. Easiest to follow if you like reading run logs.' },
+};
 
 const envToText = (env: Record<string, string>) => Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n');
 const textToEnv = (text: string) =>
@@ -136,6 +142,22 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           </div>
         ))}
         {(['backend', 'frontend', 'devops'] as const).some((d) => same(settings.roles[d], settings.roles.reviewer)) && <div className="banner warn">A developer and the code reviewer use the same agent and model. A reviewer on a different model tends to catch more, because it does not share the developer's blind spots. The same goes for the penetration tester and the security auditor.</div>}
+      </section>
+
+      <section className="card">
+        <h3>How agents talk while working</h3>
+        <p className="muted">
+          Agents narrate as they work, and every word of that narration is paid for. A compressed style cuts it down. This only affects
+          their working commentary, which you see in a run's log. <strong>Everything you read or answer is always written in plain language</strong>:
+          questions, documents, reports, findings and approval summaries, as well as code and comments.
+        </p>
+        {VOICES.map((v) => (
+          <label key={v} className={`choice ${settings.agentVoice === v ? 'selected' : ''}`}>
+            <input type="radio" name="voice" checked={settings.agentVoice === v} onChange={() => edit((d) => { d.agentVoice = v; })} />
+            <span><strong>{VOICE_INFO[v].title}</strong><small>{VOICE_INFO[v].plain}</small></span>
+          </label>
+        ))}
+        <p className="muted small">The compressed styles follow the approach of the open-source Caveman project. The rules are in <code>playbook/style/</code> and can be edited.</p>
       </section>
 
       <section className="card">

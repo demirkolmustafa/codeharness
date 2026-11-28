@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { RoleId, TaskId } from '../../shared/types.ts';
+import type { RoleId, TaskId, Voice } from '../../shared/types.ts';
 
 // The playbook is plain Markdown in /playbook so it can be read and edited
 // without touching code: roles/ says how each agent behaves, tasks/ says
@@ -14,10 +14,30 @@ function fill(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => vars[key] ?? '');
 }
 
-export function buildPrompt(role: RoleId, task: TaskId, vars: Record<string, string>): string {
+/** Tasks whose output file is read only by another agent, so it may be compressed too. */
+const WORKING_PAPER_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['spec_business', 'spec_risk', 'spec_feasibility']);
+
+const style = (name: string) => fs.readFileSync(path.join(PLAYBOOK_DIR, 'style', `${name}.md`), 'utf8').trim();
+
+/**
+ * The communication rules added to every prompt. The plain-language rule for
+ * anything the product owner reads comes last and is always present, so it
+ * wins over the compressed working style.
+ */
+export function styleBlock(task: TaskId, voice: Voice): string {
+  const parts: string[] = [];
+  if (voice !== 'normal') {
+    parts.push(style(voice));
+    if (WORKING_PAPER_TASKS.has(task)) parts.push(style('working-paper'));
+  }
+  parts.push(style('owner-facing'));
+  return parts.join('\n\n');
+}
+
+export function buildPrompt(role: RoleId, task: TaskId, vars: Record<string, string>, voice: Voice = 'normal'): string {
   const roleText = fs.readFileSync(path.join(PLAYBOOK_DIR, 'roles', `${role}.md`), 'utf8');
   const taskText = fs.readFileSync(path.join(PLAYBOOK_DIR, 'tasks', `${task}.md`), 'utf8');
-  return `${roleText.trim()}\n\n---\n\n${fill(taskText, vars).trim()}\n`;
+  return `${roleText.trim()}\n\n---\n\n${fill(taskText, vars).trim()}\n\n---\n\n# How to communicate\n\n${styleBlock(task, voice)}\n`;
 }
 
 export interface Persona {

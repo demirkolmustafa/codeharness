@@ -130,7 +130,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
   fs.mkdirSync(tmpDir, { recursive: true });
   const promptFile = `.harness/tmp/prompt-${run.id}.md`;
   const vars = { projectName: project.name, idea: project.idea, outputFile: job.outputFile ?? '', ...job.vars };
-  fs.writeFileSync(path.join(project.workspace, promptFile), buildPrompt(job.role, job.task, vars) + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
+  fs.writeFileSync(path.join(project.workspace, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
   if (job.outputFile) fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
   // Work left uncommitted by an earlier step must not be judged by this task's
   // path rule, so it is checkpointed first. The rule then only sees this run's changes.
