@@ -1,0 +1,9 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Point the harness at a throwaway directory before any module reads its paths.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codeharness-test-'));
+process.env.CODEHARNESS_HOME = path.join(root, 'home');
+process.env.CODEHARNESS_WORKSPACES = path.join(root, 'workspaces');
+process.env.CODEHARNESS_MOCK_DELAY_MS = '0';

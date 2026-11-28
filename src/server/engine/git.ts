@@ -1,0 +1,90 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { runProcess } from '../agents/process.ts';
+
+async function git(cwd: string, args: string[], allowFail = false): Promise<string> {
+  const res = await runProcess('git', args, { cwd, timeoutMs: 120_000 });
+  if (res.exitCode !== 0 && !allowFail) throw new Error(`git ${args.join(' ')} failed:\n${res.output.slice(-2000)}`);
+  return res.output;
+}
+
+export async function initWorkspace(cwd: string): Promise<void> {
+  fs.mkdirSync(cwd, { recursive: true });
+  if (!fs.existsSync(path.join(cwd, '.git'))) {
+    await git(cwd, ['init', '-b', 'main']);
+    await git(cwd, ['config', 'user.name', 'CodeHarness']);
+    await git(cwd, ['config', 'user.email', 'codeharness@localhost']);
+    await git(cwd, ['config', 'commit.gpgsign', 'false']);
+  }
+  fs.mkdirSync(path.join(cwd, '.harness', 'tmp'), { recursive: true });
+  const ignore = path.join(cwd, '.gitignore');
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '.harness/tmp/\nnode_modules/\n.env\n.env.*\n');
+  await commitAll(cwd, 'chore: initialise project');
+}
+
+/** Stage everything and commit. Returns false when there was nothing to commit. */
+export async function commitAll(cwd: string, message: string): Promise<boolean> {
+  await git(cwd, ['add', '-A']);
+  const status = await git(cwd, ['status', '--porcelain']);
+  if (status.trim() === '') return false;
+  await git(cwd, ['commit', '-m', message]);
+  return true;
+}
+
+export async function checkoutMain(cwd: string): Promise<void> {
+  await git(cwd, ['checkout', 'main']);
+}
+
+export async function checkoutBranch(cwd: string, branch: string): Promise<void> {
+  const exists = (await git(cwd, ['branch', '--list', branch])).trim() !== '';
+  await git(cwd, exists ? ['checkout', branch] : ['checkout', '-b', branch, 'main']);
+}
+
+export async function mergeIntoMain(cwd: string, branch: string, message: string): Promise<void> {
+  await git(cwd, ['checkout', 'main']);
+  await git(cwd, ['merge', '--no-ff', branch, '-m', message]);
+}
+
+export async function hasDiffFromMain(cwd: string): Promise<boolean> {
+  return (await git(cwd, ['diff', '--stat', 'main...HEAD'])).trim() !== '';
+}
+
+export async function trackedFiles(cwd: string): Promise<string[]> {
+  return (await git(cwd, ['ls-files', '-z'])).split('\0').filter(Boolean);
+}
+
+export interface PathRule {
+  /** If set, only paths starting with one of these may change. */
+  allow?: string[];
+  /** Paths starting with one of these may never change. */
+  deny?: string[];
+}
+
+/**
+ * Undo any change an agent made outside what its task permits.
+ * This is a deterministic brake: it does not rely on the agent obeying its prompt.
+ * Returns the paths that were reverted.
+ */
+export async function enforcePathRule(cwd: string, rule: PathRule): Promise<string[]> {
+  const raw = await git(cwd, ['status', '--porcelain', '-z', '-uall']);
+  const entries = raw.split('\0').filter(Boolean);
+  const reverted: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const code = entry.slice(0, 2);
+    const file = entry.slice(3);
+    if (code.includes('R') || code.includes('C')) i++; // next entry is the rename source
+    const denied = rule.deny?.some((p) => file.startsWith(p)) ?? false;
+    const allowed = rule.allow ? rule.allow.some((p) => file.startsWith(p)) : true;
+    if (!denied && allowed) continue;
+    if (code === '??') {
+      fs.rmSync(path.join(cwd, file), { force: true });
+    } else {
+      await git(cwd, ['reset', '-q', 'HEAD', '--', file], true);
+      const restored = await runProcess('git', ['checkout', '--', file], { cwd, timeoutMs: 60_000 });
+      if (restored.exitCode !== 0) fs.rmSync(path.join(cwd, file), { force: true }); // newly added file
+    }
+    reverted.push(file);
+  }
+  return reverted;
+}

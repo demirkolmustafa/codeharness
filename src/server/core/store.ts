@@ -1,0 +1,78 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { Project, Settings } from '../../shared/types.ts';
+
+// All harness state lives outside the project workspaces, so switching git
+// branches inside a workspace can never roll the harness state back.
+export const HOME = process.env.CODEHARNESS_HOME ?? path.join(os.homedir(), '.codeharness');
+export const WORKSPACES_DIR = process.env.CODEHARNESS_WORKSPACES ?? path.join(os.homedir(), 'codeharness-projects');
+
+const projectsDir = () => path.join(HOME, 'projects');
+const projectDir = (id: string) => path.join(projectsDir(), id);
+const settingsFile = () => path.join(HOME, 'settings.json');
+
+function writeJsonAtomic(file: string, data: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+function readJson<T>(file: string): T | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+const ID_RE = /^[a-z0-9-]{1,80}$/;
+export function isValidId(id: string): boolean {
+  return ID_RE.test(id);
+}
+
+export function saveProject(project: Project): void {
+  writeJsonAtomic(path.join(projectDir(project.id), 'project.json'), project);
+}
+
+export function loadProject(id: string): Project | undefined {
+  if (!isValidId(id)) return undefined;
+  return readJson<Project>(path.join(projectDir(id), 'project.json'));
+}
+
+export function listProjects(): Project[] {
+  if (!fs.existsSync(projectsDir())) return [];
+  return fs
+    .readdirSync(projectsDir())
+    .map((id) => loadProject(id))
+    .filter((p): p is Project => p !== undefined)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function runLogPath(projectId: string, runId: string): string {
+  return path.join(projectDir(projectId), 'runs', `${runId}.log`);
+}
+
+export function appendRunLog(projectId: string, runId: string, chunk: string): void {
+  const file = runLogPath(projectId, runId);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, chunk);
+}
+
+export function readRunLog(projectId: string, runId: string): string {
+  if (!isValidId(projectId) || !isValidId(runId)) return '';
+  try {
+    return fs.readFileSync(runLogPath(projectId, runId), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function loadStoredSettings(): Settings | undefined {
+  return readJson<Settings>(settingsFile());
+}
+
+export function saveSettings(settings: Settings): void {
+  writeJsonAtomic(settingsFile(), settings);
+}

@@ -1,0 +1,73 @@
+import { useState } from 'react';
+import { AUTONOMY_INFO } from '../shared/pipeline.ts';
+import { AUTONOMY_LEVELS, type Autonomy, type Meta } from '../shared/types.ts';
+import { api } from './api.ts';
+
+export function NewProject({ meta }: { meta?: Meta }) {
+  const [name, setName] = useState('');
+  const [idea, setIdea] = useState('');
+  const [autonomy, setAutonomy] = useState<Autonomy>('every_stage');
+  const [demo, setDemo] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const missing = meta
+    ? [...new Set(Object.values(meta.settings.roles).map((r) => r.agent))].filter((id) => !meta.agents.find((a) => a.id === id)?.available)
+    : [];
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const p = await api.create({ name, idea, autonomy, demo });
+      window.location.hash = `#/p/${p.id}`;
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="page narrow" onSubmit={submit}>
+      <h1>New project</h1>
+      <label className="field">
+        <span>Project name</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required placeholder="For example: Invoice tracker" />
+      </label>
+      <label className="field">
+        <span>Your idea</span>
+        <textarea value={idea} onChange={(e) => setIdea(e.target.value)} rows={6} required placeholder="Describe what you want in your own words. A few sentences is enough: the analyst will ask you about the rest." />
+      </label>
+      <fieldset className="field">
+        <legend>How much should the team ask you?</legend>
+        {AUTONOMY_LEVELS.map((level) => (
+          <label key={level} className={`choice ${autonomy === level ? 'selected' : ''}`}>
+            <input type="radio" name="autonomy" checked={autonomy === level} onChange={() => setAutonomy(level)} />
+            <span>
+              <strong>{AUTONOMY_INFO[level].title}</strong>
+              <small>{AUTONOMY_INFO[level].plain}</small>
+            </span>
+          </label>
+        ))}
+        <p className="muted small">You can change this at any time while the project runs.</p>
+      </fieldset>
+      <label className={`choice ${demo ? 'selected' : ''}`}>
+        <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
+        <span>
+          <strong>Demo mode</strong>
+          <small>Use simulated agents instead of real AI. Free and fast; it always builds the same tiny example, whatever you type.</small>
+        </span>
+      </label>
+      {!demo && missing.length > 0 && (
+        <div className="banner warn">
+          These assigned agents were not found on this computer: {missing.join(', ')}. Fix that under <a href="#/settings">Agents &amp; settings</a>, or use demo mode.
+        </div>
+      )}
+      {error && <div className="banner error">{error}</div>}
+      <div className="actions">
+        <button className="btn primary" disabled={busy}>{busy ? 'Creating…' : 'Start project'}</button>
+      </div>
+    </form>
+  );
+}

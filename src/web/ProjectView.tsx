@@ -1,0 +1,291 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { AUTONOMY_INFO, ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
+import { AUTONOMY_LEVELS, STAGES, type Autonomy, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
+import { api, onServerEvent, type ProjectDetail } from './api.ts';
+import { STATUS_LABEL, TICKET_LABEL } from './labels.ts';
+
+export function ProjectView({ id }: { id: string }) {
+  const [detail, setDetail] = useState<ProjectDetail>();
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState<'documents' | 'tickets' | 'activity'>('documents');
+
+  const load = useCallback(() => {
+    api.project(id).then(setDetail).catch((e: Error) => setError(e.message));
+  }, [id]);
+
+  useEffect(() => {
+    load();
+    return onServerEvent((e) => e.type === 'project' && e.projectId === id && load());
+  }, [id, load]);
+
+  if (error) return <div className="page"><div className="banner error">{error}</div></div>;
+  if (!detail) return <div className="page muted">Loading…</div>;
+  const { project, docs } = detail;
+
+  const act = (fn: () => Promise<unknown>) => fn().then(load).catch((e: Error) => alert(e.message));
+
+  return (
+    <div className="page">
+      <header className="project-head">
+        <div>
+          <h1>{project.name}{project.demo && <span className="pill off">demo</span>}</h1>
+          <p className="muted small">Folder: <code>{project.workspace}</code></p>
+        </div>
+        <label className="field inline">
+          <span>Autonomy</span>
+          <select value={project.autonomy} title={AUTONOMY_INFO[project.autonomy].plain} onChange={(e) => act(() => api.setAutonomy(id, e.target.value as Autonomy))}>
+            {AUTONOMY_LEVELS.map((a) => <option key={a} value={a}>{AUTONOMY_INFO[a].title}</option>)}
+          </select>
+        </label>
+      </header>
+
+      <Stepper project={project} />
+
+      <section className={`card now ${project.status}`}>
+        <div className="now-head">
+          <span className={`pill status ${project.status}`}>{STATUS_LABEL[project.status]}</span>
+          <span className="muted">{STAGE_INFO[project.stage].plain}</span>
+        </div>
+        {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
+        {project.status === 'awaiting_answers' && <Interview project={project} onSubmit={(answers) => act(() => api.answers(id, answers))} />}
+        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.length}`} project={project} onDecide={(d, f) => act(() => api.gate(id, d, f))} />}
+        {project.status === 'failed' && (
+          <div>
+            <h3>The team is blocked</h3>
+            <pre className="log short">{project.error}</pre>
+            <p className="muted">Retrying runs the failed step again. If it keeps failing, open the Activity tab and read the last run's log.</p>
+            <button className="btn primary" onClick={() => act(() => api.retry(id))}>Retry this step</button>
+          </div>
+        )}
+        {project.status === 'done' && (
+          <div>
+            <h3>Finished</h3>
+            <p>All tickets are merged into the <code>main</code> branch in the project folder. {project.security && `Security verdict: ${project.security.verdict}.`}</p>
+          </div>
+        )}
+      </section>
+
+      <div className="tabs">
+        {(['documents', 'tickets', 'activity'] as const).map((t) => (
+          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
+            {t === 'documents' ? `Documents (${docs.length})` : t === 'tickets' ? `Tickets (${project.tickets.length})` : `Activity (${project.runs.length})`}
+          </button>
+        ))}
+      </div>
+      {tab === 'documents' && <Documents id={id} docs={docs} />}
+      {tab === 'tickets' && <Tickets tickets={project.tickets} />}
+      {tab === 'activity' && <Activity id={id} runs={project.runs} />}
+    </div>
+  );
+}
+
+function Stepper({ project }: { project: Project }) {
+  const current = STAGES.indexOf(project.stage);
+  return (
+    <ol className="stepper">
+      {STAGES.map((s, i) => {
+        const state = project.status === 'done' || i < current ? 'done' : i === current ? 'current' : 'todo';
+        return (
+          <li key={s} className={state} title={STAGE_INFO[s].plain}>
+            <span className="step-num">{state === 'done' ? '✓' : i + 1}</span>
+            <span className="step-title">{STAGE_INFO[s].title}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Working({ project }: { project: Project }) {
+  const run = [...project.runs].reverse().find((r) => r.status === 'running');
+  if (!run) return <p className="muted"><span className="spinner" /> Running checks or preparing the next step…</p>;
+  return (
+    <div>
+      <p>
+        <span className="spinner" /> <strong>{ROLE_INFO[run.role].title}</strong> is working ({run.agent}{run.model ? `, ${run.model}` : ''})
+        {run.ticketId && <> on ticket <strong>{run.ticketId}</strong></>}. This can take several minutes.
+      </p>
+      <LogView id={project.id} runId={run.id} live />
+    </div>
+  );
+}
+
+function Interview({ project, onSubmit }: { project: Project; onSubmit: (answers: Record<string, string>) => void }) {
+  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(project.questions.map((q) => [q.id, q.recommended ?? ''])));
+  const set = (qid: string, value: string) => setAnswers((a) => ({ ...a, [qid]: value }));
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); onSubmit(answers); }}>
+      <h3>The analyst has a few questions</h3>
+      <p className="muted">Answer in your own words. The suggested answer is pre-filled where the analyst had a recommendation; change it freely.</p>
+      {project.questions.map((q, i) => (
+        <div key={q.id} className="question">
+          <label htmlFor={q.id}><strong>{i + 1}. {q.question}</strong></label>
+          {q.why && <p className="muted small">Why it matters: {q.why}</p>}
+          {q.options && q.options.length > 0 && (
+            <div className="chips">
+              {q.options.map((o) => (
+                <button type="button" key={o} className={`chip ${answers[q.id] === o ? 'selected' : ''}`} onClick={() => set(q.id, o)}>
+                  {o}{o === q.recommended ? ' (recommended)' : ''}
+                </button>
+              ))}
+            </div>
+          )}
+          <textarea id={q.id} rows={2} value={answers[q.id] ?? ''} onChange={(e) => set(q.id, e.target.value)} placeholder="Your answer" />
+        </div>
+      ))}
+      <button className="btn primary">Send answers</button>
+    </form>
+  );
+}
+
+function GatePanel({ project, onDecide }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string) => void }) {
+  const gate = project.gate!;
+  const [feedback, setFeedback] = useState('');
+  const [asking, setAsking] = useState(false);
+  const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
+  return (
+    <div>
+      <h3>{gate.title}</h3>
+      <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
+      {ticket && <TicketDetail ticket={ticket} />}
+      {gate.stage === 'security' && project.security && project.security.findings.length > 0 && (
+        <ul className="findings">
+          {project.security.findings.map((f, i) => (
+            <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.title} {f.file && <code>{f.file}</code>} {f.recommendation && <span className="muted">— {f.recommendation}</span>}</li>
+          ))}
+        </ul>
+      )}
+      {gate.artifacts.map((path) => <ArtifactView key={path} id={project.id} path={path} />)}
+      {asking && (
+        <label className="field">
+          <span>What should change?</span>
+          <textarea rows={3} autoFocus value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="Describe it in plain words. The team will redo this step with your feedback." />
+        </label>
+      )}
+      <div className="actions">
+        {!asking && <button className="btn primary" onClick={() => onDecide('approve', '')}>Approve and continue</button>}
+        {!asking && <button className="btn" onClick={() => setAsking(true)}>Request changes</button>}
+        {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>Send feedback</button>}
+        {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
+      </div>
+    </div>
+  );
+}
+
+function ArtifactView({ id, path }: { id: string; path: string }) {
+  const [content, setContent] = useState<string>();
+  useEffect(() => {
+    api.artifact(id, path).then((a) => setContent(a.content)).catch(() => setContent('*This file could not be loaded.*'));
+  }, [id, path]);
+  return (
+    <details className="artifact" open>
+      <summary><code>{path}</code></summary>
+      <div className="doc">
+        {content === undefined ? <span className="muted">Loading…</span> : path.endsWith('.md') ? <Markdown remarkPlugins={[remarkGfm]}>{content}</Markdown> : <pre>{content}</pre>}
+      </div>
+    </details>
+  );
+}
+
+function Documents({ id, docs }: { id: string; docs: string[] }) {
+  const [open, setOpen] = useState<string>();
+  const selected = open && docs.includes(open) ? open : docs[0];
+  if (docs.length === 0) return <p className="muted">Documents appear here as the team writes them.</p>;
+  return (
+    <div className="split">
+      <ul className="doc-list">
+        {docs.map((d) => <li key={d}><button className={d === selected ? 'active' : ''} onClick={() => setOpen(d)}>{d.replace(/^docs\//, '')}</button></li>)}
+      </ul>
+      {selected && <ArtifactView key={selected} id={id} path={selected} />}
+    </div>
+  );
+}
+
+const COLUMNS: TicketStatus[] = ['todo', 'in_progress', 'awaiting_approval', 'done', 'blocked'];
+
+function Tickets({ tickets }: { tickets: Ticket[] }) {
+  if (tickets.length === 0) return <p className="muted">Tickets appear here after the planning stage.</p>;
+  return (
+    <div className="board">
+      {COLUMNS.filter((c) => c !== 'blocked' || tickets.some((t) => t.status === 'blocked')).map((col) => (
+        <div key={col} className="column">
+          <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
+          {tickets.filter((t) => t.status === col).map((t) => (
+            <details key={t.id} className="ticket">
+              <summary><strong>{t.id}</strong> {t.title}</summary>
+              <TicketDetail ticket={t} />
+            </details>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TicketDetail({ ticket }: { ticket: Ticket }) {
+  return (
+    <div className="ticket-detail">
+      <p>{ticket.description}</p>
+      {ticket.acceptance.length > 0 && <ul>{ticket.acceptance.map((a) => <li key={a}>{a}</li>)}</ul>}
+      {ticket.dependsOn.length > 0 && <p className="muted small">Depends on: {ticket.dependsOn.join(', ')}</p>}
+      {ticket.checks && (
+        <p>{ticket.checks.map((c) => <span key={c.name} className={`pill ${c.ok ? 'ok' : 'bad'}`} title={c.command}>{c.name}: {c.ok ? 'passed' : 'failed'}</span>)}</p>
+      )}
+      {ticket.review && (
+        <div>
+          <p><span className={`pill ${ticket.review.verdict === 'approve' ? 'ok' : 'bad'}`}>review: {ticket.review.verdict}</span> {ticket.review.summary}</p>
+          {ticket.review.findings.length > 0 && <ul className="findings">{ticket.review.findings.map((f, i) => <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.file && <code>{f.file}</code>} {f.summary}</li>)}</ul>}
+        </div>
+      )}
+      <p className="muted small">Attempts: {ticket.attempts}</p>
+    </div>
+  );
+}
+
+function Activity({ id, runs }: { id: string; runs: Run[] }) {
+  const [open, setOpen] = useState<string>();
+  if (runs.length === 0) return <p className="muted">Every agent run is listed here with its full log.</p>;
+  return (
+    <table className="table">
+      <thead><tr><th>When</th><th>Role</th><th>Task</th><th>Agent</th><th>Result</th><th /></tr></thead>
+      <tbody>
+        {[...runs].reverse().map((r) => (
+          <FragmentRow key={r.id} run={r} id={id} open={open === r.id} toggle={() => setOpen(open === r.id ? undefined : r.id)} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function FragmentRow({ run, id, open, toggle }: { run: Run; id: string; open: boolean; toggle: () => void }) {
+  return (
+    <>
+      <tr>
+        <td>{new Date(run.startedAt).toLocaleTimeString()}</td>
+        <td>{ROLE_INFO[run.role].title}</td>
+        <td>{run.task}{run.ticketId ? ` (${run.ticketId})` : ''}</td>
+        <td>{run.agent}{run.model ? ` · ${run.model}` : ''}</td>
+        <td><span className={`pill ${run.status === 'ok' ? 'ok' : run.status === 'error' ? 'bad' : 'off'}`}>{run.status}</span> {run.note && <span className="muted small">{run.note}</span>}</td>
+        <td><button className="btn small" onClick={toggle}>{open ? 'Hide log' : 'Log'}</button></td>
+      </tr>
+      {open && <tr><td colSpan={6}><LogView id={id} runId={run.id} live={run.status === 'running'} /></td></tr>}
+    </>
+  );
+}
+
+function LogView({ id, runId, live }: { id: string; runId: string; live: boolean }) {
+  const [log, setLog] = useState('');
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.runLog(id, runId).then((r) => !cancelled && setLog(r.log)).catch(() => {});
+    const off = live ? onServerEvent((e) => e.type === 'log' && e.runId === runId && setLog((l) => (l + e.chunk).slice(-200_000))) : () => {};
+    return () => { cancelled = true; off(); };
+  }, [id, runId, live]);
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [log]);
+  return <pre className="log" ref={ref}>{log || 'No output yet.'}</pre>;
+}

@@ -1,0 +1,37 @@
+{
+  "name": "codeharness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A visual, multi-agent software development harness guided by you as product owner.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"tsx watch src/server/main.ts\" \"vite\"",
+    "build": "vite build",
+    "start": "vite build && tsx src/server/main.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/web",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

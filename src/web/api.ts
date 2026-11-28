@@ -1,0 +1,49 @@
+import type { Autonomy, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
+export type ProjectSummary = Omit<Project, 'runs'>;
+export interface ProjectDetail {
+  project: Project;
+  docs: string[];
+}
+
+export const api = {
+  meta: () => call<Meta>('GET', '/api/meta'),
+  saveSettings: (s: Settings) => call<Settings>('PUT', '/api/settings', s),
+  projects: () => call<ProjectSummary[]>('GET', '/api/projects'),
+  project: (id: string) => call<ProjectDetail>('GET', `/api/projects/${id}`),
+  create: (input: { name: string; idea: string; autonomy: Autonomy; demo: boolean }) => call<Project>('POST', '/api/projects', input),
+  setAutonomy: (id: string, autonomy: Autonomy) => call<Project>('PATCH', `/api/projects/${id}`, { autonomy }),
+  answers: (id: string, answers: Record<string, string>) => call<Project>('POST', `/api/projects/${id}/answers`, { answers }),
+  gate: (id: string, decision: 'approve' | 'changes', feedback: string) => call<Project>('POST', `/api/projects/${id}/gate`, { decision, feedback }),
+  retry: (id: string) => call<Project>('POST', `/api/projects/${id}/retry`, {}),
+  artifact: (id: string, path: string) => call<{ path: string; content: string }>('GET', `/api/projects/${id}/artifact?path=${encodeURIComponent(path)}`),
+  runLog: (id: string, runId: string) => call<{ log: string }>('GET', `/api/projects/${id}/runs/${runId}/log`),
+};
+
+type Listener = (event: ServerEvent) => void;
+const listeners = new Set<Listener>();
+let source: EventSource | undefined;
+
+/** Subscribe to live server events. One shared connection for the whole page. */
+export function onServerEvent(listener: Listener): () => void {
+  listeners.add(listener);
+  if (!source) {
+    source = new EventSource('/api/events');
+    source.onmessage = (msg) => {
+      const event = JSON.parse(msg.data as string) as ServerEvent;
+      for (const l of listeners) l(event);
+    };
+  }
+  return () => listeners.delete(listener);
+}

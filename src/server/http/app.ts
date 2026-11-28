@@ -1,0 +1,137 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { AGENTS, AUTONOMY_LEVELS, ROLES, type Meta, type Settings } from '../../shared/types.ts';
+import { detectAgents, getSettings } from '../agents/registry.ts';
+import { subscribe } from '../core/events.ts';
+import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
+import { createProject, decideGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
+
+const NewProject = z.object({
+  name: z.string().trim().min(1).max(80),
+  idea: z.string().trim().min(1).max(20_000),
+  autonomy: z.enum(AUTONOMY_LEVELS),
+  demo: z.boolean().default(false),
+});
+
+const SettingsBody = z.object({
+  roles: z.record(z.enum(ROLES), z.object({ agent: z.enum(AGENTS), model: z.string().max(120).regex(/^[\w./:@-]*$/, 'Model names may only contain letters, digits and . / : @ - _') })),
+  agents: z.record(
+    z.enum(['claude', 'codex', 'gemini', 'opencode']),
+    z.object({ command: z.string().trim().min(1).max(300), extraArgs: z.array(z.string().max(300)).max(20) }),
+  ),
+  maxFixAttempts: z.number().int().min(1).max(10),
+  runTimeoutMinutes: z.number().int().min(1).max(240),
+});
+
+const ARTIFACT_RE = /^(docs\/[\w./-]+\.md|\.harness\/checks\.json)$/;
+
+export async function buildApp(opts: { port: number; serveWeb?: boolean }): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  const allowedHosts = new Set([`127.0.0.1:${opts.port}`, `localhost:${opts.port}`, '127.0.0.1:5173', 'localhost:5173']);
+  const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
+
+  // The server only listens on this computer, but a web page you visit could
+  // still try to talk to it. These two checks stop that:
+  //  - Host must be a local name (blocks DNS-rebinding).
+  //  - A request that changes something must come from our own page (blocks CSRF).
+  app.addHook('onRequest', async (req, reply) => {
+    if (!allowedHosts.has(req.headers.host ?? '')) return reply.code(403).send({ error: 'Forbidden host' });
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const origin = req.headers.origin;
+      if (origin !== undefined && !allowedOrigins.has(origin)) return reply.code(403).send({ error: 'Forbidden origin' });
+      if (!(req.headers['content-type'] ?? '').startsWith('application/json')) return reply.code(415).send({ error: 'JSON required' });
+    }
+  });
+
+  app.setErrorHandler((err: Error, _req, reply) => {
+    const status = err instanceof z.ZodError ? 400 : 409;
+    reply.code(status).send({ error: err instanceof z.ZodError ? err.issues.map((i) => i.message).join('; ') : err.message });
+  });
+
+  app.get('/api/meta', async (): Promise<Meta> => {
+    const settings = getSettings();
+    return { agents: await detectAgents(settings), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
+  });
+
+  app.put('/api/settings', async (req) => {
+    const settings = SettingsBody.parse(req.body) as Settings;
+    saveSettings(settings);
+    return settings;
+  });
+
+  app.get('/api/projects', async () => listProjects().map(({ runs: _runs, ...p }) => p));
+
+  app.post('/api/projects', async (req) => createProject(NewProject.parse(req.body)));
+
+  app.get<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
+    const project = loadProject(req.params.id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    return { project, docs: listDocs(project.workspace) };
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/projects/:id', async (req) => {
+    const body = z.object({ autonomy: z.enum(AUTONOMY_LEVELS) }).parse(req.body);
+    return setAutonomy(req.params.id, body.autonomy);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/answers', async (req) => {
+    const body = z.object({ answers: z.record(z.string(), z.string().max(5000)) }).parse(req.body);
+    return submitAnswers(req.params.id, body.answers);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/gate', async (req) => {
+    const body = z.object({ decision: z.enum(['approve', 'changes']), feedback: z.string().max(10_000).default('') }).parse(req.body);
+    return decideGate(req.params.id, body.decision, body.feedback);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/retry', async (req) => retry(req.params.id));
+
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/artifact', async (req, reply) => {
+    const project = loadProject(req.params.id);
+    const rel = req.query.path ?? '';
+    if (!project || !ARTIFACT_RE.test(rel) || rel.includes('..')) return reply.code(404).send({ error: 'Not found' });
+    const abs = path.resolve(project.workspace, rel);
+    try {
+      // realpath defeats symlinks that point outside the workspace
+      const real = fs.realpathSync(abs);
+      if (!real.startsWith(fs.realpathSync(project.workspace) + path.sep)) return reply.code(404).send({ error: 'Not found' });
+      return { path: rel, content: fs.readFileSync(real, 'utf8').slice(0, 500_000) };
+    } catch {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+  });
+
+  app.get<{ Params: { id: string; runId: string } }>('/api/projects/:id/runs/:runId/log', async (req, reply) => {
+    if (!isValidId(req.params.id) || !isValidId(req.params.runId)) return reply.code(404).send({ error: 'Not found' });
+    return { log: readRunLog(req.params.id, req.params.runId).slice(-200_000) };
+  });
+
+  // Live updates (Server-Sent Events).
+  app.get('/api/events', (req, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    reply.raw.write(': connected\n\n');
+    const unsubscribe = subscribe((event) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`));
+    const ping = setInterval(() => reply.raw.write(': ping\n\n'), 25_000);
+    req.raw.on('close', () => {
+      clearInterval(ping);
+      unsubscribe();
+    });
+  });
+
+  if (opts.serveWeb !== false) {
+    const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../dist/web');
+    if (fs.existsSync(webDir)) {
+      await app.register(fastifyStatic, { root: webDir });
+      app.setNotFoundHandler((req, reply) => (req.url.startsWith('/api/') ? reply.code(404).send({ error: 'Not found' }) : reply.sendFile('index.html')));
+    }
+  }
+
+  // Projects left idle (for example after a restart) continue where they were.
+  for (const p of listProjects()) if (p.status === 'idle') kick(p.id);
+  return app;
+}
