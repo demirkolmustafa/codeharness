@@ -8,7 +8,7 @@ import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
 import { agentEnv } from '../agents/env.ts';
 import { appendRunLog, journal, saveProject } from '../core/store.ts';
-import { commitAll, enforcePathRule, headSha, uncommitTo, type PathRule } from './git.ts';
+import { commitAll, enforcePathRule, headSha, protectScratch, uncommitTo, type PathRule } from './git.ts';
 import { buildPrompt } from './playbook.ts';
 
 let counter = 0;
@@ -201,6 +201,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
   inUse.set(key, (inUse.get(key) ?? 0) + 1);
   // Work left uncommitted by an earlier step must not be judged by this task's
   // path rule, so it is checkpointed first. The rule then only sees this run's changes.
+  await protectScratch(dir); // every time: an earlier agent may have rewritten the project's ignore file
   await commitAll(dir, 'chore: checkpoint before agent run');
   const before = await headSha(dir);
   const started = Date.now();

@@ -653,3 +653,35 @@ describe('further ideas after the specification is drafted', () => {
     expect(reload(p.id).spec?.version).toBe(1); // frozen only now
   });
 });
+
+describe('the harness\'s own working files', () => {
+  it('survive an architect rewriting the project\'s ignore file, and are never committed or policed', async () => {
+    let p = await start('autonomous', '[demo:gitignore]');
+    p = await answer(p.id);
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done'); // before the fix this stopped at Plan: "did not produce a valid .harness/tmp/tickets.json"
+    expect(p.tickets.length).toBe(2);
+    expect(fs.readFileSync(path.join(p.workspace, '.gitignore'), 'utf8')).not.toContain('.harness'); // the architect's file was left alone
+    expect(git(p.workspace, 'ls-files', '.harness/tmp').trim()).toBe(''); // nothing from the working folder is in git
+    expect(git(p.workspace, 'status', '--porcelain').trim()).toBe('');
+    expect(p.runs.every((r) => !r.reverted?.some((f) => f.startsWith('.harness/tmp/')))).toBe(true);
+  });
+
+  it('takes working files back out of git if an earlier version committed them', async () => {
+    const { protectScratch, initWorkspace, commitAll } = await import('../src/server/engine/git.ts');
+    const os = await import('node:os');
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'codeharness-scratch-'));
+    await initWorkspace(ws);
+    fs.writeFileSync(path.join(ws, '.gitignore'), 'node_modules/\n');
+    fs.writeFileSync(path.join(ws, '.harness/tmp/tickets.json'), '{}');
+    git(ws, 'add', '-f', '.harness/tmp/tickets.json', '.gitignore');
+    git(ws, 'commit', '-q', '-m', 'as an older version left it');
+    expect(git(ws, 'ls-files', '.harness/tmp').trim()).toBe('.harness/tmp/tickets.json');
+    await protectScratch(ws);
+    await commitAll(ws, 'checkpoint');
+    expect(git(ws, 'ls-files', '.harness/tmp').trim()).toBe('');
+    expect(fs.existsSync(path.join(ws, '.harness/tmp/tickets.json'))).toBe(true); // the file itself stays
+    fs.writeFileSync(path.join(ws, '.harness/tmp/tickets.json'), '{"changed":true}');
+    expect(git(ws, 'status', '--porcelain').trim()).toBe(''); // and git no longer notices it
+  });
+});

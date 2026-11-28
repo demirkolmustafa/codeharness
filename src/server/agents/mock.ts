@@ -117,6 +117,8 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, 'docs/architecture.md', '# Architecture\n\n## Stack\nNode.js with the built-in test runner. No dependencies, so nothing to audit.\n\n## Modules\n| Module | Interface | Responsibility |\n|---|---|---|\n| `greet` | `greet(name): string` | Build the greeting, validate input |\n| `cli` | `main(argv): string` | Read arguments, call `greet` |\n\n## Testing\nUnit tests per module through its public interface.\n');
         write(cwd, 'docs/adr/0001-node-no-dependencies.md', '# ADR 0001: Node.js without dependencies\n\n**Decision.** Use plain Node.js.\n\n**Why.** Smallest attack surface and nothing to install.\n\n**Alternatives.** TypeScript (more safety, more setup).\n');
         write(cwd, 'package.json', json({ name: 'demo', version: '0.0.1', type: 'module', private: true }) + '\n');
+        // Scenario: a real architect writes the ignore file its stack needs, without the harness's line in it.
+        if (has('gitignore')) write(cwd, '.gitignore', 'node_modules/\ndist/\n.env\n');
         write(cwd, '.harness/checks.json', json({ test: 'node --test "test/*.test.js"', acceptance: 'node --test "acceptance/*.test.js"' }) + '\n');
         break;
       case 'plan':

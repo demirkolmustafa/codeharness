@@ -17,9 +17,32 @@ export async function initWorkspace(cwd: string): Promise<void> {
     await git(cwd, ['config', 'commit.gpgsign', 'false']);
   }
   fs.mkdirSync(path.join(cwd, '.harness', 'tmp'), { recursive: true });
+  await protectScratch(cwd);
   const ignore = path.join(cwd, '.gitignore');
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '.harness/tmp/\nnode_modules/\n.env\n.env.*\n');
   await commitAll(cwd, 'chore: initialise project');
+}
+
+/** The harness's own working folder inside a project: instructions for agents, their result files, handoffs, logs. */
+export const SCRATCH = '.harness/tmp/';
+
+/**
+ * Keep the harness's working folder out of git in a way no agent can undo.
+ * The project's .gitignore is the project's own file, and an architect or
+ * developer may rewrite it for the chosen stack. So the exclusion is also
+ * written into git's private exclude file, which is not part of the project,
+ * and anything from that folder that was committed earlier is taken out of
+ * git again (the files themselves stay).
+ */
+export async function protectScratch(cwd: string): Promise<void> {
+  const common = (await git(cwd, ['rev-parse', '--git-common-dir'])).trim();
+  const file = path.resolve(cwd, common, 'info', 'exclude');
+  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  if (!current.split('\n').some((l) => l.trim() === SCRATCH)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${current.replace(/\n*$/, '\n')}# CodeHarness working files\n${SCRATCH}\n`);
+  }
+  await git(cwd, ['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', SCRATCH], true);
 }
 
 /** Stage everything and commit. Returns false when there was nothing to commit. */
@@ -187,6 +210,7 @@ export async function enforcePathRule(cwd: string, rule: PathRule): Promise<stri
     const code = entry.slice(0, 2);
     const file = entry.slice(3);
     if (code.includes('R') || code.includes('C')) i++; // next entry is the rename source
+    if (file.startsWith(SCRATCH)) continue; // the harness's own working folder is never policed: result files live there
     const denied = rule.deny?.some((p) => matchesPath(file, p)) ?? false;
     const allowed = rule.allow ? rule.allow.some((p) => matchesPath(file, p)) : true;
     if (!denied && allowed) continue;
