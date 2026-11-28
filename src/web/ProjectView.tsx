@@ -316,6 +316,23 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           {ticket.review.findings.length > 0 && <ul className="findings">{ticket.review.findings.map((f, i) => <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.file && <code>{f.file}</code>} {f.summary}</li>)}</ul>}
         </div>
       )}
+      {(ticket.checks?.length || ticket.attemptLog?.length) ? (
+        <details className="evidence">
+          <summary>Evidence: commands run, results and attempts</summary>
+          {ticket.evidence?.diffStat && <pre className="log short">{ticket.evidence.diffStat}</pre>}
+          {(ticket.checks ?? []).map((c) => (
+            <details key={c.name}>
+              <summary><span className={`pill ${c.ok ? 'ok' : 'bad'}`}>{c.name}</span> <code>{c.command}</code> <span className="muted small">exit status {c.exitCode ?? (c.ok ? 0 : 'non-zero')}{c.sha ? ` · commit ${c.sha.slice(0, 8)}` : ''}</span></summary>
+              <pre className="log short">{c.output || '(no output)'}</pre>
+            </details>
+          ))}
+          {(ticket.attemptLog ?? []).length > 0 && (
+            <ol className="attempts">
+              {ticket.attemptLog!.map((a, i) => <li key={i}><strong>{a.task}</strong>: {a.outcome.replace('_', ' ')}. {a.error} <span className="muted small">{a.changed.length ? `${a.changed.length} file(s) changed` : 'no files changed'}</span></li>)}
+            </ol>
+          )}
+        </details>
+      ) : null}
       <p className="muted small">
         Attempts: {ticket.attempts}
         {ticket.evidence && <> · checks passed on a clean copy of commit <code>{ticket.evidence.candidateSha.slice(0, 8)}</code>, built on <code>{ticket.evidence.baseSha.slice(0, 8)}</code></>}

@@ -187,6 +187,8 @@ export interface CheckResult {
   output: string;
   /** The exact commit this result is about. A result says nothing about any other commit. */
   sha?: string;
+  /** The command's exit status; 0 means success. */
+  exitCode?: number;
 }
 
 /** What was seen in the acceptance test output for one example. */
@@ -201,6 +203,24 @@ export interface TicketEvidence {
   baseSha: string;
   candidateSha: string;
   verifiedAt: string;
+  /** Summary of what the ticket changed, from git. */
+  diffStat?: string;
+}
+
+/** What happened in one attempt at a ticket. The history a fresh agent session is handed, and what the owner sees when a ticket is stuck. */
+export interface Attempt {
+  n: number;
+  at: string;
+  task: string;
+  outcome: 'accepted' | 'checks_failed' | 'review_changes' | 'no_changes';
+  /** The checks that failed, by name, with the command that was run. */
+  failed: { name: string; command: string; exitCode?: number }[];
+  /** A short statement of what went wrong. */
+  error: string;
+  /** Fingerprint of the code after the attempt; equal fingerprints mean nothing changed. */
+  tree: string;
+  /** Files changed since the previous attempt. */
+  changed: string[];
 }
 
 export interface Ticket {
@@ -231,6 +251,7 @@ export interface Ticket {
   exampleResults?: Record<string, ExampleEvidence>;
   /** Fingerprint of the last failure, to notice when a repair changes nothing. */
   lastFailure?: string;
+  attemptLog?: Attempt[];
 }
 
 export interface SecurityFinding {
@@ -271,6 +292,9 @@ export interface Run {
   note?: string;
   /** Paths the harness reverted because the task was not allowed to change them. */
   reverted?: string[];
+  /** Operating-system process id and program of the agent, to find it again after a crash. */
+  pid?: number;
+  command?: string;
   /** Which account profile ran this, if not the default. */
   profile?: string;
   usage?: Usage;
@@ -387,6 +411,10 @@ export interface Settings {
   tiers?: Partial<Record<AgentId, TierModels>>;
   /** Style of the agents' working commentary. */
   agentVoice: Voice;
+  /** Withhold unrelated credentials (cloud, source hosting, SSH agent, databases) from agents and test commands. */
+  shieldCredentials: boolean;
+  /** Names of environment variables to pass through even when shielding is on. */
+  passThroughEnv: string[];
   /** How many agents may work at the same time within one project. 1 = one after another. */
   parallelAgents: number;
   /** Upper bound on interview rounds per stage, so questioning cannot go on forever. */

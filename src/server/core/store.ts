@@ -106,3 +106,39 @@ export function verifyDir(projectId: string): string {
 export function workDir(projectId: string, name: string): string {
   return path.join(projectDir(projectId), 'work', name.toLowerCase().replace(/[^a-z0-9-]+/g, '-'));
 }
+
+export interface JournalEntry {
+  at: string;
+  /** Ties an intent to its result. */
+  id: string;
+  phase: 'intent' | 'result';
+  action: 'agent_run' | 'merge';
+  [detail: string]: unknown;
+}
+
+const journalFile = (projectId: string) => path.join(projectDir(projectId), 'journal.jsonl');
+
+/**
+ * Append-only record of what the harness was about to do and how it ended.
+ * An intent with no result is something that was interrupted; on restart the
+ * harness looks at the real state before deciding what to do about it.
+ */
+export function journal(projectId: string, entry: Omit<JournalEntry, 'at'>): void {
+  fs.mkdirSync(projectDir(projectId), { recursive: true });
+  fs.appendFileSync(journalFile(projectId), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+}
+
+export function readJournal(projectId: string): JournalEntry[] {
+  try {
+    return fs.readFileSync(journalFile(projectId), 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as JournalEntry]; } catch { return []; } });
+  } catch {
+    return [];
+  }
+}
+
+/** Intents that never got a result. */
+export function unfinished(projectId: string): JournalEntry[] {
+  const entries = readJournal(projectId);
+  const finished = new Set(entries.filter((e) => e.phase === 'result').map((e) => e.id));
+  return entries.filter((e) => e.phase === 'intent' && !finished.has(e.id));
+}

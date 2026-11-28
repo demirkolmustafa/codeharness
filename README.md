@@ -85,6 +85,18 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 
 Limits of this: the clean copy runs on the same computer as the same user, not on a separate machine, and dependencies are installed again for every check, which is slower. Matching examples to test lines recognises the common pass and fail markers of test runners; an unusual output format shows up as "no test line seen" and a warning on the ticket.
 
+## Interruptions, handoffs and stuck work
+
+- **A journal of intent and result.** Before each agent run and each merge the harness writes down what it is about to do, and afterwards how it ended (`journal.jsonl` in the project's data folder). After a crash, anything started and not finished is checked against reality before anything is retried: git is asked whether an interrupted merge actually happened, and an agent process that is still running without supervision is stopped.
+- **Stopping the harness stops the agents.** Agents run in their own process groups and are stopped when the harness is.
+- **A handoff for every fresh session.** Before each repair attempt the harness writes `.harness/tmp/handoff.md` in the ticket's working copy from its own records: the goal, the limits, what changed, which checks ran and how they ended, and what was already tried. The full output of each check is saved beside it for the agent to search.
+- **Stuck detection.** A repair that fails with the same error as the one before it, or that changes no code, ends the attempts early. The message to you names the failing command and lists what was tried.
+- **Evidence you can read.** Each ticket shows the commands that were run, their exit status and output, the commit they ran on, and a summary of what changed.
+
+## What agents can reach
+
+Agents are started without credentials unrelated to their job (cloud accounts, source hosting, databases, the SSH agent), and a project's own test commands are started with none at all. Each run's log lists the variable names withheld; you can pass specific ones through in settings. This is removal from the environment, not a sandbox: files in your home folder are still readable.
+
 ## Several agents at once
 
 Under **Agents & settings**, *Agents working at the same time* (default 1) lets one project use several agents in parallel:

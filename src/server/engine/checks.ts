@@ -3,6 +3,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import type { CheckResult, ExampleEvidence } from '../../shared/types.ts';
+import { checkEnv } from '../agents/env.ts';
+import { getSettings } from '../agents/registry.ts';
 import { checkoutClean, removeClean, shaOf, treeOf } from './git.ts';
 import { runProcess } from '../agents/process.ts';
 
@@ -39,6 +41,7 @@ export interface Verified {
  * the commands still run on this computer as the same user.
  */
 export async function verifyCommit(ws: string, ref: string, scratch: string, only?: (keyof Checks)[]): Promise<Verified> {
+  const settings = getSettings();
   const sha = await shaOf(ws, ref);
   const tree = await treeOf(ws, ref);
   await checkoutClean(ws, sha, scratch);
@@ -49,10 +52,10 @@ export async function verifyCommit(ws: string, ref: string, scratch: string, onl
     for (const name of order) {
       const command = checks[name];
       if (!command || (only && name !== 'install' && !only.includes(name))) continue;
-      const res = await runProcess('sh', ['-c', command], { cwd: scratch, timeoutMs: 15 * 60_000, env: { ...process.env, CI: 'true' } });
+      const res = await runProcess('sh', ['-c', command], { cwd: scratch, timeoutMs: 15 * 60_000, env: { ...checkEnv(process.env, settings.shieldCredentials, settings.passThroughEnv).env, CI: 'true' } });
       const ok = res.exitCode === 0 && !res.timedOut;
       // The scratch path means nothing to anyone reading the output, and would make identical failures look different.
-      results.push({ name, command, ok, sha, output: res.output.split(scratch).join('.').slice(-6000) });
+      results.push({ name, command, ok, sha, exitCode: res.timedOut ? 124 : res.exitCode, output: res.output.split(scratch).join('.').slice(-6000) });
       if (!ok && name === 'install') break; // nothing else can work without dependencies
     }
     return { sha, tree, results, ok: results.every((r) => r.ok) };

@@ -12,7 +12,9 @@ You may change only these paths:
 
 {{ticketPaths}}
 
-Earlier work on this ticket is already in the working directory. What you need to know:
+Earlier work on this ticket is already in the working directory, done in a session you have no memory of. **Start by reading `.harness/tmp/handoff.md`**: it lists what has changed, which checks ran and how they ended, and what was already tried. The full output of each check is in `.harness/tmp/checks/`; search those files for the failure you need instead of guessing. Then look at the actual changes with `git diff main...HEAD`.
+
+What to do next:
 
 {{problem}}
 

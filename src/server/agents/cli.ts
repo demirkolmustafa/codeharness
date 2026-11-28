@@ -163,7 +163,8 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
         cwd: req.cwd,
         stdin: built.stdin,
         timeoutMs: req.timeoutMs,
-        env: { ...process.env, ...req.env },
+        env: { ...(req.baseEnv ?? process.env), ...req.env },
+        onStart: (pid) => req.onStart?.(pid, command),
         onOutput: parser ? (chunk) => { const text = parser.feed(chunk); if (text) req.onOutput(text); } : req.onOutput,
       });
       if (parser) { const rest = parser.feed('\n'); if (rest) req.onOutput(rest); }

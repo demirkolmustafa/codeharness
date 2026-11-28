@@ -6,7 +6,8 @@ import { accountKey, isLimited, limitedUntil, looksLikeLimit, markLimited, recor
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
-import { appendRunLog, saveProject } from '../core/store.ts';
+import { agentEnv } from '../agents/env.ts';
+import { appendRunLog, journal, saveProject } from '../core/store.ts';
 import { commitAll, enforcePathRule, headSha, uncommitTo, type PathRule } from './git.ts';
 import { buildPrompt } from './playbook.ts';
 
@@ -170,6 +171,9 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
   await commitAll(dir, 'chore: checkpoint before agent run');
   const before = await headSha(dir);
   const started = Date.now();
+  const shielded = agentEnv(assignment.agent, process.env, settings.shieldCredentials, settings.passThroughEnv);
+  if (shielded.withheld.length) log(`[harness] Withheld ${shielded.withheld.length} unrelated credential variable(s) from this agent: ${shielded.withheld.join(', ')}\n`);
+  journal(project.id, { id: run.id, phase: 'intent', action: 'agent_run', role: job.role, task: job.task, ticket: job.ticket?.id, dir, startedFrom: before });
 
   try {
     const result = await adapter.run({
@@ -179,6 +183,11 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
       model: assignment.model,
       timeoutMs: settings.runTimeoutMinutes * 60_000,
       env: { ...profile?.env, ...job.env },
+      baseEnv: shielded.env,
+      onStart: (pid, command) => {
+        Object.assign(run, { pid, command });
+        persist(project);
+      },
       onOutput: log,
       ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, outputFile: job.outputFile, round: job.round, persona: job.persona },
     });
@@ -219,6 +228,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
   } finally {
     inUse.set(key, Math.max(0, (inUse.get(key) ?? 1) - 1));
     run.endedAt = new Date().toISOString();
+    journal(project.id, { id: run.id, phase: 'result', action: 'agent_run', status: run.status, note: run.note });
     persist(project);
   }
 }

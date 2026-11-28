@@ -259,3 +259,8 @@ textarea { resize: vertical; }
 .agent-run > summary .who { font-weight: 600; }
 .agent-run > summary .last { flex: 1 1 14rem; min-width: 0; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-run .log { margin: 0 .6rem .6rem; max-height: 220px; }
+
+.evidence { margin: .5rem 0; border: 1px solid var(--line); border-radius: 6px; padding: .4rem .6rem; }
+.evidence summary { cursor: pointer; }
+.evidence details { margin: .3rem 0; }
+.attempts { padding-left: 1.2rem; font-size: .88rem; }

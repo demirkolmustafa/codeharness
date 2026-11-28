@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Autonomy, Discipline, Documentation, Escalation, Example, Gate, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
+import type { Attempt, Autonomy, Discipline, Documentation, Escalation, Example, Gate, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
 import { AUDIENCES, DISCIPLINES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
-import { isValidId, loadProject, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
+import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
+import { isValidId, journal, loadProject, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
-import { branchWorkspace, changedFilesFromMain, checkoutClean, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
+import { branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
 import { ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
 
@@ -241,13 +242,39 @@ async function work(project: Project): Promise<void> {
   }
 }
 
-/** Mark projects that were mid-run when the server stopped, so the owner can retry them. */
-export function recoverInterrupted(projects: Project[]): void {
+/**
+ * Deal with projects that were mid-step when the harness stopped. Nothing is
+ * assumed from the records alone: for everything that was started and not
+ * finished, the real state is inspected first.
+ *  - An agent that was running may still be running, unsupervised. If it is, it is stopped.
+ *  - A merge that was started may or may not have happened. Git is asked.
+ * The project is then left for the owner to continue, which resumes from saved work.
+ */
+export async function recoverInterrupted(projects: Project[]): Promise<void> {
   for (const p of projects) {
     if (p.status !== 'running') continue;
+    const notes: string[] = [];
+    for (const r of p.runs) {
+      if (r.status !== 'running') continue;
+      if (r.pid && r.command && isStillRunning(r.pid, path.basename(r.command))) {
+        stopGroup(r.pid);
+        notes.push(`The ${r.role} agent was still running without supervision and was stopped.`);
+      }
+      Object.assign(r, { status: 'error', note: 'Interrupted', endedAt: new Date().toISOString() });
+    }
+    for (const entry of unfinished(p.id)) {
+      if (entry.action !== 'merge') continue;
+      const ticket = p.tickets.find((t) => t.id === entry.ticket);
+      if (!ticket || ticket.status === 'done') continue;
+      const merged = (await runProcess('git', ['merge-base', '--is-ancestor', String(entry.candidate), 'main'], { cwd: p.workspace, timeoutMs: 60_000 }).catch(() => ({ exitCode: 1 }))).exitCode === 0;
+      if (merged) {
+        ticket.status = 'done';
+        notes.push(`Ticket ${ticket.id} had in fact been merged before the interruption; it is marked done.`);
+      }
+      journal(p.id, { id: entry.id, phase: 'result', action: 'merge', ticket: entry.ticket, recovered: merged ? 'was merged' : 'was not merged' });
+    }
     p.status = 'failed';
-    p.error = 'The harness was stopped while this step was running. Press Retry to continue from the last saved point; work that already finished is not repeated.';
-    for (const r of p.runs) if (r.status === 'running') Object.assign(r, { status: 'error', note: 'Interrupted', endedAt: new Date().toISOString() });
+    p.error = `The harness was stopped while this step was running. ${notes.join(' ')} Press Retry to continue from the last saved point; work that already finished is not repeated.`.replace(/\s+/g, ' ');
     persist(p);
   }
 }
@@ -362,7 +389,8 @@ export function retry(id: string): Project {
   const project = mustLoad(id);
   if (project.status !== 'failed') throw new Error('Only a failed project can be retried.');
   for (const t of project.tickets) {
-    if (t.status === 'blocked') t.lastFailure = undefined; // the owner asked for another go: a fresh set of attempts
+    if (t.status === 'blocked') t.lastFailure = undefined;
+    if (t.status === 'blocked' && t.attemptLog?.length) t.attemptLog.at(-1)!.tree = ''; // the owner asked again, so an unchanged attempt is not held against the next one // the owner asked for another go: a fresh set of attempts
     if (t.status === 'blocked' || t.status === 'in_progress') t.status = 'todo';
   }
   project.status = 'idle';
@@ -682,6 +710,9 @@ export async function ensureBaseline(project: Project, ticket: Ticket): Promise<
   persist(project);
 }
 
+/** The last line of some output that says something, for a one-line summary of a failure. */
+const lastMeaningfulLine = (output: string) => output.split('\n').map((l) => l.trim()).filter((l) => l.length > 3 && !/^[#\-=\s]*$/.test(l)).slice(-1)[0]?.slice(0, 200) ?? '';
+
 const branchOf = (ticket: Ticket) => `ticket/${ticket.id.toLowerCase()}`;
 const ticketDir = (project: Project, ticket: Ticket) => workDir(project.id, `ticket-${ticket.id}`);
 
@@ -806,6 +837,66 @@ async function settleTicket(project: Project, ticket: Ticket, outcome: TicketOut
   }
 }
 
+const HANDOFF_FILE = '.harness/tmp/handoff.md';
+
+/**
+ * A fresh agent session knows nothing of the attempts before it. Before each
+ * repair the harness writes down, from its own records, what a newcomer needs:
+ * the goal, the limits, what has changed, which checks ran and how they ended,
+ * what was already tried, and the one thing to do next. The full output of
+ * every check is saved beside it, so the agent can search a log for the one
+ * failure it cares about instead of being handed all of it.
+ */
+async function writeHandoff(project: Project, ticket: Ticket, dir: string, next: string): Promise<void> {
+  const tmp = path.join(dir, '.harness', 'tmp');
+  fs.mkdirSync(path.join(tmp, 'checks'), { recursive: true });
+  for (const c of ticket.checks ?? []) fs.writeFileSync(path.join(tmp, 'checks', `${c.name}.log`), `$ ${c.command}\nexit status: ${c.exitCode ?? (c.ok ? 0 : 'non-zero')}\n\n${c.output}\n`);
+  const examples = project.examples.filter((e) => ticket.examples.includes(e.id));
+  const lines = [
+    `# Handoff: ticket ${ticket.id}`,
+    '',
+    'You are picking this ticket up from an earlier session. This file was written by the harness from its records, not by an agent.',
+    '',
+    '## Goal',
+    `${ticket.title}. ${ticket.description}`,
+    ...(examples.length ? ['', 'Done means these examples hold:', examplesText(examples)] : []),
+    '',
+    '## Limits',
+    `- You may change only: ${ticket.allowedPaths.join(', ')}`,
+    '- You may not change: the specification, the acceptance tests in `acceptance/`, or `.harness/checks.json`.',
+    '',
+    '## What has changed so far (compared with the main branch)',
+    '```',
+    (await diffStatFromMain(dir)) || '(nothing yet)',
+    '```',
+    'Inspect it with `git diff main...HEAD`.',
+    '',
+    '## Checks already run on the latest attempt',
+    ...((ticket.checks ?? []).length ? ticket.checks!.map((c) => `- ${c.name}: ${c.ok ? 'passed' : 'FAILED'} (exit status ${c.exitCode ?? '?'}) — \`${c.command}\` — full output in \`.harness/tmp/checks/${c.name}.log\``) : ['- (none yet)']),
+    '',
+    '## Attempts so far',
+    ...((ticket.attemptLog ?? []).length ? ticket.attemptLog!.map((a) => `- Attempt ${a.n} (${a.task}): ${a.outcome.replace('_', ' ')}. ${a.error}${a.changed.length ? ` Files touched: ${a.changed.slice(0, 12).join(', ')}.` : ' No files changed.'}`) : ['- (this is the first)']),
+    '',
+    'Do not repeat an approach that already failed in the same way. If you are about to, stop and say why the ticket cannot be done as written.',
+    '',
+    '## What to do next',
+    next,
+    '',
+  ];
+  fs.writeFileSync(path.join(dir, HANDOFF_FILE), lines.join('\n'));
+}
+
+/** Plain account of a stuck ticket for the owner: the last command that failed and everything already tried. */
+function stuckReport(ticket: Ticket): string {
+  const log = ticket.attemptLog ?? [];
+  const last = log.at(-1);
+  return [
+    last?.failed.length ? `Last failing command: \`${last.failed[0]!.command}\` (exit status ${last.failed[0]!.exitCode ?? '?'}).` : '',
+    'What was tried:',
+    ...log.slice(-6).map((a) => `- Attempt ${a.n}: ${a.outcome.replace('_', ' ')}. ${a.error}${a.changed.length ? ` (changed ${a.changed.slice(0, 6).join(', ')})` : ' (changed nothing)'}`),
+  ].filter(Boolean).join('\n');
+}
+
 /**
  * Build one ticket in its own working copy `dir`, on its own branch. Returns
  * when the ticket has passed its checks and review, or the developer has a
@@ -844,6 +935,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
     if (developerRan) {
       tries++;
       ticket.attempts++;
+      if (problem) await writeHandoff(project, ticket, dir, problem);
       const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : 'implement', ticket, cwd: dir, vars: { ...vars, problem: problem ?? '' } });
 
       const escalation = readEscalation(dir);
@@ -857,9 +949,13 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
     checkExisting = false;
 
     let signature: string;
+    const previous = ticket.attemptLog?.at(-1);
+    const tree = await treeOf(dir, 'HEAD');
+    const attempt: Attempt = { n: ticket.attempts, at: new Date().toISOString(), task: developerRan ? (problem ? 'repair' : 'first build') : 'resumed check', outcome: 'accepted', failed: [], error: '', tree, changed: previous ? await changedBetween(dir, previous.tree, tree) : await changedFilesFromMain(dir) };
     if (!(await hasDiffFromMain(dir))) {
       problem = `No changes were made to the code. Implement the ticket.${outOfBounds}`;
       signature = 'no-changes';
+      Object.assign(attempt, { outcome: 'no_changes', error: 'Nothing was changed.' });
     } else {
       // Evidence is about one exact commit, checked out clean: not about the folder the developer worked in.
       const v = await verifyAt(project, dir);
@@ -869,20 +965,26 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       if (!v.ok) {
         problem = describeFailures(v.results) + outOfBounds;
         signature = failureSignature(v.results.filter((c) => !c.ok).flatMap((c) => [c.name, c.output.slice(-2500)]));
+        const failing = v.results.filter((c) => !c.ok);
+        Object.assign(attempt, { outcome: 'checks_failed', failed: failing.map((c) => ({ name: c.name, command: c.command, exitCode: c.exitCode })), error: `Failed: ${failing.map((c) => c.name).join(', ')}. ${lastMeaningfulLine(failing[0]?.output ?? '')}` });
       } else {
         ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, cwd: dir, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
         const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');
         if (ticket.review.verdict === 'changes' && serious.length > 0) {
           problem = `The code reviewer requested changes:\n\n${serious.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n')}`;
           signature = failureSignature(['review', ...serious.map((f) => `${f.file ?? ''} ${f.summary}`).sort()]);
+          Object.assign(attempt, { outcome: 'review_changes', error: `The reviewer asked for changes: ${serious.map((f) => f.summary).join('; ').slice(0, 300)}` });
         } else {
           accepted = v;
+          (ticket.attemptLog ??= []).push(attempt);
           break;
         }
       }
     }
-    // A repair that fails in exactly the same way as the attempt before it has learned nothing; more of the same will not help.
-    if (developerRan && signature === ticket.lastFailure) stalled = true;
+    (ticket.attemptLog ??= []).push(attempt);
+    // Stuck means: the same check fails with the same error, or the developer ran and the code did not
+    // meaningfully change. More of the same will not help, so stop and put the blocker in front of the owner.
+    if (developerRan && (signature === ticket.lastFailure || (previous !== undefined && previous.outcome !== 'accepted' && previous.tree === tree))) stalled = true;
     ticket.lastFailure = signature;
     persist(project);
   }
@@ -891,13 +993,13 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
     ticket.status = 'blocked';
     throw new Error(
       stalled
-        ? `Ticket ${ticket.id}: the last repair attempt failed in exactly the same way as the one before it, so automatic attempts were stopped early. The problem:\n\n${(problem ?? '').slice(0, 1500)}`
-        : `Ticket ${ticket.id} was not accepted after ${max} attempts. Last problem:\n\n${(problem ?? '').slice(0, 1500)}`,
+        ? `Ticket ${ticket.id} is stuck: the last repair attempt failed in exactly the same way as the one before it, or changed nothing, so automatic attempts were stopped early.\n\n${stuckReport(ticket)}\n\nThe problem:\n\n${(problem ?? '').slice(0, 1200)}`
+        : `Ticket ${ticket.id} was not accepted after ${max} attempts.\n\n${stuckReport(ticket)}\n\nLast problem:\n\n${(problem ?? '').slice(0, 1200)}`,
     );
   }
 
   ticket.lastFailure = undefined;
-  ticket.evidence = { baseSha, candidateSha: accepted.sha, verifiedAt: new Date().toISOString() };
+  ticket.evidence = { baseSha, candidateSha: accepted.sha, verifiedAt: new Date().toISOString(), diffStat: await diffStatFromMain(dir) };
   rememberVerified(project, accepted.tree);
   const unseen = ticket.examples.filter((id) => ticket.exampleResults?.[id]?.state !== 'passed');
   ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('No passing acceptance test could be matched'));
@@ -943,8 +1045,12 @@ async function mergeTicket(project: Project, ticket: Ticket): Promise<void> {
     rememberVerified(project, v.tree);
   }
   await checkoutMain(ws);
+  const mergeId = `merge-${ticket.id}-${Date.now().toString(36)}`;
+  journal(project.id, { id: mergeId, phase: 'intent', action: 'merge', ticket: ticket.id, branch, candidate: ticket.evidence.candidateSha });
   await mergeIntoMain(ws, branch, `Merge ${ticket.id}: ${ticket.title}`);
   ticket.status = 'done';
+  persist(project);
+  journal(project.id, { id: mergeId, phase: 'result', action: 'merge', ticket: ticket.id });
   await removeClean(ws, dir); // the branch stays; only the working copy goes
 }
 

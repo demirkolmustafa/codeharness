@@ -222,6 +222,28 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
       </section>
 
       <section className="card">
+        <h3>What agents can reach</h3>
+        <label className={`choice ${settings.shieldCredentials ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.shieldCredentials} onChange={(e) => edit((d) => { d.shieldCredentials = e.target.checked; })} />
+          <span>
+            <strong>Keep unrelated credentials away from agents and tests</strong>
+            <small>
+              Your terminal often holds keys for cloud accounts, source hosting, databases and your SSH agent. With this on, agents start without them, and a project's
+              own test commands start with no credentials at all. Each tool keeps its own sign-in. Every run's log lists the names that were withheld.
+            </small>
+          </span>
+        </label>
+        <label className="field">
+          <span>Variables to pass through anyway (names, separated by spaces)</span>
+          <input value={settings.passThroughEnv.join(' ')} placeholder="for example MY_TEST_API_KEY" onChange={(e) => edit((d) => { d.passThroughEnv = e.target.value.split(/[\s,]+/).filter(Boolean); })} />
+        </label>
+        <p className="muted small">
+          This removes credentials from what agents are started with. It is not a sandbox: an agent can still read files in your home folder. Codex runs in its own sandbox;
+          for the others, run the harness inside a container or virtual machine if you need a hard boundary.
+        </p>
+      </section>
+
+      <section className="card">
         <h3>Limits</h3>
         <div className="row five">
           <label className="field">

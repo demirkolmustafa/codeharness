@@ -146,6 +146,15 @@ export function pathsOverlap(a: string[], b: string[]): boolean {
   return a.some((x) => b.some((y) => { const [p, q] = [norm(x), norm(y)]; return p === q || (p.endsWith('/') && q.startsWith(p)) || (q.endsWith('/') && p.startsWith(q)) || p === '' || q === ''; }));
 }
 
+export async function diffStatFromMain(dir: string): Promise<string> {
+  return (await git(dir, ['diff', '--stat', 'main...HEAD'])).trim();
+}
+
+/** Files that differ between two commits or trees. */
+export async function changedBetween(dir: string, from: string, to: string): Promise<string[]> {
+  return (await git(dir, ['diff', '--name-only', from, to], true)).split('\n').filter(Boolean);
+}
+
 export async function trackedFiles(cwd: string): Promise<string[]> {
   return (await git(cwd, ['ls-files', '-z'])).split('\0').filter(Boolean);
 }

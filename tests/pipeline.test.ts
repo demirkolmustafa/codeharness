@@ -547,3 +547,42 @@ describe('improving the code without changing what it does', () => {
     expect(git(p.workspace, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
   });
 });
+
+describe('handing work to a fresh session, and knowing when it is stuck', () => {
+  it('writes a handoff from the harness\'s own records before a repair, with full check logs beside it', async () => {
+    let p = await start('every_stage', '[demo:leftover]');
+    p = await answer(p.id);
+    while (p.gate && p.gate.ticketId !== 'T1') {
+      await decideGate(p.id, 'approve', '');
+      await whenSettled(p.id);
+      p = await answer(p.id);
+    }
+    const t1 = p.tickets[0]!;
+    expect(t1.attemptLog?.map((a) => `${a.task}:${a.outcome}`)).toEqual(['first build:checks_failed', 'repair:accepted']);
+    expect(t1.attemptLog![0]!.failed[0]).toMatchObject({ name: 'test', exitCode: 1 });
+    expect(t1.attemptLog![1]!.changed).toContain('src/greet.js');
+    expect(t1.evidence?.diffStat).toContain('src/greet.js');
+    expect(t1.checks?.every((c) => c.exitCode === 0)).toBe(true);
+
+    // The ticket is waiting for approval, so its working copy is still there to look at.
+    const { workDir } = await import('../src/server/core/store.ts');
+    const dir = workDir(p.id, 'ticket-T1');
+    const handoff = fs.readFileSync(path.join(dir, '.harness/tmp/handoff.md'), 'utf8');
+    expect(handoff).toContain('written by the harness from its records');
+    expect(handoff).toContain('You may change only: src/greet.js, test/');
+    expect(handoff).toMatch(/test: FAILED \(exit status 1\)/);
+    expect(handoff).toContain('Attempt 1 (first build): checks failed');
+    expect(fs.readFileSync(path.join(dir, '.harness/tmp/checks/test.log'), 'utf8')).toContain('exit status: 1');
+    const fixRun = p.runs.find((r) => r.task === 'fix' && r.ticketId === 'T1')!;
+    expect(fs.readFileSync(path.join(dir, `.harness/tmp/prompt-${fixRun.id}.md`), 'utf8')).toContain('Start by reading `.harness/tmp/handoff.md`');
+  });
+
+  it('reports a stuck ticket with the failing command and what was tried', async () => {
+    let p = await start('autonomous', '[demo:stuck]');
+    p = await answer(p.id);
+    expect(p.status).toBe('failed');
+    expect(p.error).toMatch(/is stuck/);
+    expect(p.error).toMatch(/Last failing command: `node --test "acceptance\/\*\.test\.js"` \(exit status 1\)/);
+    expect(p.error).toMatch(/Attempt 1: checks failed[\s\S]*Attempt 2: checks failed/);
+  });
+});

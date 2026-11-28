@@ -10,6 +10,10 @@ export interface AgentRunRequest {
   timeoutMs: number;
   /** Extra environment variables from the account profile. */
   env: Record<string, string>;
+  /** The base environment to start from, already stripped of unrelated credentials. Defaults to the harness's own. */
+  baseEnv?: NodeJS.ProcessEnv;
+  /** Called with the tool's process id once it has started. */
+  onStart?: (pid: number, command: string) => void;
   onOutput: (chunk: string) => void;
   /** Structured context. Real agents read the prompt file; the mock agent uses this. */
   ctx: { projectName: string; idea: string; ticket?: Ticket; outputFile?: string; round?: number; persona?: string };
