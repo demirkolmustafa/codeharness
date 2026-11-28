@@ -52,7 +52,7 @@ export function NewProject({ meta }: { meta?: Meta }) {
         ))}
         <p className="muted small">You can change this at any time while the project runs.</p>
         <details className="muted small">
-          <summary>Four things always come to you, whatever you choose</summary>
+          <summary>Some things always come to you, whatever you choose</summary>
           <ul>{HARD_STOPS.map((h) => <li key={h}>{h}</li>)}</ul>
         </details>
       </fieldset>

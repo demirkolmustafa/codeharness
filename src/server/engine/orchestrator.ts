@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Autonomy, Escalation, Example, Project, SecurityFinding, StageId, Ticket } from '../../shared/types.ts';
+import type { Autonomy, Discipline, Escalation, Example, Project, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
+import { DISCIPLINES } from '../../shared/types.ts';
+import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
 import { isValidId, loadProject, WORKSPACES_DIR } from '../core/store.ts';
 import { describeFailures, loadChecks, runAcceptance, runChecks } from './checks.ts';
@@ -65,6 +67,7 @@ const ticketsSchema = (exampleIds: string[]) =>
             examples: z.array(z.string()).default([]),
             allowedPaths: z.array(SafePath).min(1).max(30),
             sensitive: z.boolean().default(false),
+            discipline: z.enum(DISCIPLINES).default('backend'),
           }),
         )
         .min(1)
@@ -77,6 +80,22 @@ const ticketsSchema = (exampleIds: string[]) =>
       if (missing.length) ctx.addIssue({ code: 'custom', message: `These examples are not covered by any ticket: ${missing.join(', ')}` });
       if (unknown.length) ctx.addIssue({ code: 'custom', message: `These example ids do not exist in the specification: ${unknown.join(', ')}` });
     });
+
+const TestFindingSchema = z.object({
+  severity: z.enum(['blocker', 'major', 'minor']),
+  title: z.string().min(1).max(300),
+  detail: z.string().max(3000).optional(),
+  area: z.enum(DISCIPLINES).default('frontend'),
+});
+
+/** What a persona tester or the UX tester must hand back. */
+const TestReportSchema = z.object({
+  applicable: z.boolean().default(true),
+  summary: z.string().default(''),
+  /** What was actually run, as opposed to only read. */
+  exercised: z.string().default(''),
+  findings: z.array(TestFindingSchema).max(40).default([]),
+});
 
 const EscalationSchema = z.object({
   kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked']),
@@ -348,11 +367,14 @@ async function step(project: Project): Promise<void> {
     }
     case 'architecture': {
       await checkoutMain(ws);
+      // How people will use it comes before how it is built, so the design can shape the architecture.
+      await runAgent(project, { role: 'ux_designer', task: 'ux_design', vars: { feedback: feedbackBlock(project.feedback.architecture) } });
+      requireFile(ws, 'docs/ux.md', 'UX designer');
       await runAgent(project, { role: 'architect', task: 'architecture', vars: { feedback: feedbackBlock(project.feedback.architecture) } });
       requireFile(ws, 'docs/architecture.md', 'architect');
       loadChecks(ws); // fails with a clear message if missing or invalid
       await commitAll(ws, 'docs: architecture and decisions');
-      finishStage(project, 'architecture', { title: 'Architecture', summary: 'The architect chose the technology and the module structure. The decision records explain the trade-offs. The checks file lists the commands that will verify every ticket.', artifacts: [...existing(ws, ['docs/architecture.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
+      finishStage(project, 'architecture', { title: 'Architecture', summary: 'The UX designer described how people will use the product, and the architect chose the technology and the module structure. The decision records explain the trade-offs. The checks file lists the commands that will verify every ticket.', artifacts: [...existing(ws, ['docs/ux.md', 'docs/architecture.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
       return;
     }
     case 'plan': {
@@ -360,7 +382,7 @@ async function step(project: Project): Promise<void> {
       const out = await runAgentForJson(project, { role: 'planner', task: 'plan', outputFile: '.harness/tmp/tickets.json', vars: { feedback: feedbackBlock(project.feedback.plan), examples: examplesText(project.examples) } }, ticketsSchema(project.examples.map((e) => e.id)));
       const ids = new Set(out.tickets.map((t) => t.id));
       project.tickets = out.tickets.map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => ids.has(d) && d !== t.id), sensitive: t.sensitive || looksSensitive(t), status: 'todo', attempts: 0 }));
-      const list = project.tickets.map((t) => `- **${t.id}** ${t.title} — examples ${t.examples.join(', ') || 'none'}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}${t.sensitive ? ' — **sensitive**' : ''}`).join('\n');
+      const list = project.tickets.map((t) => `- **${t.id}** ${t.title} — examples ${t.examples.join(', ') || 'none'}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}${t.sensitive ? ' — **sensitive**' : ''} — ${t.discipline}`).join('\n');
       finishStage(project, 'plan', { title: 'Ticket plan', summary: `The work was cut into ${project.tickets.length} tickets. Every approved example is assigned to a ticket.\n\n${list}`, artifacts: [] });
       return;
     }
@@ -376,6 +398,8 @@ async function step(project: Project): Promise<void> {
       if (project.integration.some((c) => !c.ok)) throw new Error(`All tickets are merged, but the checks fail on the combined result:\n\n${describeFailures(project.integration).slice(0, 1500)}`);
       return advance(project);
     }
+    case 'verify':
+      return verifyStage(project);
     case 'security':
       return securityStage(project);
     case 'done':
@@ -583,13 +607,13 @@ async function buildTicket(project: Project, ticket: Ticket): Promise<void> {
   let accepted = false;
   for (let i = 0; i < max && !accepted; i++) {
     ticket.attempts++;
-    const run = await runAgent(project, { role: 'implementer', task: problem ? 'fix' : 'implement', ticket, vars: { ...vars, problem: problem ?? '' } });
+    const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : 'implement', ticket, vars: { ...vars, problem: problem ?? '' } });
 
     const escalation = readEscalation(ws);
     if (escalation) {
       await commitAll(ws, `${ticket.id}: work in progress`);
       ticket.status = 'awaiting_approval';
-      project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: the developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation };
+      project.gate = { stage: 'build', ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation };
       project.status = 'awaiting_approval';
       return;
     }
@@ -640,11 +664,106 @@ async function mergeTicket(project: Project, ticket: Ticket): Promise<void> {
   ticket.status = 'done';
 }
 
+const SERIOUS = (f: TestFinding) => f.severity !== 'minor';
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/**
+ * The Test stage: people-shaped testing of the finished product. Each persona
+ * in the playbook uses it their own way, and a UX tester checks it against the
+ * design. Serious findings go to the right kind of developer, then everything
+ * is tested again, a limited number of times.
+ */
+async function verifyStage(project: Project): Promise<void> {
+  const ws = project.workspace;
+  const max = getSettings().maxFixAttempts;
+  const personas = loadPersonas();
+  await checkoutMain(ws);
+  let problems: Partial<Record<Discipline, string>> = project.feedback.verify ? { [dominantDiscipline(project)]: `The product owner asked for this after testing:\n\n${project.feedback.verify}` } : {};
+
+  for (let attempt = 0; ; attempt++) {
+    for (const [area, problem] of Object.entries(problems) as [Discipline, string][]) {
+      await runAgent(project, { role: area, task: 'verify_fix', vars: { problem } });
+      await commitAll(ws, `fix: ${area} problems found in testing`);
+    }
+    if (Object.keys(problems).length > 0) {
+      const checks = await runChecks(ws);
+      if (checks.some((c) => !c.ok)) throw new Error(`A fix for problems found in testing broke the project's checks:\n\n${describeFailures(checks).slice(0, 1500)}`);
+    }
+
+    const coverage: NonNullable<Project['verification']>['coverage'] = [];
+    const findings: TestFinding[] = [];
+    for (const persona of personas) {
+      const out = await runAgentForJson(project, { role: 'persona_tester', task: 'persona_test', persona: persona.name, outputFile: `.harness/tmp/test-${slug(persona.name)}.json`, vars: { personaName: persona.name, persona: persona.text } }, TestReportSchema);
+      coverage.push({ tester: persona.name, applicable: out.applicable, summary: out.summary, exercised: out.exercised });
+      if (out.applicable) findings.push(...out.findings.map((f) => ({ ...f, source: persona.name })));
+    }
+    const ux = await runAgentForJson(project, { role: 'ux_tester', task: 'ux_test', outputFile: '.harness/tmp/test-ux.json' }, TestReportSchema);
+    coverage.push({ tester: 'UX tester', applicable: ux.applicable, summary: ux.summary, exercised: ux.exercised });
+    if (ux.applicable) findings.push(...ux.findings.map((f) => ({ ...f, source: 'UX tester' })));
+
+    const serious = findings.filter(SERIOUS);
+    project.verification = { verdict: serious.length ? 'fail' : 'pass', coverage, findings };
+    persist(project);
+    if (serious.length === 0 || attempt >= max) break;
+    problems = {};
+    for (const area of DISCIPLINES) {
+      const mine = serious.filter((f) => f.area === area);
+      if (mine.length) problems[area] = mine.map((f) => `- [${f.severity}] (${f.source}) ${f.title}${f.detail ? `\n  ${f.detail}` : ''}`).join('\n');
+    }
+  }
+
+  delete project.feedback.verify;
+  writeTestReport(project);
+  await commitAll(ws, 'docs: test report');
+  const v = project.verification!;
+  const serious = v.findings.filter(SERIOUS).length;
+  const gate = { title: `Test report: ${v.verdict.toUpperCase()}`, summary: `${v.coverage.filter((c) => c.applicable).length} tester(s) used the product. ${v.findings.length} finding(s), ${serious} serious.${serious ? ' Use "Request changes" to say what should be done, or approve to accept them as they are.' : ''}`, artifacts: ['docs/test-report.md'] };
+  if (serious > 0) {
+    project.gate = { stage: 'verify', ...gate, reasons: [`Testers found serious problems that ${max} round(s) of automatic fixes did not resolve.`] };
+    project.status = 'awaiting_approval';
+  } else {
+    finishStage(project, 'verify', gate);
+  }
+}
+
+/** Where owner feedback after testing is sent when it names no area: the discipline with the most tickets. */
+function dominantDiscipline(project: Project): Discipline {
+  const count = (d: Discipline) => project.tickets.filter((t) => t.discipline === d).length;
+  return [...DISCIPLINES].sort((a, b) => count(b) - count(a))[0]!;
+}
+
+/** Generated from the testers' structured findings, so the report cannot say more than they reported. */
+function writeTestReport(project: Project): void {
+  const v = project.verification!;
+  const lines = [
+    '# Test report',
+    '',
+    `Verdict: **${v.verdict}**. ${v.findings.length} finding(s).`,
+    '',
+    '## Who tested and what they actually did',
+    '',
+    '| Tester | Took part | What was exercised | Summary |',
+    '|---|---|---|---|',
+    ...v.coverage.map((c) => `| ${c.tester} | ${c.applicable ? 'yes' : 'not applicable to this product'} | ${cell(c.exercised || 'not stated')} | ${cell(c.summary)} |`),
+    '',
+    '## Findings',
+    '',
+    ...(v.findings.length === 0 ? ['None.'] : v.findings.map((f) => `- **${f.severity}** (${f.source}, for ${f.area}) ${f.title}${f.detail ? `\n  ${f.detail.replace(/\n/g, ' ')}` : ''}`)),
+    '',
+  ];
+  fs.writeFileSync(path.join(project.workspace, 'docs/test-report.md'), lines.join('\n'));
+}
+
+/**
+ * The Secure stage has two different jobs: an audit (reading code,
+ * configuration and dependencies for weaknesses) and a penetration test
+ * (attacking a running copy to show which weaknesses are real).
+ */
 async function securityStage(project: Project): Promise<void> {
   const ws = project.workspace;
   await checkoutMain(ws);
   if (project.feedback.security) {
-    await runAgent(project, { role: 'implementer', task: 'security_fix', vars: { problem: `The product owner asked for these to be fixed:\n\n${project.feedback.security}` } });
+    await runAgent(project, { role: dominantDiscipline(project), task: 'security_fix', vars: { problem: `The product owner asked for these to be fixed:\n\n${project.feedback.security}` } });
     await commitAll(ws, 'fix: address security findings');
     const checks = await runChecks(ws);
     if (checks.some((c) => !c.ok)) throw new Error(`The security fix broke the project's checks:\n\n${describeFailures(checks).slice(0, 1500)}`);
@@ -652,16 +771,19 @@ async function securityStage(project: Project): Promise<void> {
   const scan = await runScanners(ws);
   const scannerResults = [...scan.notes.map((n) => `- ${n}`), ...scan.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`), scan.findings.length === 0 ? '- Scanners reported no findings.' : ''].join('\n');
   const audit = await runAgentForJson(project, { role: 'security', task: 'security', outputFile: '.harness/tmp/security.json', vars: { scannerResults } }, SecuritySchema);
-  const findings: SecurityFinding[] = [...scan.findings, ...audit.findings.map((f) => ({ ...f, source: 'agent' as const }))];
+  await commitAll(ws, 'docs: security audit report');
+  const auditResults = audit.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`).join('\n') || '- The audit reported no findings.';
+  const pentest = await runAgentForJson(project, { role: 'pentester', task: 'pentest', outputFile: '.harness/tmp/pentest.json', vars: { auditResults } }, SecuritySchema);
+  const findings: SecurityFinding[] = [...scan.findings, ...audit.findings.map((f) => ({ ...f, source: 'agent' as const })), ...pentest.findings.map((f) => ({ ...f, source: 'pentest' as const }))];
   const failing = findings.some((f) => f.severity === 'critical' || f.severity === 'high');
-  project.security = { verdict: failing ? 'fail' : 'pass', summary: `${audit.summary}\n\n${scan.notes.join(' ')}`, findings };
-  await commitAll(ws, 'docs: security report');
+  project.security = { verdict: failing ? 'fail' : 'pass', summary: `**Audit:** ${audit.summary}\n\n**Penetration test:** ${pentest.summary}\n\n${scan.notes.join(' ')}`, findings };
+  await commitAll(ws, 'docs: security audit and penetration test reports');
   delete project.feedback.security;
 
-  const gate = { title: `Security report: ${failing ? 'FAIL' : 'PASS'}`, summary: `${project.security.summary}\n\n${findings.length} finding(s).${failing ? ' Use "Request changes" to have them fixed, or approve to accept the risk.' : ''}`, artifacts: existing(ws, ['docs/security-report.md']) };
+  const gate = { title: `Security report: ${failing ? 'FAIL' : 'PASS'}`, summary: `${project.security.summary}\n\n${findings.length} finding(s).${failing ? ' Use "Request changes" to have them fixed, or approve to accept the risk.' : ''}`, artifacts: existing(ws, ['docs/security-report.md', 'docs/pentest-report.md']) };
   if (failing) {
     // Hard stop: a serious finding is never waved through automatically.
-    project.gate = { stage: 'security', ...gate, reasons: ['The security audit found a critical or high severity problem.'] };
+    project.gate = { stage: 'security', ...gate, reasons: ['The security audit or penetration test found a critical or high severity problem.'] };
     project.status = 'awaiting_approval';
   } else {
     finishStage(project, 'security', gate);
@@ -688,6 +810,10 @@ function writeDeliveryRecord(project: Project): void {
     '## Checks on the combined result',
     '',
     ...(project.integration ?? []).map((c) => `- \`${c.command}\`: ${c.ok ? 'passed' : 'FAILED'}`),
+    '',
+    '## Testing by personas and UX',
+    '',
+    project.verification ? `Verdict: ${project.verification.verdict}. ${project.verification.findings.length} finding(s); see \`docs/test-report.md\`.` : 'Not run.',
     '',
     '## Warnings',
     '',

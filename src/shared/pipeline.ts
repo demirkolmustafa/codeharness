@@ -25,7 +25,7 @@ export const STAGE_INFO: Record<StageId, StageInfo> = {
     id: 'architecture',
     title: 'Architect',
     role: 'architect',
-    plain: 'An architect picks the technology, splits the system into modules, and records each big decision with its trade-offs.',
+    plain: 'A UX designer describes how people will use the product, then an architect picks the technology, splits the system into modules, and records each big decision with its trade-offs.',
   },
   plan: {
     id: 'plan',
@@ -36,14 +36,20 @@ export const STAGE_INFO: Record<StageId, StageInfo> = {
   build: {
     id: 'build',
     title: 'Build',
-    role: 'implementer',
-    plain: 'For each ticket: a tester agent turns the examples into acceptance tests, a developer agent makes them pass, automated checks run, then a reviewer reads the change.',
+    role: 'backend',
+    plain: 'For each ticket: a QA engineer turns the examples into acceptance tests, the right developer (backend, frontend or DevOps) makes them pass, automated checks run, then a reviewer reads the change.',
+  },
+  verify: {
+    id: 'verify',
+    title: 'Test',
+    role: 'persona_tester',
+    plain: 'Testers use the finished product the way different people would (an administrator, a power user, an everyday user, a newcomer, someone relying on a keyboard), and a UX tester checks it against the design.',
   },
   security: {
     id: 'security',
     title: 'Secure',
     role: 'security',
-    plain: 'Scanners look for leaked secrets and vulnerable dependencies, then a security agent audits the code and writes a report.',
+    plain: 'Scanners look for leaked secrets and vulnerable dependencies, a security auditor reads the code for weaknesses, and a penetration tester attacks a running copy of the product.',
   },
   done: {
     id: 'done',
@@ -68,20 +74,26 @@ export const AUTONOMY_INFO: Record<Autonomy, { title: string; plain: string }> =
   },
 };
 
-export const ROLE_INFO: Record<RoleId, { title: string; plain: string }> = {
-  analyst: { title: 'Product analyst', plain: 'Interviews you, writes the brief and the specification.' },
-  tester: { title: 'Tester', plain: 'Challenges the specification for edge cases, and writes the acceptance tests before any code exists.' },
-  architect: { title: 'Architect', plain: 'Chooses the stack, designs modules, records decisions.' },
-  planner: { title: 'Planner', plain: 'Breaks the specification into small tickets.' },
-  implementer: { title: 'Developer', plain: 'Writes tests and code for each ticket.' },
-  reviewer: { title: 'Code reviewer', plain: 'Reviews each change with fresh eyes. Best on a different model than the developer.' },
-  security: { title: 'Security auditor', plain: 'Audits the finished code for vulnerabilities.' },
+export const ROLE_INFO: Record<RoleId, { title: string; plain: string; group: string }> = {
+  analyst: { title: 'Product analyst', group: 'Define', plain: 'Interviews you, writes the brief and the specification.' },
+  ux_designer: { title: 'UX designer', group: 'Define', plain: 'Designs how people move through the product: flows, screens, wording, accessibility.' },
+  architect: { title: 'Architect', group: 'Define', plain: 'Chooses the stack, designs modules, records decisions.' },
+  planner: { title: 'Planner', group: 'Define', plain: 'Breaks the specification into small tickets and assigns each to the right kind of developer.' },
+  tester: { title: 'QA engineer', group: 'Build', plain: 'Challenges the specification for edge cases, and writes the acceptance tests before any code exists.' },
+  backend: { title: 'Backend developer', group: 'Build', plain: 'Builds data, business rules, APIs and integrations.' },
+  frontend: { title: 'Frontend developer', group: 'Build', plain: 'Builds what people see and touch, following the UX design.' },
+  devops: { title: 'DevOps engineer', group: 'Build', plain: 'Builds the pipeline around the code: build scripts, automated checks, containers, environment configuration.' },
+  reviewer: { title: 'Code reviewer', group: 'Build', plain: 'Reviews each change with fresh eyes. Best on a different model than the developers.' },
+  persona_tester: { title: 'Persona tester', group: 'Test', plain: 'Uses the finished product as different kinds of people would. Plays each persona in the playbook in turn.' },
+  ux_tester: { title: 'UX tester', group: 'Test', plain: 'Checks the finished product against the UX design and usability and accessibility basics.' },
+  security: { title: 'Security auditor', group: 'Secure', plain: 'Reads the code, configuration and dependencies for weaknesses.' },
+  pentester: { title: 'Penetration tester', group: 'Secure', plain: 'Attacks a running copy of the product on this computer to prove which weaknesses are real.' },
 };
 
 export type GateKind = Exclude<StageId, 'build' | 'done'> | 'ticket';
 
 const GATES: Record<Autonomy, ReadonlySet<GateKind>> = {
-  every_stage: new Set<GateKind>(['discover', 'spec', 'architecture', 'plan', 'ticket', 'security']),
+  every_stage: new Set<GateKind>(['discover', 'spec', 'architecture', 'plan', 'ticket', 'verify', 'security']),
   key_decisions: new Set<GateKind>(['spec', 'architecture', 'security']),
   autonomous: new Set<GateKind>(),
 };
@@ -92,7 +104,7 @@ export function gateRequired(autonomy: Autonomy, kind: GateKind): boolean {
 }
 
 export function nextStage(stage: StageId): StageId {
-  const order: StageId[] = ['discover', 'spec', 'architecture', 'plan', 'build', 'security', 'done'];
+  const order: StageId[] = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'done'];
   const i = order.indexOf(stage);
   return order[Math.min(i + 1, order.length - 1)]!;
 }
@@ -102,5 +114,6 @@ export const HARD_STOPS: string[] = [
   'An agent asks to change the approved specification or its acceptance tests.',
   'A ticket touches login, permissions, payments or personal data.',
   'A ticket changes a dependency file, or an agent asks to add a package or external service.',
-  'The security audit reports a critical or high finding.',
+  'The security audit or penetration test reports a critical or high finding.',
+  'Testers find serious problems that automatic fixes did not resolve.',
 ];

@@ -47,7 +47,7 @@ export function exampleState(example: Example, tickets: Ticket[]): ExampleState 
 }
 
 export function computeProgress(project: Project): Progress {
-  const stageOrder = ['discover', 'spec', 'architecture', 'plan', 'build', 'security', 'done'];
+  const stageOrder = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'done'];
   const reached = stageOrder.indexOf(project.stage);
   const definitions = [
     { name: 'Product brief', stage: 'discover' },

@@ -44,7 +44,8 @@ export function loadProject(id: string): Project | undefined {
   project.clarify ??= project.questions?.some((q) => q.answer !== undefined) ? { discoverDone: true, specDraftsDone: true, specDone: true } : {};
   project.examples ??= [];
   project.questions = (project.questions ?? []).map((q) => ({ ...q, round: q.round ?? 1, stage: q.stage ?? 'discover' }));
-  project.tickets = (project.tickets ?? []).map((t) => ({ ...t, examples: t.examples ?? [], allowedPaths: t.allowedPaths ?? [], sensitive: t.sensitive ?? false }));
+  project.tickets = (project.tickets ?? []).map((t) => ({ ...t, examples: t.examples ?? [], allowedPaths: t.allowedPaths ?? [], sensitive: t.sensitive ?? false, discipline: t.discipline ?? 'backend' }));
+  for (const r of project.runs ?? []) if ((r.role as string) === 'implementer') r.role = 'backend';
   return project;
 }
 

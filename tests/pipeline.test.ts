@@ -96,7 +96,7 @@ describe('pipeline with simulated agents', () => {
       await whenSettled(p.id);
       p = await answer(p.id); // the specification stage asks its own questions after the brief is approved
     }
-    expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'T2', 'security']);
+    expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'T2', 'verify', 'security']);
     expect(p.status).toBe('done');
   });
 
@@ -110,7 +110,7 @@ describe('pipeline with simulated agents', () => {
     expect(p.spec?.version).toBe(1);
     expect(p.examples.map((e) => e.id)).toEqual(['E1', 'E2', 'E3']);
     // the tester writes acceptance tests before the developer starts each ticket
-    expect(tasks.indexOf('tester:acceptance')).toBeLessThan(tasks.indexOf('implementer:implement'));
+    expect(tasks.indexOf('tester:acceptance')).toBeLessThan(tasks.indexOf('backend:implement'));
     expect(p.tickets.flatMap((t) => t.examples).sort()).toEqual(['E1', 'E2', 'E3']);
     expect(p.tickets.every((t) => !t.warnings?.length)).toBe(true); // acceptance tests failed first, as they should
     expect(p.integration?.map((c) => `${c.name}:${c.ok}`)).toEqual(['test:true', 'acceptance:true']);
@@ -264,5 +264,58 @@ describe('pipeline with simulated agents', () => {
     expect(p.status).toBe('awaiting_approval');
     expect(p.gate?.stage).toBe('discover');
     expect(p.gate?.summary).toMatch(/1 point\(s\) are still assumptions.*you ended the questions/);
+  });
+
+  it('gives each ticket to the right kind of developer, with UX design before architecture', async () => {
+    let p = await start('autonomous', '[demo:devops]');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    const who = (ticket: string) => p.runs.find((r) => r.task === 'implement' && r.ticketId === ticket)?.role;
+    expect([who('T1'), who('T2'), who('T3')]).toEqual(['backend', 'frontend', 'devops']);
+    const tasks = p.runs.map((r) => `${r.role}:${r.task}`);
+    expect(tasks.indexOf('ux_designer:ux_design')).toBeLessThan(tasks.indexOf('architect:architecture'));
+    expect(fs.existsSync(path.join(p.workspace, 'docs/ux.md'))).toBe(true);
+    expect(fs.existsSync(path.join(p.workspace, 'scripts/run.sh'))).toBe(true);
+  });
+
+  it('tests the finished product as each persona and with a UX tester, and audits and attacks it as separate jobs', async () => {
+    let p = await start('autonomous');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    expect(p.verification?.verdict).toBe('pass');
+    expect(p.verification?.coverage.map((c) => `${c.tester}:${c.applicable}`)).toEqual([
+      'Administrator:false', 'Power user:true', 'Everyday user:true', 'First-time user:true', 'Assistive technology user:true', 'UX tester:true',
+    ]);
+    expect(p.verification?.findings.map((f) => `${f.source}:${f.severity}`)).toEqual(['Power user:minor']); // minor findings are reported, not blocking
+    const tasks = p.runs.map((r) => `${r.role}:${r.task}`);
+    expect(tasks.indexOf('security:security')).toBeLessThan(tasks.indexOf('pentester:pentest'));
+    expect(tasks.lastIndexOf('ux_tester:ux_test')).toBeLessThan(tasks.indexOf('security:security'));
+    for (const f of ['docs/test-report.md', 'docs/security-report.md', 'docs/pentest-report.md']) expect(fs.existsSync(path.join(p.workspace, f)), f).toBe(true);
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/test-report.md'), 'utf8')).toContain('not applicable to this product');
+  });
+
+  it('sends a serious tester finding to the right developer, then tests again', async () => {
+    let p = await start('autonomous', '[demo:usability]');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    expect(p.verification?.verdict).toBe('pass');
+    const fix = p.runs.filter((r) => r.task === 'verify_fix');
+    expect(fix.map((r) => r.role)).toEqual(['frontend']);
+    expect(p.runs.filter((r) => r.task === 'ux_test').length).toBe(2); // everything was tested again after the fix
+  });
+
+  it('hard stops: tester findings that fixes cannot resolve, and an exploitable weakness, reach the owner when autonomous', async () => {
+    let p = await start('autonomous', '[demo:unusable] [demo:exploit]');
+    p = await answer(p.id);
+    expect(p.gate?.stage).toBe('verify');
+    expect(p.verification?.verdict).toBe('fail');
+    expect(p.gate?.reasons?.[0]).toMatch(/automatic fixes did not resolve/);
+    expect(p.runs.filter((r) => r.task === 'verify_fix').map((r) => r.role)).toEqual(['devops', 'devops', 'devops']); // capped
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.gate?.stage).toBe('security');
+    expect(p.security?.findings.map((f) => f.source)).toEqual(['pentest']);
+    expect(p.gate?.reasons?.[0]).toMatch(/penetration test/);
   });
 });

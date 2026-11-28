@@ -7,7 +7,7 @@ import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
 import { appendRunLog, saveProject } from '../core/store.ts';
-import { enforcePathRule, headSha, uncommitTo, type PathRule } from './git.ts';
+import { commitAll, enforcePathRule, headSha, uncommitTo, type PathRule } from './git.ts';
 import { buildPrompt } from './playbook.ts';
 
 let counter = 0;
@@ -43,6 +43,15 @@ function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
       return { allow: [ACCEPTANCE_DIR] };
     case 'security':
       return { allow: ['docs/security-report.md'] };
+    case 'pentest':
+      return { allow: ['docs/pentest-report.md'] };
+    case 'ux_design':
+      return { allow: ['docs/ux.md'] };
+    case 'persona_test':
+    case 'ux_test':
+      return { allow: [] }; // testers report; they never change the product
+    case 'verify_fix':
+      return { deny: ['.harness/', ...contract] };
     case 'architecture':
       return { deny: contract };
     case 'implement':
@@ -60,6 +69,8 @@ export interface AgentJob {
   ticket?: Ticket;
   /** Workspace-relative file the agent must write its structured result to. */
   outputFile?: string;
+  /** Persona name, for persona test tasks. */
+  persona?: string;
   /** Interview round number, for question tasks. */
   round?: number;
   /** Extra text added to the end of the instructions (used when retrying). */
@@ -121,6 +132,9 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
   const vars = { projectName: project.name, idea: project.idea, outputFile: job.outputFile ?? '', ...job.vars };
   fs.writeFileSync(path.join(project.workspace, promptFile), buildPrompt(job.role, job.task, vars) + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
   if (job.outputFile) fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
+  // Work left uncommitted by an earlier step must not be judged by this task's
+  // path rule, so it is checkpointed first. The rule then only sees this run's changes.
+  await commitAll(project.workspace, 'chore: checkpoint before agent run');
   const before = await headSha(project.workspace);
   const started = Date.now();
 
@@ -133,7 +147,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
       timeoutMs: settings.runTimeoutMinutes * 60_000,
       env: profile?.env ?? {},
       onOutput: log,
-      ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, outputFile: job.outputFile, round: job.round },
+      ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, outputFile: job.outputFile, round: job.round, persona: job.persona },
     });
     run.usage = result.usage;
     recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);

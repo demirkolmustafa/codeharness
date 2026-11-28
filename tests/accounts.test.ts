@@ -75,3 +75,25 @@ describe('account switching and usage', () => {
     await app.close();
   });
 });
+
+describe('checking an account after a manual limit reset', () => {
+  it('keeps a still-limited account resting and frees one that answers', async () => {
+    const { markLimited, isLimited } = await import('../src/server/agents/accounts.ts');
+    const s = settingsWith(true);
+    saveSettings(s);
+    const app = await buildApp({ port: 4317, serveWeb: false });
+    const check = (key: string, afterReset: boolean) =>
+      app.inject({ method: 'POST', url: `/api/accounts/${key}/check`, headers: { host: '127.0.0.1:4317', 'content-type': 'application/json' }, payload: JSON.stringify({ afterReset }) });
+    // The check endpoint refuses the simulated agent, so use a real agent id with a command that cannot hit a limit.
+    s.agents.codex.command = 'true';
+    saveSettings(s);
+    const account = { agent: 'codex' as const, model: '', profile: '' };
+    markLimited(account, new Date(Date.now() + 3_600_000));
+    expect((await check('codex:default', false)).statusCode).toBe(409); // resting: no request is sent
+    const res = await check('codex:default', true);
+    expect(res.json().ok).toBe(true);
+    expect(isLimited(account)).toBe(false); // the tool answered, so the account is back in use
+
+    await app.close();
+  });
+});

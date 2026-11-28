@@ -1,6 +1,6 @@
 # Task: plan the tickets
 
-Read `docs/spec.md` and `docs/architecture.md`. The approved examples are:
+Read `docs/spec.md`, `docs/ux.md` and `docs/architecture.md`. The approved examples are:
 
 {{examples}}
 
@@ -9,7 +9,7 @@ Read `docs/spec.md` and `docs/architecture.md`. The approved examples are:
 Cut the work into tickets following your principles. Write them as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json
-{"tickets":[{"id":"T1","title":"...","description":"...","dependsOn":[],"module":"...","examples":["E1"],"allowedPaths":["src/greeting/","tests/greeting/"],"sensitive":false}]}
+{"tickets":[{"id":"T1","title":"...","description":"...","dependsOn":[],"module":"...","examples":["E1"],"allowedPaths":["src/greeting/","tests/greeting/"],"sensitive":false,"discipline":"backend"}]}
 ```
 
 Rules:
@@ -17,5 +17,7 @@ Rules:
 - `examples`: the example ids this ticket makes pass. **Every example must belong to exactly one ticket.** A ticket with more than four examples is too big; split it.
 - `allowedPaths`: the files or folders (folders end with `/`) the developer may change for this ticket, as narrow as the architecture allows. Include the unit-test location. Include the project manifest only in a ticket that genuinely needs it.
 - `sensitive`: `true` if the ticket touches login, permissions, payments or personal data.
+- `discipline`: who builds it. `backend` for data, business rules, APIs and integrations; `frontend` for anything a person sees or touches, following `docs/ux.md`; `devops` for build scripts, automated check pipelines, container definitions and environment configuration. A slice that needs two disciplines becomes two tickets, the second depending on the first.
+- Include the DevOps tickets the architecture calls for (for example a reproducible build and a run command), but no deployment: nothing in the plan may publish, deploy or spend money.
 
 Do not create any other file.

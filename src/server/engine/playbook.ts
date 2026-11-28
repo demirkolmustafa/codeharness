@@ -19,3 +19,26 @@ export function buildPrompt(role: RoleId, task: TaskId, vars: Record<string, str
   const taskText = fs.readFileSync(path.join(PLAYBOOK_DIR, 'tasks', `${task}.md`), 'utf8');
   return `${roleText.trim()}\n\n---\n\n${fill(taskText, vars).trim()}\n`;
 }
+
+export interface Persona {
+  name: string;
+  text: string;
+}
+
+/**
+ * The kinds of people the persona tester plays, one Markdown file each in
+ * playbook/personas. Add a file to add a persona; delete one to drop it.
+ */
+export function loadPersonas(): Persona[] {
+  const dir = path.join(PLAYBOOK_DIR, 'personas');
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .map((f) => {
+      const text = fs.readFileSync(path.join(dir, f), 'utf8').trim();
+      const name = /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? f.replace(/^\d+-/, '').replace(/\.md$/, '');
+      return { name, text };
+    });
+}

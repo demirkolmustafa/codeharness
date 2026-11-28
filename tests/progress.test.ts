@@ -3,7 +3,7 @@ import { computeProgress } from '../src/shared/progress.ts';
 import type { Project, Ticket } from '../src/shared/types.ts';
 
 const ticket = (id: string, module: string, status: Ticket['status'], examples: string[], acceptance?: boolean): Ticket => ({
-  id, title: id, description: '', acceptance: [], dependsOn: [], module, examples, allowedPaths: ['src/'], sensitive: false, status, attempts: status === 'blocked' ? 3 : 1,
+  id, title: id, description: '', acceptance: [], dependsOn: [], module, examples, allowedPaths: ['src/'], sensitive: false, discipline: 'backend', status, attempts: status === 'blocked' ? 3 : 1,
   checks: acceptance === undefined ? undefined : [{ name: 'acceptance', command: 'x', ok: acceptance, output: '' }],
 });
 const ex = (id: string) => ({ id, story: 'S1', title: id, given: 'g', when: 'w', then: 't' });

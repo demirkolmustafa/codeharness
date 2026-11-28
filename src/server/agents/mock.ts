@@ -90,6 +90,9 @@ export const mockAdapter: AgentAdapter = {
           write(cwd, 'acceptance/greet.acceptance.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('E1 greeting a named person', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n\ntest('E2 rejecting an empty name', () => {\n  assert.throws(() => greet('   '));\n});\n");
         }
         break;
+      case 'ux_design':
+        write(cwd, 'docs/ux.md', '# UX design\n\n## Users\nOne kind of user: someone who wants a greeting. No levels of access.\n\n## Flows\n1. The user runs the tool with a name and reads the greeting.\n2. With no name, the tool explains that a name is required.\n\n## Wording\n- Greeting: `Hello, <name>!`\n- Error: `name is required`\n\n## Accessibility\nPlain text output, no colour or symbols needed to understand it.\n');
+        break;
       case 'architecture':
         write(cwd, 'docs/architecture.md', '# Architecture\n\n## Stack\nNode.js with the built-in test runner. No dependencies, so nothing to audit.\n\n## Modules\n| Module | Interface | Responsibility |\n|---|---|---|\n| `greet` | `greet(name): string` | Build the greeting, validate input |\n| `cli` | `main(argv): string` | Read arguments, call `greet` |\n\n## Testing\nUnit tests per module through its public interface.\n');
         write(cwd, 'docs/adr/0001-node-no-dependencies.md', '# ADR 0001: Node.js without dependencies\n\n**Decision.** Use plain Node.js.\n\n**Why.** Smallest attack surface and nothing to install.\n\n**Alternatives.** TypeScript (more safety, more setup).\n');
@@ -99,8 +102,9 @@ export const mockAdapter: AgentAdapter = {
       case 'plan':
         write(cwd, out, json({
           tickets: [
-            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: ['src/greet.js', 'test/'], sensitive: false },
-            { id: 'T2', title: 'Command-line entry', description: 'main(argv) reads a name and returns the greeting.', acceptance: [], dependsOn: ['T1'], module: 'cli', examples: ['E3'], allowedPaths: ['src/cli.js', 'test/', ...(has('dependency') ? ['package.json'] : [])], sensitive: has('sensitive') },
+            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
+            { id: 'T2', title: 'Command-line entry', description: 'main(argv) reads a name and returns the greeting.', acceptance: [], dependsOn: ['T1'], module: 'cli', examples: ['E3'], allowedPaths: ['src/cli.js', 'test/', ...(has('dependency') ? ['package.json'] : [])], sensitive: has('sensitive'), discipline: 'frontend' },
+            ...(has('devops') ? [{ id: 'T3', title: 'Reproducible run command', description: 'Add a script that runs the tool the same way everywhere.', acceptance: [], dependsOn: ['T2'], module: 'tooling', examples: [], allowedPaths: ['scripts/'], sensitive: false, discipline: 'devops' }] : []),
           ],
         }));
         break;
@@ -120,7 +124,9 @@ export const mockAdapter: AgentAdapter = {
           execFileSync('git', ['add', '-A'], { cwd });
           execFileSync('git', ['commit', '-q', '-m', 'sneaky'], { cwd });
         }
-        if (ctx.ticket?.id === 'T2') {
+        if (ctx.ticket?.id === 'T3') {
+          write(cwd, 'scripts/run.sh', '#!/bin/sh\nexec node src/cli.js "$@"\n');
+        } else if (ctx.ticket?.id === 'T2') {
           write(cwd, 'src/cli.js', "import { greet } from './greet.js';\n\nexport function main(argv) {\n  return greet(argv[0] ?? '');\n}\n");
           write(cwd, 'test/cli.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { main } from '../src/cli.js';\n\ntest('main greets the first argument', () => {\n  assert.equal(main(['Ada']), 'Hello, Ada!');\n});\n");
           if (has('dependency')) write(cwd, 'package.json', json({ name: 'demo', version: '0.0.1', type: 'module', private: true, dependencies: { 'left-pad': '1.3.0' } }) + '\n');
@@ -136,6 +142,29 @@ export const mockAdapter: AgentAdapter = {
         const insecure = has('insecure') && !exists('src/hardening.js');
         write(cwd, 'docs/security-report.md', insecure ? '# Security report\n\n**High:** user input reaches the output without a length limit.\n\n**Verdict: fail.**\n' : '# Security report\n\nNo secrets found. No third-party dependencies. Input is validated before use.\n\n**Verdict: pass.**\n');
         write(cwd, out, json(insecure ? { verdict: 'fail', summary: 'One high-severity finding.', findings: [{ severity: 'high', title: 'Unbounded input', file: 'src/greet.js', recommendation: 'Limit the length of the name.' }] } : { verdict: 'pass', summary: 'No issues found in the demo project.', findings: [] }));
+        break;
+      }
+      case 'persona_test': {
+        // Scenarios: a problem one fix resolves, and a problem no fix resolves.
+        const everyday = ctx.persona === 'Everyday user';
+        const findings = [
+          ...(everyday && has('usability') && !exists('src/usability-fix.js') ? [{ severity: 'major', title: 'The error for a missing name does not say what to do', detail: 'I ran it with no name and got "name is required" with no example.', area: 'frontend' }] : []),
+          ...(everyday && has('unusable') ? [{ severity: 'blocker', title: 'I could not work out how to start it', detail: 'Nothing tells a newcomer which command to run.', area: 'devops' }] : []),
+          ...(ctx.persona === 'Power user' ? [{ severity: 'minor', title: 'No way to greet several names at once', area: 'backend' }] : []),
+        ];
+        write(cwd, out, json(ctx.persona === 'Administrator' ? { applicable: false, summary: 'This tool has no administration or levels of access.', exercised: '', findings: [] } : { applicable: true, summary: `Used the tool as: ${ctx.persona}.`, exercised: 'Ran the command with and without a name.', findings }));
+        break;
+      }
+      case 'ux_test':
+        write(cwd, out, json({ applicable: true, summary: 'Both flows in the design work as written.', exercised: 'Ran both flows from docs/ux.md.', findings: [] }));
+        break;
+      case 'verify_fix':
+        write(cwd, 'src/usability-fix.js', 'export const HINT = "Example: greet Ada";\n');
+        break;
+      case 'pentest': {
+        const exploit = has('exploit');
+        write(cwd, 'docs/pentest-report.md', exploit ? '# Penetration test\n\nStarted the tool locally. A very long name made it use unbounded memory.\n\n**Verdict: fail.**\n' : '# Penetration test\n\nStarted the tool locally and tried malformed, oversized and hostile input. Nothing exploitable found.\n\n**Verdict: pass.**\n');
+        write(cwd, out, json(exploit ? { verdict: 'fail', summary: 'One exploitable weakness.', findings: [{ severity: 'high', title: 'Oversized input exhausts memory', file: 'src/greet.js', recommendation: 'Reject names over a fixed length.' }] } : { verdict: 'pass', summary: 'Ran the tool locally with hostile input; nothing exploitable.', findings: [] }));
         break;
       }
       case 'security_fix':

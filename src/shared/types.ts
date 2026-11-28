@@ -1,10 +1,24 @@
 // Domain vocabulary shared by the server and the web UI.
 // Keep this file free of imports so both sides can use it.
 
-export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'security', 'done'] as const;
+export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'done'] as const;
 export type StageId = (typeof STAGES)[number];
 
-export const ROLES = ['analyst', 'tester', 'architect', 'planner', 'implementer', 'reviewer', 'security'] as const;
+export const ROLES = [
+  'analyst',
+  'ux_designer',
+  'architect',
+  'planner',
+  'tester',
+  'backend',
+  'frontend',
+  'devops',
+  'reviewer',
+  'persona_tester',
+  'ux_tester',
+  'security',
+  'pentester',
+] as const;
 export type RoleId = (typeof ROLES)[number];
 
 export const AGENTS = ['claude', 'codex', 'gemini', 'opencode', 'mock'] as const;
@@ -23,12 +37,17 @@ export type TaskId =
   | 'spec'
   | 'spec_amend'
   | 'acceptance'
+  | 'ux_design'
   | 'architecture'
   | 'plan'
   | 'implement'
   | 'fix'
   | 'review'
+  | 'persona_test'
+  | 'ux_test'
+  | 'verify_fix'
   | 'security'
+  | 'pentest'
   | 'security_fix';
 
 export type ProjectStatus =
@@ -68,6 +87,27 @@ export interface Escalation {
   proposal: string;
 }
 
+export const DISCIPLINES = ['backend', 'frontend', 'devops'] as const;
+export type Discipline = (typeof DISCIPLINES)[number];
+
+/** Something a persona tester or the UX tester found while using the finished product. */
+export interface TestFinding {
+  severity: 'blocker' | 'major' | 'minor';
+  title: string;
+  detail?: string;
+  /** Which kind of developer should fix it. */
+  area: Discipline;
+  /** Who found it: a persona name, or "UX tester". */
+  source: string;
+}
+
+export interface Verification {
+  verdict: 'pass' | 'fail';
+  /** One line per tester: what they actually exercised, and what they could only read. */
+  coverage: { tester: string; applicable: boolean; summary: string; exercised: string }[];
+  findings: TestFinding[];
+}
+
 export type TicketStatus = 'todo' | 'in_progress' | 'awaiting_approval' | 'done' | 'blocked';
 
 export interface ReviewFinding {
@@ -102,6 +142,8 @@ export interface Ticket {
   allowedPaths: string[];
   /** Touches login, permissions, payments or personal data. */
   sensitive: boolean;
+  /** Which kind of developer builds this ticket. */
+  discipline: Discipline;
   status: TicketStatus;
   attempts: number;
   acceptanceWritten?: boolean;
@@ -116,7 +158,7 @@ export interface SecurityFinding {
   title: string;
   file?: string;
   recommendation?: string;
-  source: 'scanner' | 'agent';
+  source: 'scanner' | 'agent' | 'pentest';
 }
 
 export interface SecurityResult {
@@ -175,6 +217,7 @@ export interface Project {
   pendingAmendment?: { ticketId: string; proposal: string };
   tickets: Ticket[];
   integration?: CheckResult[];
+  verification?: Verification;
   security?: SecurityResult;
   gate?: Gate;
   runs: Run[];

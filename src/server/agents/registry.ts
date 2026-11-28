@@ -20,13 +20,13 @@ export function getSettings(): Settings {
   const stored = loadStoredSettings();
   const base = defaultSettings();
   if (!stored) return base;
-  return {
-    ...base,
-    ...stored,
-    roles: { ...base.roles, ...stored.roles },
-    agents: { ...base.agents, ...stored.agents },
-    fallbacks: { ...base.fallbacks, ...stored.fallbacks },
-  };
+  // Settings saved by an earlier version had one "implementer" role; its choice carries over to the three developer roles.
+  const legacy = stored.roles as Record<string, RoleAssignment | undefined> | undefined;
+  const legacyFallbacks = stored.fallbacks as Record<string, RoleAssignment[] | undefined> | undefined;
+  const inherit = (role: RoleId) => (['backend', 'frontend', 'devops'].includes(role) ? 'implementer' : role === 'pentester' ? 'security' : role === 'persona_tester' || role === 'ux_tester' ? 'tester' : role === 'ux_designer' ? 'analyst' : role);
+  const roles = Object.fromEntries(ROLES.map((r) => [r, legacy?.[r] ?? legacy?.[inherit(r)] ?? base.roles[r]])) as Settings['roles'];
+  const fallbacks = Object.fromEntries(ROLES.map((r) => [r, legacyFallbacks?.[r] ?? legacyFallbacks?.[inherit(r)] ?? []])) as unknown as Settings['fallbacks'];
+  return { ...base, ...stored, roles, fallbacks, agents: { ...base.agents, ...stored.agents } };
 }
 
 export function getAdapter(id: AgentId, settings: Settings = getSettings()): AgentAdapter {

@@ -14,6 +14,13 @@ function until(iso: string | undefined, now: number): string | undefined {
   return `in ${Math.round(min / 1440)} d`;
 }
 
+// Where each provider keeps its limit resets, as shown on the provider's own screens.
+// The harness cannot use a reset for you: these exist only as buttons in the provider's app.
+const RESET_WHERE: Partial<Record<AgentId, string>> = {
+  claude: 'In the Claude app: Settings → Usage → Limit resets.',
+  codex: 'In Codex: Usage & billing → Usage limit resets.',
+};
+
 const windowName = (name: string) => name.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const level = (u: number) => (u >= 1 ? 'full' : u >= 0.8 ? 'high' : 'ok');
 
@@ -26,11 +33,11 @@ function AccountCard({ account, index, now, onChanged }: { account: AccountState
   const days = Object.entries(account.daily ?? {}).sort().slice(-14);
   const peak = Math.max(1, ...days.map(([, d]) => d.seconds));
 
-  async function check() {
+  async function check(afterReset = false) {
     setBusy(true);
     setMessage('');
     try {
-      const r = await api.checkAccount(account.key);
+      const r = await api.checkAccount(account.key, afterReset);
       setMessage(!r.ok ? (r.output || 'The tool reported an error with no details.') : `${r.reported ? 'Updated.' : 'The tool answered. It does not report its limits.'}${r.model ? ` Model: ${r.model}.` : ''}`);
       onChanged();
     } catch (err) {
@@ -56,6 +63,11 @@ function AccountCard({ account, index, now, onChanged }: { account: AccountState
         </div>
       ))}
       {resting && <p className="again">Usable again {resting}</p>}
+      {resting && RESET_WHERE[account.agent] && (
+        <div className="reset-hint">
+          <strong>Have a limit reset?</strong> {RESET_WHERE[account.agent]} Use one there, signed in to this account, then press the button below. The harness checks the account and puts it back to work if the limit is gone.
+        </div>
+      )}
 
       <div className="consumption">
         <div><strong>{account.runs}</strong><span>runs</span></div>
@@ -70,8 +82,9 @@ function AccountCard({ account, index, now, onChanged }: { account: AccountState
       )}
 
       <div className="actions">
-        <button className="btn small" disabled={busy || !!resting} onClick={check} title="Sends one tiny request to read the current limits. Uses a little of this account's allowance.">{busy ? 'Checking…' : 'Check now'}</button>
-        {resting && <button className="btn small" onClick={() => api.clearLimit(account.key).then(onChanged)}>Use again now</button>}
+        <button className="btn small" disabled={busy || !!resting} onClick={() => check()} title="Sends one tiny request to read the current limits. Uses a little of this account's allowance.">{busy ? 'Checking…' : 'Check now'}</button>
+        {resting && <button className="btn small primary" disabled={busy} onClick={() => check(true)} title="Sends one tiny request to confirm the limit is gone. If it is not, the account stays resting.">I used a reset: check again</button>}
+        {resting && <button className="btn small" onClick={() => api.clearLimit(account.key).then(onChanged)} title="Skips the check and lets projects try this account straight away.">Use again now</button>}
         <span className="muted small">{message || (account.checkedAt ? `limits read ${new Date(account.checkedAt).toLocaleString()}` : '')}</span>
       </div>
     </div>

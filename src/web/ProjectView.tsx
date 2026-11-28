@@ -178,10 +178,27 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
       )}
       <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
       {ticket && <TicketDetail ticket={ticket} examples={project.examples} />}
+      {gate.stage === 'verify' && project.verification && (
+        <div>
+          <table className="table">
+            <thead><tr><th>Tester</th><th>What they actually did</th><th>Summary</th></tr></thead>
+            <tbody>
+              {project.verification.coverage.map((c) => (
+                <tr key={c.tester}><td><strong>{c.tester}</strong></td><td>{c.applicable ? (c.exercised || <span className="muted">not stated</span>) : <span className="muted">not applicable to this product</span>}</td><td>{c.summary}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <ul className="findings">
+            {project.verification.findings.map((f, i) => (
+              <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> <strong>{f.source}</strong> ({f.area}): {f.title} {f.detail && <span className="muted">— {f.detail}</span>}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {gate.stage === 'security' && project.security && project.security.findings.length > 0 && (
         <ul className="findings">
           {project.security.findings.map((f, i) => (
-            <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.title} {f.file && <code>{f.file}</code>} {f.recommendation && <span className="muted">— {f.recommendation}</span>}</li>
+            <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> <span className="muted small">{f.source === 'pentest' ? 'penetration test' : f.source === 'scanner' ? 'scanner' : 'audit'}</span> {f.title} {f.file && <code>{f.file}</code>} {f.recommendation && <span className="muted">— {f.recommendation}</span>}</li>
           ))}
         </ul>
       )}
@@ -242,7 +259,7 @@ function Tickets({ tickets, examples }: { tickets: Ticket[]; examples: Example[]
           <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
           {tickets.filter((t) => t.status === col).map((t) => (
             <details key={t.id} className="ticket">
-              <summary><strong>{t.id}</strong> {t.title} {t.sensitive && <span className="pill sev-medium">sensitive</span>}</summary>
+              <summary><strong>{t.id}</strong> {t.title} <span className="pill off">{t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}</summary>
               <TicketDetail ticket={t} examples={examples} />
             </details>
           ))}

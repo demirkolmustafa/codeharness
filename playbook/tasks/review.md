@@ -12,7 +12,7 @@ The developer was allowed to change only:
 
 {{ticketPaths}}
 
-The change under review is the difference between the `main` branch and the current branch. Inspect it with `git diff main...HEAD` and read the surrounding code as needed. Also read `docs/architecture.md`. Check that the acceptance tests in `acceptance/` for these examples really assert the stated outcomes, and that the code does what the examples say rather than just what the tests happen to check.
+The change under review is the difference between the `main` branch and the current branch. Inspect it with `git diff main...HEAD` and read the surrounding code as needed. Also read `docs/architecture.md`, and `docs/ux.md` if the change affects anything a person sees. Check that the acceptance tests in `acceptance/` for these examples really assert the stated outcomes, and that the code does what the examples say rather than just what the tests happen to check.
 
 Write your review as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 

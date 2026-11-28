@@ -1,6 +1,6 @@
 # Task: security audit
 
-Audit the whole codebase in the current directory. Read `docs/architecture.md` for the intended security design and check that the code actually follows it.
+Audit the whole codebase in the current directory by reading it. Do not attack a running copy; the penetration tester does that next and will use your findings. Read `docs/architecture.md` for the intended security design and check that the code actually follows it.
 
 Automated scanners already ran. Their results:
 

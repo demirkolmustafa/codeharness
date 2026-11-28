@@ -116,8 +116,10 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           Pick an agent, account and model for each role. Leave the model empty to use the agent's own default; for OpenCode write it
           as <code>provider/model</code>. A <strong>fallback</strong> takes over when the account above it reaches its usage limit.
         </p>
-        {ROLES.map((role) => (
-          <div key={role} className="role">
+        {ROLES.map((role, i) => (
+          <div key={role}>
+          {(i === 0 || ROLE_INFO[ROLES[i - 1]!].group !== ROLE_INFO[role].group) && <div className="role-group">{ROLE_INFO[role].group}</div>}
+          <div className="role">
             <div><strong>{ROLE_INFO[role].title}</strong><div className="muted small">{ROLE_INFO[role].plain}</div></div>
             <div>
               {assignmentEditor(settings.roles[role], (fn) => edit((d) => fn(d.roles[role])))}
@@ -131,8 +133,9 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
               {settings.fallbacks[role].length < 5 && <button className="btn small" onClick={() => edit((d) => { d.fallbacks[role].push({ agent: d.roles[role].agent, model: '', profile: '' }); })}>Add fallback</button>}
             </div>
           </div>
+          </div>
         ))}
-        {same(settings.roles.implementer, settings.roles.reviewer) && <div className="banner warn">The developer and the code reviewer use the same agent and model. A reviewer on a different model tends to catch more, because it does not share the developer's blind spots.</div>}
+        {(['backend', 'frontend', 'devops'] as const).some((d) => same(settings.roles[d], settings.roles.reviewer)) && <div className="banner warn">A developer and the code reviewer use the same agent and model. A reviewer on a different model tends to catch more, because it does not share the developer's blind spots. The same goes for the penetration tester and the security auditor.</div>}
       </section>
 
       <section className="card">

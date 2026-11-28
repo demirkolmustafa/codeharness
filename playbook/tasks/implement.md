@@ -12,7 +12,7 @@ You may change only these paths:
 
 {{ticketPaths}}
 
-Read `docs/architecture.md` and `docs/glossary.md` first. The commands in `.harness/checks.json` will be run by the harness afterwards; run them yourself before finishing.
+Read `docs/architecture.md` and `docs/glossary.md` first, and `docs/ux.md` for anything a person will see or read. The commands in `.harness/checks.json` will be run by the harness afterwards; run them yourself before finishing.
 
 Work test-first with your own unit tests, in small steps.
 

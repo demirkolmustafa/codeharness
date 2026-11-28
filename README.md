@@ -25,12 +25,26 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 | Stage | Roles | Output |
 |---|---|---|
 | Discover | Product analyst | An interview in rounds: each round asks everything that can be asked given your answers so far, until nothing is left to assume. Then `docs/brief.md` (goal, users, constraints) and `docs/glossary.md` |
-| Specify | Analyst, tester, architect | Three separate viewpoints (business need, what could go wrong, feasibility). Points they disagree on, or that can be read two ways, come to you as further rounds of questions. Then `docs/spec.md` and a set of key examples in Given / When / Then form |
-| Architect | Architect | `docs/architecture.md`, decision records in `docs/adr/`, the dependency manifest and `.harness/checks.json` |
-| Plan | Planner | Tickets. Every example belongs to a ticket, and every ticket lists the files it may change |
-| Build | Tester, developer, reviewer | Per ticket: acceptance tests written first by the tester, then implementation, checks, review, merge |
-| Secure | Security auditor | Secret scan, dependency audit, `docs/security-report.md` |
+| Specify | Analyst, QA engineer, architect | Three separate viewpoints (business need, what could go wrong, feasibility). Points they disagree on, or that can be read two ways, come to you as further rounds of questions. Then `docs/spec.md` and a set of key examples in Given / When / Then form |
+| Architect | UX designer, architect | `docs/ux.md` (users, flows, states, wording, accessibility), then `docs/architecture.md`, decision records in `docs/adr/`, the dependency manifest and `.harness/checks.json` |
+| Plan | Planner | Tickets. Every example belongs to a ticket; every ticket lists the files it may change and which kind of developer builds it |
+| Build | QA engineer; backend, frontend and DevOps developers; reviewer | Per ticket: acceptance tests written first by the QA engineer, then implementation by the developer of the ticket's discipline, checks, review, merge |
+| Test | Persona tester, UX tester | Each persona in `playbook/personas/` uses the finished product their own way, and a UX tester checks it against the design. Serious findings go to the right developer and everything is tested again. `docs/test-report.md` |
+| Secure | Security auditor, penetration tester | Secret scan and dependency audit, a code audit (`docs/security-report.md`), then an attack on a locally running copy (`docs/pentest-report.md`) |
 | Done | (generated) | `docs/delivery-record.md`: each example traced to its ticket, checks and review |
+
+**The team.** Thirteen roles in four groups, each assignable to its own agent, account and model:
+
+- *Define*: product analyst, UX designer, architect, planner.
+- *Build*: QA engineer, backend developer, frontend developer, DevOps engineer, code reviewer.
+- *Test*: persona tester, UX tester.
+- *Secure*: security auditor, penetration tester.
+
+**Personas.** The persona tester plays each file in `playbook/personas/` in turn: administrator, power user, everyday user, first-time user and assistive-technology user. Each has its own goals, knowledge and behaviour. A persona that does not exist for a product reports itself as not applicable. Add a file to add a persona; delete one to drop it. Each persona is one more agent run per test round.
+
+**What the testers can and cannot do.** Persona, UX and penetration testers are told to run the product and use it, and to state what they actually ran versus only read. How far they get depends on the product and the agent's tools: a command-line tool or an API can be exercised directly; a web or mobile interface may only be partly exercisable. Their reports show this per tester. The penetration tester may attack only a copy it starts itself on this computer.
+
+**DevOps scope.** The DevOps engineer writes build scripts, check pipelines, container definitions and environment configuration. It does not deploy, publish or call a cloud provider.
 
 **Questions instead of interpretation.** Agents are told never to settle an ambiguity themselves. If a written brief or specification still rests on an assumption, the harness does not show it for approval: the assumption comes back to you as a question, the interview resumes, and the document is rewritten from your answers. This is checked two ways: the agent hands unsettled points back as questions, and the harness also reads the document for anything under a heading such as "Assumptions" or "Open questions", so it does not depend on the agent following instructions. Assumptions remain in a document only if you press *Send answers and stop asking* or the round limit in settings (default 6) is reached, and the approval screen then says how many remain.
 
@@ -42,12 +56,13 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 - *Key decisions only*: you approve the specification, architecture and security report.
 - *Mostly autonomous*: after the interview it runs to the end and stops only when blocked.
 
-**Four things always come to you, at every autonomy level:**
+**Five things always come to you, at every autonomy level:**
 
 1. An agent asks to change the approved specification or its acceptance tests.
 2. A ticket touches login, permissions, payments or personal data (flagged by the planner, plus a keyword check).
 3. A ticket changes a dependency file, or an agent asks to add a package or external service.
-4. The security audit reports a critical or high finding.
+4. The security audit or the penetration test reports a critical or high finding.
+5. Testers find serious problems that the capped rounds of automatic fixes did not resolve.
 
 **Any model in any role.** The harness does not call models itself. Each role is assigned an agent CLI and optionally a model. OpenCode covers direct API keys and local models; the others use your existing subscriptions. The harness stores no API keys.
 
@@ -69,6 +84,8 @@ Under **Agents & settings**:
 - **Accounts.** An account is a separate sign-in for one agent tool, kept in its own folder through an environment variable (`CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex).
 - **Fallbacks.** Each role has a primary account and an ordered list of fallbacks. When an account reaches its usage limit the harness rests it until the reset time and continues with the next one. If all are resting, the project stops with a clear message.
 - **Accounts & usage page.** One card per subscription, grouped by tool: a bar for each usage window the tool reports with its reset time, whether the account is resting and when it is usable again, and consumption (runs, agent time, tokens, cost estimate, activity per day). *Check now* sends one tiny request to read an account's current limits.
+
+**Limit resets.** Some subscriptions include resets that restore a usage limit early. They exist only as buttons in the provider's own app (in the Claude app under Settings, Usage, Limit resets; in Codex under Usage & billing, Usage limit resets). The harness cannot press them and does not know how many you have. When an account is resting, its card says where to find them and offers *I used a reset: check again*, which sends one small request and puts the account back to work only if the limit is really gone.
 
 Limits on what is measured: token, cost and usage-window figures are read from Claude Code only, because it is the only tool whose output format was verified. For the other tools the harness records time and run counts, and detects limits by looking for limit wording in a failed run's output, which is a heuristic. Figures cover only what ran through the harness.
 

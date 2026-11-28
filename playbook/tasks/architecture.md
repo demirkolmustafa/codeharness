@@ -1,6 +1,6 @@
 # Task: design the architecture
 
-Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md` and `docs/glossary.md`.
+Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md`, `docs/ux.md` and `docs/glossary.md`. The architecture must be able to deliver the flows and access rules in `docs/ux.md`.
 
 {{feedback}}
 
@@ -12,7 +12,8 @@ Produce:
    - **Data model**: the main entities and their relationships.
    - **Security design**: what needs protecting, the likely threats, and how the design addresses each.
    - **Testing strategy**: what is tested at which level and with which tool.
-   - **Folder layout**.
+   - **Folder layout**, showing where backend, frontend and build or environment files live, so tickets can be given to the right developer.
+   - **How to run it locally**: the exact commands to install, start and stop the product on one computer, with test data. Testers rely on this.
 2. One ADR per significant decision in `docs/adr/NNNN-short-title.md` (decision, why, alternatives, consequences).
 3. `.harness/checks.json`: the shell commands the harness will run after every ticket to verify the project. Shape:
 

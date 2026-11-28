@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AGENTS, AUTONOMY_LEVELS, ROLES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
-import { clearLimit, isLimited, listAccounts, recordRun } from '../agents/accounts.ts';
+import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
@@ -104,7 +104,9 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const assignment = { agent: parsed.data, model: '', profile: profileId === 'default' ? '' : profileId };
     const profile = settings.profiles.find((p) => p.id === profileId && p.agent === parsed.data);
     if (profileId !== 'default' && !profile) throw new Error('Unknown account.');
-    if (isLimited(assignment)) throw new Error('This account is resting after a limit. Use "Use again now" first if you want to test it.');
+    // After using a limit reset on the provider's site, the owner asks for a fresh check of a resting account.
+    const afterReset = z.object({ afterReset: z.boolean().default(false) }).parse(req.body ?? {}).afterReset;
+    if (isLimited(assignment) && !afterReset) throw new Error('This account is resting after a limit.');
     if (probing.has(req.params.key)) throw new Error('A check is already running for this account.');
     probing.add(req.params.key);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codeharness-check-'));
@@ -118,6 +120,14 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
       const result = await getAdapter(parsed.data, settings).run({ cwd: dir, promptFile: 'prompt.md', task: 'questions', model, timeoutMs: 120_000, env: profile?.env ?? {}, onOutput: (c) => { output = (output + c).slice(-1500); }, ctx: { projectName: 'check', idea: '' } });
       recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);
       const ok = result.exitCode === 0;
+      // The check is the evidence: still limited keeps the account resting, a clean answer frees it.
+      const stillLimited = result.limit?.limited || looksLikeLimit(result.exitCode, output);
+      if (stillLimited) {
+        const until = result.limit?.resetsAt && result.limit.resetsAt > new Date() ? result.limit.resetsAt : new Date(Date.now() + settings.limitCooldownMinutes * 60_000);
+        markLimited(assignment, until);
+        return { ok: false, reported: result.limit !== undefined, model, output: 'This account is still at its usage limit.' };
+      }
+      if (ok) clearLimit(req.params.key);
       return { ok, reported: result.limit !== undefined, model, output: ok ? '' : (explainFailure(parsed.data, output, model) ?? output.slice(-600)) };
     } finally {
       probing.delete(req.params.key);
