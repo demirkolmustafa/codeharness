@@ -16,7 +16,7 @@ Earlier work on this ticket is already in the working directory. What you need t
 
 {{problem}}
 
-Fix the cause, not the symptom. Do not weaken tests or checks. Run the commands in `.harness/checks.json` yourself before finishing.
+Fix the cause, not the symptom. If this ticket is a refactoring, the product's behaviour must still be exactly what it was before the ticket started. Do not weaken tests or checks. Run the commands in `.harness/checks.json` yourself before finishing.
 
 If you cannot finish within these limits, stop and ask by writing `.harness/tmp/escalation.json`:
 

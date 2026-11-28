@@ -27,7 +27,7 @@ export const api = {
   create: (input: { name: string; idea: string; autonomy: Autonomy; demo: boolean }) => call<Project>('POST', '/api/projects', input),
   setAutonomy: (id: string, autonomy: Autonomy) => call<Project>('PATCH', `/api/projects/${id}`, { autonomy }),
   answers: (id: string, answers: Record<string, string>, finish = false) => call<Project>('POST', `/api/projects/${id}/answers`, { answers, finish }),
-  gate: (id: string, decision: 'approve' | 'changes', feedback: string) => call<Project>('POST', `/api/projects/${id}/gate`, { decision, feedback }),
+  gate: (id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[]) => call<Project>('POST', `/api/projects/${id}/gate`, { decision, feedback, selected }),
   retry: (id: string) => call<Project>('POST', `/api/projects/${id}/retry`, {}),
   artifact: (id: string, path: string) => call<{ path: string; content: string }>('GET', `/api/projects/${id}/artifact?path=${encodeURIComponent(path)}`),
   runLog: (id: string, runId: string) => call<{ log: string }>('GET', `/api/projects/${id}/runs/${runId}/log`),

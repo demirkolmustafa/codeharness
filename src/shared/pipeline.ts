@@ -39,6 +39,12 @@ export const STAGE_INFO: Record<StageId, StageInfo> = {
     role: 'backend',
     plain: 'For each ticket: a QA engineer turns the examples into acceptance tests, the right developer (backend, frontend or DevOps) makes them pass, automated checks run, then a reviewer reads the change.',
   },
+  improve: {
+    id: 'improve',
+    title: 'Improve',
+    role: 'architect',
+    plain: 'With everything built, the architect looks at the code as a whole and proposes changes that make it simpler to work on without changing what it does. You choose which to carry out.',
+  },
   verify: {
     id: 'verify',
     title: 'Test',
@@ -72,7 +78,7 @@ export const AUTONOMY_INFO: Record<Autonomy, { title: string; plain: string }> =
   },
   key_decisions: {
     title: 'Key decisions only',
-    plain: 'You approve the specification, the architecture and the security report. Everything else runs on its own.',
+    plain: 'You approve the specification, the architecture, which code improvements to make, and the security report. Everything else runs on its own.',
   },
   autonomous: {
     title: 'Mostly autonomous',
@@ -100,8 +106,8 @@ export const ROLE_INFO: Record<RoleId, { title: string; plain: string; group: st
 export type GateKind = Exclude<StageId, 'build' | 'done'> | 'ticket';
 
 const GATES: Record<Autonomy, ReadonlySet<GateKind>> = {
-  every_stage: new Set<GateKind>(['discover', 'spec', 'architecture', 'plan', 'ticket', 'verify', 'security', 'document']),
-  key_decisions: new Set<GateKind>(['spec', 'architecture', 'security']),
+  every_stage: new Set<GateKind>(['discover', 'spec', 'architecture', 'plan', 'ticket', 'improve', 'verify', 'security', 'document']),
+  key_decisions: new Set<GateKind>(['spec', 'architecture', 'improve', 'security']),
   autonomous: new Set<GateKind>(),
 };
 
@@ -111,7 +117,7 @@ export function gateRequired(autonomy: Autonomy, kind: GateKind): boolean {
 }
 
 export function nextStage(stage: StageId): StageId {
-  const order: StageId[] = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'document', 'done'];
+  const order: StageId[] = ['discover', 'spec', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'];
   const i = order.indexOf(stage);
   return order[Math.min(i + 1, order.length - 1)]!;
 }

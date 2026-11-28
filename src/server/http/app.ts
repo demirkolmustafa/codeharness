@@ -160,8 +160,8 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/gate', async (req) => {
-    const body = z.object({ decision: z.enum(['approve', 'changes']), feedback: z.string().max(10_000).default('') }).parse(req.body);
-    return decideGate(req.params.id, body.decision, body.feedback);
+    const body = z.object({ decision: z.enum(['approve', 'changes']), feedback: z.string().max(10_000).default(''), selected: z.array(z.string().max(20)).max(20).optional() }).parse(req.body);
+    return decideGate(req.params.id, body.decision, body.feedback, body.selected);
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/retry', async (req) => retry(req.params.id));

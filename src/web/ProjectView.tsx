@@ -52,7 +52,7 @@ export function ProjectView({ id }: { id: string }) {
         </div>
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
-        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.length}`} project={project} onDecide={(d, f) => act(() => api.gate(id, d, f))} />}
+        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.length}`} project={project} onDecide={(d, f, sel) => act(() => api.gate(id, d, f, sel))} />}
         {project.status === 'failed' && (
           <div>
             <h3>The team is blocked</h3>
@@ -115,8 +115,11 @@ function Working({ project }: { project: Project }) {
   );
 }
 
-function GatePanel({ project, onDecide }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string) => void }) {
+function GatePanel({ project, onDecide }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[]) => void }) {
   const gate = project.gate!;
+  const choosing = gate.stage === 'improve' && !gate.ticketId && project.refactoring && !project.refactoring.decided;
+  const [picked, setPicked] = useState<string[]>(() => (project.refactoring?.candidates ?? []).filter((c) => c.value === 'high' && c.risk !== 'high').map((c) => c.id));
+  const toggle = (cid: string) => setPicked((p) => (p.includes(cid) ? p.filter((x) => x !== cid) : [...p, cid]));
   const [feedback, setFeedback] = useState('');
   const [asking, setAsking] = useState(false);
   const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
@@ -148,6 +151,23 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
           </ul>
         </div>
       )}
+      {choosing && (
+        <div className="iv-options">
+          {project.refactoring!.candidates.map((c) => (
+            <label key={c.id} className={`iv-opt refactor ${picked.includes(c.id) ? 'on' : ''}`}>
+              <input type="checkbox" checked={picked.includes(c.id)} onChange={() => toggle(c.id)} />
+              <span className="iv-opt-text">
+                <strong>{c.title}</strong>
+                <span className="rf-line"><em>Today:</em> {c.problem}</span>
+                <span className="rf-line"><em>Change:</em> {c.change}</span>
+                <span className="rf-line"><em>Afterwards:</em> {c.benefit}</span>
+              </span>
+              <span className="rf-tags"><span className={`pill ${c.value === 'high' ? 'ok' : 'off'}`}>{c.value} value</span><span className={`pill ${c.risk === 'low' ? 'off' : c.risk === 'high' ? 'bad' : 'sev-medium'}`}>{c.risk} risk</span></span>
+            </label>
+          ))}
+          <p className="muted small">At most four are carried out. Each becomes its own ticket, built by a developer and checked like any other; the acceptance tests cannot be edited and must still pass. One that cannot be made to pass is dropped and the code is left as it was.</p>
+        </div>
+      )}
       {gate.stage === 'document' && project.documentation && project.documentation.findings.length > 0 && (
         <ul className="findings">
           {project.documentation.findings.map((f, i) => (
@@ -170,8 +190,8 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
         </label>
       )}
       <div className="actions">
-        {!asking && <button className="btn primary" onClick={() => onDecide('approve', '')}>{gate.escalation ? 'Approve the request' : 'Approve and continue'}</button>}
-        {!asking && <button className="btn" onClick={() => setAsking(true)}>{gate.escalation ? 'Decline' : 'Request changes'}</button>}
+        {!asking && <button className="btn primary" onClick={() => onDecide('approve', '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : gate.escalation ? 'Approve the request' : 'Approve and continue'}</button>}
+        {!asking && <button className="btn" onClick={() => setAsking(true)}>{choosing ? 'Ask for a different review' : gate.escalation ? 'Decline' : 'Request changes'}</button>}
         {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>{gate.escalation ? 'Decline with this answer' : 'Send feedback'}</button>}
         {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
       </div>
@@ -219,7 +239,7 @@ function Tickets({ tickets, examples }: { tickets: Ticket[]; examples: Example[]
           <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
           {tickets.filter((t) => t.status === col).map((t) => (
             <details key={t.id} className="ticket">
-              <summary><strong>{t.id}</strong> {t.title} <span className="pill off">{t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}</summary>
+              <summary><strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}</summary>
               <TicketDetail ticket={t} examples={examples} />
             </details>
           ))}

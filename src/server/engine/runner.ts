@@ -60,7 +60,10 @@ function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
       return { deny: ['.harness/', ...contract] };
     case 'architecture':
       return { deny: contract };
+    case 'arch_review':
+      return { allow: [] }; // the review proposes; it changes nothing
     case 'implement':
+    case 'refactor':
     case 'fix':
       return { allow: ticket?.allowedPaths.length ? ticket.allowedPaths : undefined, deny: ['.harness/', ...contract] };
     case 'security_fix':

@@ -473,3 +473,77 @@ describe('documentation', () => {
     expect(fs.readFileSync(path.join(p.workspace, 'docs/user-guide.md'), 'utf8')).toBe('# revised\n');
   });
 });
+
+describe('improving the code without changing what it does', () => {
+  it('reviews the whole codebase after the build and, when autonomous, carries out only clear wins', async () => {
+    let p = await start('autonomous', '[demo:refactor]');
+    p = await answer(p.id);
+    expect(p.status).toBe('done');
+    const tasks = p.runs.map((r) => `${r.role}:${r.task}${r.ticketId ? `:${r.ticketId}` : ''}`);
+    expect(tasks.indexOf('architect:arch_review')).toBeGreaterThan(tasks.lastIndexOf('reviewer:review:T2'));
+    expect(tasks.indexOf('architect:arch_review')).toBeLessThan(tasks.indexOf('persona_tester:persona_test')); // what gets tested is the improved code
+    expect(p.refactoring?.candidates.map((c) => `${c.id}:${c.status}`)).toEqual(['R1:done', 'R2:not_selected']); // high value and low risk only
+    expect(tasks).toContain('backend:refactor:R1');
+    expect(tasks).toContain('reviewer:review:R1');
+    expect(fs.existsSync(path.join(p.workspace, 'src/validate.js'))).toBe(true);
+    expect(p.integration?.every((c) => c.ok)).toBe(true);
+    expect(Object.values(p.tickets.find((t) => t.id === 'T1')!.exampleResults!).every((e) => e.state === 'passed')).toBe(true); // same behaviour, proven again on the new structure
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/delivery-record.md'), 'utf8')).toContain('R1 Give name validation its own module: done');
+  });
+
+  it('passes the reviewers\' structural notes to the architect instead of having developers tidy mid-ticket', async () => {
+    const { buildPrompt } = await import('../src/server/engine/playbook.ts');
+    const dev = buildPrompt('backend', 'implement', { ticketId: 'T1', ticketTitle: 't', ticketDescription: '', ticketExamples: '', ticketPaths: '' });
+    expect(dev).not.toMatch(/then tidy/i);
+    expect(dev).toMatch(/do not refactor/i);
+    let p = await start('autonomous', '[demo:refactor]');
+    p = await answer(p.id);
+    const run = p.runs.find((r) => r.task === 'arch_review')!;
+    const prompt = fs.readFileSync(path.join(p.workspace, `.harness/tmp/prompt-${run.id}.md`), 'utf8');
+    expect(prompt).toContain('(noted while reviewing T1) The rule for a valid name could live in its own module.');
+  });
+
+  it('lets the owner choose which improvements to make, including none', async () => {
+    let p = await start('key_decisions', '[demo:refactor]');
+    p = await answer(p.id);
+    while (p.gate && p.gate.stage !== 'improve') {
+      await decideGate(p.id, 'approve', '');
+      await whenSettled(p.id);
+      p = await answer(p.id);
+    }
+    expect(p.gate?.stage).toBe('improve');
+    expect(p.refactoring?.candidates.map((c) => c.status)).toEqual(['proposed', 'proposed']);
+    await decideGate(p.id, 'approve', '', ['R2']); // not the suggested one
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.refactoring?.candidates.map((c) => `${c.id}:${c.status}`)).toEqual(['R1:not_selected', 'R2:done']);
+    expect(fs.existsSync(path.join(p.workspace, 'src/format.js'))).toBe(true);
+    expect(fs.existsSync(path.join(p.workspace, 'src/validate.js'))).toBe(false);
+
+    let q = await start('key_decisions', '[demo:refactor]');
+    q = await answer(q.id);
+    while (q.gate && q.gate.stage !== 'improve') {
+      await decideGate(q.id, 'approve', '');
+      await whenSettled(q.id);
+      q = await answer(q.id);
+    }
+    await decideGate(q.id, 'approve', '', []);
+    await whenSettled(q.id);
+    q = reload(q.id);
+    expect(q.tickets.filter((t) => t.kind === 'refactor')).toEqual([]);
+    expect(q.stage).not.toBe('improve');
+  });
+
+  it('drops a refactoring that changes behaviour, leaving the code as it was and the project moving', async () => {
+    let p = await start('autonomous', '[demo:badrefactor]');
+    p = await answer(p.id);
+    expect(p.status).toBe('done'); // an optional improvement never blocks delivery
+    const r1 = p.refactoring!.candidates.find((c) => c.id === 'R1')!;
+    expect(r1.status).toBe('abandoned');
+    expect(r1.note).toMatch(/same way|not accepted/);
+    expect(p.tickets.some((t) => t.kind === 'refactor')).toBe(false);
+    expect(fs.existsSync(path.join(p.workspace, 'src/validate.js'))).toBe(false); // never merged
+    expect(fs.readFileSync(path.join(p.workspace, 'src/greet.js'), 'utf8')).toContain("name.trim() === ''"); // the original rule still stands
+    expect(git(p.workspace, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+  });
+});

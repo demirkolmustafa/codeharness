@@ -1,7 +1,7 @@
 // Domain vocabulary shared by the server and the web UI.
 // Keep this file free of imports so both sides can use it.
 
-export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'verify', 'security', 'document', 'done'] as const;
+export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'] as const;
 export type StageId = (typeof STAGES)[number];
 
 export const ROLES = [
@@ -49,6 +49,8 @@ export type TaskId =
   | 'architecture'
   | 'plan'
   | 'implement'
+  | 'arch_review'
+  | 'refactor'
   | 'fix'
   | 'review'
   | 'persona_test'
@@ -148,6 +150,34 @@ export interface Review {
   verdict: 'approve' | 'changes';
   summary: string;
   findings: ReviewFinding[];
+  /** Structural improvements the reviewer noticed that are outside this ticket. Fed to the architecture review. */
+  improvements?: string[];
+}
+
+/** One proposed change to the structure of the code that must leave its behaviour exactly as it is. */
+export interface RefactorCandidate {
+  id: string;
+  title: string;
+  /** What is awkward about the code today. */
+  problem: string;
+  /** What would be changed. */
+  change: string;
+  /** What gets easier afterwards. */
+  benefit: string;
+  value: 'high' | 'medium' | 'low';
+  risk: 'low' | 'medium' | 'high';
+  discipline: Discipline;
+  allowedPaths: string[];
+  status: 'proposed' | 'selected' | 'done' | 'not_selected' | 'abandoned';
+  /** Why it was abandoned, if it was. */
+  note?: string;
+}
+
+export interface Refactoring {
+  summary: string;
+  candidates: RefactorCandidate[];
+  /** True once it is settled which candidates to carry out. */
+  decided: boolean;
 }
 
 export interface CheckResult {
@@ -188,6 +218,8 @@ export interface Ticket {
   sensitive: boolean;
   /** Which kind of developer builds this ticket. */
   discipline: Discipline;
+  /** A refactor ticket changes structure only; behaviour must stay exactly the same. */
+  kind?: 'feature' | 'refactor';
   status: TicketStatus;
   attempts: number;
   acceptanceWritten?: boolean;
@@ -265,6 +297,7 @@ export interface Project {
   pendingAmendment?: { ticketId: string; proposal: string };
   tickets: Ticket[];
   integration?: CheckResult[];
+  refactoring?: Refactoring;
   verification?: Verification;
   documentation?: Documentation;
   /** Checkpoints inside long stages, so an interrupted stage resumes instead of starting over. */

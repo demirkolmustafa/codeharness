@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Autonomy, Discipline, Documentation, Escalation, Example, Project, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
+import type { Autonomy, Discipline, Documentation, Escalation, Example, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
 import { AUDIENCES, DISCIPLINES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
@@ -121,7 +121,32 @@ const ReviewSchema = z.object({
   findings: z
     .array(z.object({ severity: z.enum(['blocker', 'major', 'minor']), file: z.string().optional(), summary: z.string() }))
     .default([]),
+  improvements: z.array(z.string().max(600)).max(10).default([]),
 });
+
+/** What the architecture review hands back: a short list of behaviour-preserving changes, each sized like a ticket. */
+const RefactorsSchema = z.object({
+  summary: z.string().default(''),
+  candidates: z
+    .array(
+      z.object({
+        id: z.string().regex(/^R[0-9]{1,2}$/),
+        title: z.string().min(1).max(200),
+        problem: z.string().min(1).max(1500),
+        change: z.string().min(1).max(1500),
+        benefit: z.string().min(1).max(1500),
+        value: z.enum(['high', 'medium', 'low']),
+        risk: z.enum(['low', 'medium', 'high']),
+        discipline: z.enum(DISCIPLINES).default('backend'),
+        allowedPaths: z.array(SafePath).min(1).max(30),
+      }),
+    )
+    .max(8)
+    .default([]),
+});
+
+/** At most this many refactors are carried out in one project, however many are proposed. */
+const MAX_REFACTORS = 4;
 
 const SecuritySchema = z.object({
   verdict: z.enum(['pass', 'fail']),
@@ -244,13 +269,23 @@ function assertSpecIntact(project: Project): void {
   }
 }
 
-export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string): Promise<Project> {
+export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[]): Promise<Project> {
   const project = mustLoad(id);
   const gate = project.gate;
   if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
   const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
   project.gate = undefined;
-  if (gate.escalation && ticket) {
+  if (gate.stage === 'improve' && !ticket && project.refactoring && !project.refactoring.decided) {
+    // The owner chooses which improvements are worth doing. Choosing none is a valid answer.
+    if (decision === 'approve') {
+      chooseRefactors(project, selected ?? project.refactoring.candidates.filter((c) => c.value === 'high' && c.risk !== 'high').map((c) => c.id));
+    } else {
+      if (!feedback.trim()) throw new Error('Please say what the review should look at instead.');
+      project.feedback.improve = feedback;
+      project.refactoring = undefined;
+    }
+    project.status = 'idle';
+  } else if (gate.escalation && ticket) {
     const esc = gate.escalation;
     if (decision === 'approve') {
       if (esc.kind === 'spec_change') project.pendingAmendment = { ticketId: ticket.id, proposal: `${esc.reason}\n\n${esc.proposal}` };
@@ -417,6 +452,8 @@ async function step(project: Project): Promise<void> {
       rememberVerified(project, combined.tree);
       return advance(project);
     }
+    case 'improve':
+      return improveStage(project);
     case 'verify':
       return verifyStage(project);
     case 'security':
@@ -671,7 +708,7 @@ async function buildTicket(project: Project, ticket: Ticket): Promise<void> {
     if (developerRan) {
       tries++;
       ticket.attempts++;
-      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : 'implement', ticket, vars: { ...vars, problem: problem ?? '' } });
+      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : 'implement', ticket, vars: { ...vars, problem: problem ?? '' } });
 
       const escalation = readEscalation(ws);
       if (escalation) {
@@ -774,6 +811,92 @@ async function mergeTicket(project: Project, ticket: Ticket): Promise<void> {
   }
   await mergeIntoMain(ws, branch, `Merge ${ticket.id}: ${ticket.title}`);
   ticket.status = 'done';
+}
+
+// ---------- improving the structure without changing the behaviour ----------
+
+/** Turn the chosen candidates into tickets; everything else is recorded as not selected. */
+function chooseRefactors(project: Project, ids: string[]): void {
+  const r = project.refactoring!;
+  const chosen = new Set(ids.slice(0, MAX_REFACTORS));
+  for (const c of r.candidates) {
+    c.status = chosen.has(c.id) ? 'selected' : 'not_selected';
+    if (c.status !== 'selected') continue;
+    project.tickets.push({
+      id: c.id,
+      kind: 'refactor',
+      title: c.title,
+      description: `This is a refactoring. The behaviour of the product must stay exactly as it is.\n\nWhat is awkward today: ${c.problem}\n\nThe change: ${c.change}\n\nWhat it makes easier: ${c.benefit}`,
+      acceptance: [],
+      dependsOn: [],
+      module: 'Code improvements',
+      examples: [],
+      allowedPaths: c.allowedPaths,
+      sensitive: false,
+      discipline: c.discipline,
+      status: 'todo',
+      attempts: 0,
+    });
+  }
+  r.decided = true;
+}
+
+/**
+ * The Improve stage. Once everything is built, the architect reviews the code
+ * as a whole and proposes refactors. Each one chosen becomes a ticket that
+ * goes through the same checks as any other, with one extra rule that needs no
+ * trust: the acceptance tests cannot be edited and must still pass, so
+ * behaviour cannot have changed in any way the examples cover. A refactor that
+ * cannot be made to pass is dropped, not forced; the product is no worse for it.
+ */
+async function improveStage(project: Project): Promise<void> {
+  const ws = project.workspace;
+  await checkoutMain(ws);
+
+  if (!project.refactoring) {
+    const notes = project.tickets.flatMap((t) => (t.review?.improvements ?? []).map((n) => `- (noted while reviewing ${t.id}) ${n}`)).join('\n') || '- (the reviewers noted nothing)';
+    const out = await runAgentForJson(project, { role: 'architect', task: 'arch_review', outputFile: '.harness/tmp/refactors.json', vars: { reviewerNotes: notes, feedback: feedbackBlock(project.feedback.improve) } }, RefactorsSchema);
+    delete project.feedback.improve;
+    project.refactoring = { summary: out.summary, candidates: out.candidates.map((c) => ({ ...c, status: 'proposed' as const })), decided: false };
+    if (out.candidates.length === 0) {
+      project.refactoring.decided = true;
+    } else if (gateRequired(project.autonomy, 'improve')) {
+      project.gate = { stage: 'improve', title: `${out.candidates.length} possible improvement(s) to the code`, summary: `${out.summary}\n\nNone of these change what the product does. Each one you choose is carried out as its own ticket and must pass every existing check. Choosing none is fine.`, artifacts: [] };
+      project.status = 'awaiting_approval';
+      return;
+    } else {
+      // Without the owner in the loop, only do what is clearly worth it and unlikely to go wrong.
+      chooseRefactors(project, out.candidates.filter((c) => c.value === 'high' && c.risk === 'low').map((c) => c.id));
+    }
+    persist(project);
+  }
+
+  const next = project.tickets.find((t) => t.kind === 'refactor' && t.status === 'todo');
+  if (next) {
+    try {
+      await buildTicket(project, next);
+    } catch (err) {
+      if (next.status !== 'blocked') throw err; // an interruption or a broken main branch, not this refactor's failure
+      const candidate = project.refactoring.candidates.find((c) => c.id === next.id);
+      if (candidate) Object.assign(candidate, { status: 'abandoned', note: (err instanceof Error ? err.message : String(err)).slice(0, 600) });
+      project.tickets = project.tickets.filter((t) => t !== next); // nothing was merged, so nothing needs undoing
+      await checkoutMain(ws);
+    }
+    const done = project.tickets.find((t) => t === next && t.status === 'done');
+    if (done) project.refactoring.candidates.find((c) => c.id === next.id)!.status = 'done';
+    return; // one ticket per step; the engine comes back for the next
+  }
+
+  for (const t of project.tickets) if (t.kind === 'refactor' && t.status === 'done') project.refactoring.candidates.find((c) => c.id === t.id)!.status = 'done';
+  if (project.tickets.some((t) => t.kind === 'refactor')) {
+    // The structure changed, so the evidence about the combined result is taken again.
+    const combined = await verify(project, 'main');
+    project.integration = combined.results;
+    for (const t of project.tickets) t.exampleResults = exampleEvidence(combined, t.examples);
+    if (!combined.ok) throw new Error(`After the code improvements, the checks fail on the combined result (commit ${combined.sha.slice(0, 8)}):\n\n${describeFailures(combined.results).slice(0, 1500)}`);
+    rememberVerified(project, combined.tree);
+  }
+  advance(project);
 }
 
 const SERIOUS = (f: TestFinding) => f.severity !== 'minor';
@@ -1000,6 +1123,10 @@ function writeDeliveryRecord(project: Project): void {
     '## Checks on the combined result',
     '',
     ...(project.integration ?? []).map((c) => `- \`${c.command}\`: ${c.ok ? 'passed' : 'FAILED'}${c.sha ? ` on commit \`${c.sha.slice(0, 8)}\`` : ''}, run on a clean copy`),
+    '',
+    '## Code improvements',
+    '',
+    ...(project.refactoring?.candidates.length ? project.refactoring.candidates.map((c) => `- ${c.id} ${c.title}: ${c.status.replace('_', ' ')}${c.note ? ` (${cell(c.note).slice(0, 200)})` : ''}`) : ['None proposed.']),
     '',
     '## Testing by personas and UX',
     '',

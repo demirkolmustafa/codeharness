@@ -243,3 +243,9 @@ textarea { resize: vertical; }
 .iv-missing { color: var(--bad); font-size: .88rem; margin: .5rem 0 0; }
 .iv-foot { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; padding-top: 1.2rem; border-top: 1px solid var(--line); }
 @media (max-width: 760px) { .iv-q { grid-template-columns: 1fr; gap: .4rem; } .iv-opt { grid-template-columns: auto 1fr; } .iv-rec { grid-column: 2; justify-self: start; } }
+
+.iv-opt.refactor { grid-template-columns: auto 1fr auto; }
+.iv-opt.refactor strong { display: block; margin-bottom: .2rem; }
+.rf-line { display: block; font-size: .9rem; color: var(--muted); line-height: 1.45; }
+.rf-line em { font-style: normal; font-weight: 600; color: var(--ink); }
+.rf-tags { display: flex; flex-direction: column; gap: .25rem; align-items: flex-end; }

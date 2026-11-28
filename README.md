@@ -29,6 +29,7 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 | Architect | UX designer, architect | `docs/ux.md` (users, flows, states, wording, accessibility), then `docs/architecture.md`, decision records in `docs/adr/`, the dependency manifest and `.harness/checks.json` |
 | Plan | Planner | Tickets. Every example belongs to a ticket; every ticket lists the files it may change and which kind of developer builds it |
 | Build | QA engineer; backend, frontend and DevOps developers; reviewer | Per ticket: acceptance tests written first by the QA engineer, then implementation by the developer of the ticket's discipline, checks, review, merge |
+| Improve | Architect, developers, reviewer | With everything built, the architect reviews the code as a whole (starting with the most-changed files, and using notes the reviewers left) and proposes up to five refactors. You choose which to carry out. Each becomes a ticket whose one rule is that behaviour must not change |
 | Test | Persona tester, UX tester | Each persona in `playbook/personas/` uses the finished product their own way, and a UX tester checks it against the design. Serious findings go to the right developer and everything is tested again. `docs/test-report.md` |
 | Secure | Security auditor, penetration tester | Secret scan and dependency audit, a code audit (`docs/security-report.md`), then an attack on a locally running copy (`docs/pentest-report.md`) |
 | Document | Technical writer, QA engineer | `README.md`, `docs/user-guide.md`, `docs/admin-guide.md` and `docs/developer-guide.md`, written from the finished product. A second agent follows each guide step by step; what does not work goes back to the writer |
@@ -41,6 +42,8 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 - *Test*: persona tester, UX tester.
 - *Secure*: security auditor, penetration tester.
 - *Document*: technical writer.
+
+**Refactoring is its own step, not part of building.** Developers are told not to reorganise existing code while building a ticket, and the reviewer records structural observations as notes instead of sending a ticket back. Those notes feed the Improve stage. A refactor ticket goes through the same checks as any other, and the acceptance tests, which the developer cannot edit, must still pass on a clean copy; that is what shows behaviour did not change, as far as the examples cover it. A refactor that cannot be made to pass is dropped and the code is left as it was: an optional improvement never blocks delivery. When you are not asked (mostly autonomous mode), only proposals rated high value and low risk are carried out, and never more than four.
 
 **Personas.** The persona tester plays each file in `playbook/personas/` in turn: administrator, power user, everyday user, first-time user and assistive-technology user. Each has its own goals, knowledge and behaviour. A persona that does not exist for a product reports itself as not applicable. Add a file to add a persona; delete one to drop it. Each persona is one more agent run per test round.
 
@@ -55,7 +58,7 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 **Autonomy** is a per-project setting you can change at any time:
 
 - *Approve every stage*: you approve each stage and each ticket.
-- *Key decisions only*: you approve the specification, architecture and security report.
+- *Key decisions only*: you approve the specification, the architecture, which code improvements to make, and the security report.
 - *Mostly autonomous*: after the interview it runs to the end and stops only when blocked.
 
 **Six things always come to you, at every autonomy level:**
@@ -171,6 +174,6 @@ The practices are written in the playbook in this project's own words. Their sou
 - *Extreme Programming Explained* (Kent Beck): a failing test first, small steps, checks run constantly, quality fixed and scope negotiable, overlapping independent checks.
 - *Team Topologies* (Skelton and Pais): one owner per part, small explicit interfaces, limiting what any one worker must hold in mind. Here that becomes per-ticket file ownership and modules with one responsibility.
 - *The Principles of Product Development Flow* (Donald Reinertsen): small batches, fast feedback, decision rules so routine decisions do not queue for one person. Here that becomes autonomy levels plus fixed hard stops.
-- [mattpocock/skills](https://github.com/mattpocock/skills) and [affaan-m/ECC](https://github.com/affaan-m/ecc) (both MIT): interview before building, a shared glossary, deep modules, tracer-bullet tickets, two-axis review, looking for silent failures. Their ideas were ported into the playbook; their code is not used.
+- [mattpocock/skills](https://github.com/mattpocock/skills) and [affaan-m/ECC](https://github.com/affaan-m/ecc) (both MIT): interview before building, a shared glossary, deep modules, tracer-bullet tickets, two-axis review, looking for silent failures, and reviewing a finished codebase for modules worth deepening, with refactoring kept out of the test-first loop. Their ideas were ported into the playbook; their code is not used.
 
 These books describe human teams. Applying them to AI agents is an interpretation that this project is testing, not something the books claim.

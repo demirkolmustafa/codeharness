@@ -17,7 +17,7 @@ The change under review is the difference between the `main` branch and the curr
 Write your review as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json
-{"verdict":"approve","summary":"...","findings":[{"severity":"minor","file":"path","summary":"..."}]}
+{"verdict":"approve","summary":"...","findings":[{"severity":"minor","file":"path","summary":"..."}],"improvements":["a structural improvement outside this ticket, in one sentence"]}
 ```
 
-`verdict` is `approve` or `changes`. Use `changes` only if there is at least one `blocker` or `major` finding. Do not modify any other file.
+`improvements` is optional: notes for a later architecture review, never a reason to reject this ticket. `verdict` is `approve` or `changes`. Use `changes` only if there is at least one `blocker` or `major` finding. Do not modify any other file.

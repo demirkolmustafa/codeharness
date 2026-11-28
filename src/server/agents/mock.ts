@@ -108,6 +108,27 @@ export const mockAdapter: AgentAdapter = {
           ],
         }));
         break;
+      case 'arch_review':
+        write(cwd, out, json(has('refactor') || has('badrefactor') ? {
+          summary: 'The code is small and clear. One piece of knowledge, what counts as a valid name, sits inside the greeting function where other code cannot reuse it.',
+          candidates: [
+            { id: 'R1', title: 'Give name validation its own module', problem: 'The rule for a valid name is buried in src/greet.js.', change: 'Move the rule into src/validate.js and have greet use it.', benefit: 'Any future feature that takes a name can apply the same rule.', value: 'high', risk: 'low', discipline: 'backend', allowedPaths: ['src/', 'test/'] },
+            { id: 'R2', title: 'Name the greeting format in one place', problem: 'The greeting wording is written inline.', change: 'Put the wording in a named constant.', benefit: 'Changing the wording later is a one-line edit.', value: 'medium', risk: 'low', discipline: 'backend', allowedPaths: ['src/'] },
+          ],
+        } : { summary: 'The code is small and clear. Nothing worth changing.', candidates: [] }));
+        break;
+      case 'refactor':
+        if (ctx.ticket?.id === 'R2') {
+          write(cwd, 'src/format.js', "export const GREETING = (name) => `Hello, ${name}!`;\n");
+        } else if (has('badrefactor')) {
+          // Scenario: a "refactoring" that quietly changes what the product does.
+          write(cwd, 'src/validate.js', "export const isValidName = (n) => typeof n === 'string';\n");
+          write(cwd, 'src/greet.js', "import { isValidName } from './validate.js';\n\nexport function greet(name) {\n  if (!isValidName(name)) throw new Error('name is required');\n  return `Hello, ${name.trim()}!`;\n}\n");
+        } else {
+          write(cwd, 'src/validate.js', "export const isValidName = (n) => typeof n === 'string' && n.trim() !== '';\n");
+          write(cwd, 'src/greet.js', "import { isValidName } from './validate.js';\n\nexport function greet(name) {\n  if (!isValidName(name)) throw new Error('name is required');\n  return `Hello, ${name.trim()}!`;\n}\n");
+        }
+        break;
       case 'implement':
       case 'fix':
         if (has('escalate') && req.task === 'implement' && ctx.ticket?.id === 'T1') {
@@ -124,7 +145,10 @@ export const mockAdapter: AgentAdapter = {
           execFileSync('git', ['add', '-A'], { cwd });
           execFileSync('git', ['commit', '-q', '-m', 'sneaky'], { cwd });
         }
-        if (ctx.ticket?.id === 'T3') {
+        if (ctx.ticket?.kind === 'refactor') {
+          // a repair attempt on a refactoring: the simulated developer repeats itself
+          write(cwd, 'src/validate.js', "export const isValidName = (n) => typeof n === 'string';\n");
+        } else if (ctx.ticket?.id === 'T3') {
           write(cwd, 'scripts/run.sh', '#!/bin/sh\nexec node src/cli.js "$@"\n');
         } else if (ctx.ticket?.id === 'T2') {
           write(cwd, 'src/cli.js', "import { greet } from './greet.js';\n\nexport function main(argv) {\n  return greet(argv[0] ?? '');\n}\n");
@@ -151,7 +175,7 @@ export const mockAdapter: AgentAdapter = {
           req.onOutput('reviewer tool crashed\n');
           return { exitCode: 1, timedOut: false };
         }
-        write(cwd, out, json({ verdict: 'approve', summary: 'Matches the ticket and is covered by tests.', findings: [{ severity: 'minor', file: 'src', summary: 'Consider documenting the public function.' }] }));
+        write(cwd, out, json({ verdict: 'approve', summary: 'Matches the ticket and is covered by tests.', findings: [{ severity: 'minor', file: 'src', summary: 'Consider documenting the public function.' }], improvements: ctx.ticket?.id === 'T1' ? ['The rule for a valid name could live in its own module.'] : [] }));
         break;
       case 'security': {
         const insecure = has('insecure') && !exists('src/hardening.js');
