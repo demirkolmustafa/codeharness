@@ -26,7 +26,7 @@ export const ESCALATION_FILE = '.harness/tmp/escalation.json';
  * specification is approved, nobody but the amendment task can change it, and
  * only the tester can change acceptance tests.
  */
-function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
+export function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
   const contract = [...SPEC_FILES, ACCEPTANCE_DIR];
   switch (task) {
     case 'questions':

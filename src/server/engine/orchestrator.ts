@@ -9,6 +9,7 @@ import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
+import { captureEval } from './evals.ts';
 import { describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
 import { branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
 import { ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
@@ -916,6 +917,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       ticket.warnings.push('Acceptance tests passed before any code was written. They may not really test the behaviour; look at them before trusting this ticket.');
     }
     ticket.acceptanceWritten = true;
+    ticket.testsSha = await shaOf(dir, 'HEAD');
     persist(project);
   }
 
@@ -1051,6 +1053,7 @@ async function mergeTicket(project: Project, ticket: Ticket): Promise<void> {
   ticket.status = 'done';
   persist(project);
   journal(project.id, { id: mergeId, phase: 'result', action: 'merge', ticket: ticket.id });
+  captureEval(project, ticket, ticket.testsSha); // finished work becomes a repeatable test of the developer agent
   await removeClean(ws, dir); // the branch stays; only the working copy goes
 }
 

@@ -93,6 +93,12 @@ Limits of this: the clean copy runs on the same computer as the same user, not o
 - **Stuck detection.** A repair that fails with the same error as the one before it, or that changes no code, ends the attempts early. The message to you names the failing command and lists what was tried.
 - **Evidence you can read.** Each ticket shows the commands that were run, their exit status and output, the commit they ran on, and a summary of what changed.
 
+## Evals from your own work
+
+Every merged ticket that has examples is saved as an eval case: the exact commit it started from, with its acceptance tests already in place, plus its instructions. On the **Evals** page you can run a case again, several times, with your current settings. Each run is one attempt with no repairs, in a clean copy, judged by the project's own checks. Results are grouped by setup (tool, model, account, voice, and a fingerprint of the instructions that changes when you edit the playbook) and show how many runs passed, typical time, tokens, and how often the agent stopped to ask.
+
+Use it before trusting a change of model or prompt. A case measures the developer agent on one ticket only, not the whole pipeline, and it needs the original project folder to still exist.
+
 ## What agents can reach
 
 Agents are started without credentials unrelated to their job (cloud accounts, source hosting, databases, the SSH agent), and a project's own test commands are started with none at all. Each run's log lists the variable names withheld; you can pass specific ones through in settings. This is removal from the environment, not a sandbox: files in your home folder are still readable.

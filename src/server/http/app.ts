@@ -11,6 +11,7 @@ import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
 import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
+import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
 import { createProject, decideGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 
 const NewProject = z.object({
@@ -140,6 +141,16 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
       probing.delete(req.params.key);
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  app.get('/api/evals', async () => {
+    const results = listResults();
+    return { cases: listCases().map((c) => ({ ...c, summaries: summarise(c.id, results) })), job: currentJob() ?? null };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/evals/:id/run', async (req) => {
+    const body = z.object({ repeats: z.number().int().min(1).max(10).default(3) }).parse(req.body);
+    return startEval(req.params.id, body.repeats);
   });
 
   app.get('/api/projects', async () => listProjects().map(({ runs: _runs, ...p }) => p));

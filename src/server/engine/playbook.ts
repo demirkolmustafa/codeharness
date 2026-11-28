@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,16 @@ export function buildPrompt(role: RoleId, task: TaskId, vars: Record<string, str
   const roleText = fs.readFileSync(path.join(PLAYBOOK_DIR, 'roles', `${role}.md`), 'utf8');
   const taskText = fs.readFileSync(path.join(PLAYBOOK_DIR, 'tasks', `${task}.md`), 'utf8');
   return `${roleText.trim()}\n\n---\n\n${fill(taskText, vars).trim()}\n\n---\n\n# How to communicate\n\n${styleBlock(task, voice)}\n`;
+}
+
+/** A short fingerprint of the instructions a role gets for a task, so results can be compared across edits to the playbook. */
+export function playbookFingerprint(role: RoleId, task: TaskId): string {
+  const hash = createHash('sha256');
+  for (const rel of [`roles/${role}.md`, `tasks/${task}.md`, 'style/owner-facing.md', 'style/ultracave.md', 'style/caveman.md']) {
+    const file = path.join(PLAYBOOK_DIR, rel);
+    hash.update(fs.existsSync(file) ? fs.readFileSync(file) : '');
+  }
+  return `#${hash.digest('hex').slice(0, 6)}`;
 }
 
 export interface Persona {

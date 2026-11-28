@@ -11,6 +11,15 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+export interface EvalCaseView {
+  id: string;
+  name: string;
+  demo: boolean;
+  createdAt: string;
+  ticket: { id: string; title: string; discipline: string; examples: string[] };
+  summaries: { config: string; runs: number; passed: number; medianSeconds: number; averageTokens: number; askedForHelp: number; lastRun: string }[];
+}
+
 export type ProjectSummary = Omit<Project, 'runs'>;
 export interface ProjectDetail {
   project: Project;
@@ -22,6 +31,8 @@ export const api = {
   saveSettings: (s: Settings) => call<Settings>('PUT', '/api/settings', s),
   clearLimit: (key: string) => call<{ ok: boolean }>('POST', `/api/accounts/${encodeURIComponent(key)}/clear-limit`, {}),
   checkAccount: (key: string, afterReset = false) => call<{ ok: boolean; reported: boolean; model: string; output: string }>('POST', `/api/accounts/${encodeURIComponent(key)}/check`, { afterReset }),
+  evals: () => call<{ cases: EvalCaseView[]; job: { caseId: string; done: number; total: number } | null }>('GET', '/api/evals'),
+  runEval: (id: string, repeats: number) => call<unknown>('POST', `/api/evals/${encodeURIComponent(id)}/run`, { repeats }),
   projects: () => call<ProjectSummary[]>('GET', '/api/projects'),
   project: (id: string) => call<ProjectDetail>('GET', `/api/projects/${id}`),
   create: (input: { name: string; idea: string; autonomy: Autonomy; demo: boolean }) => call<Project>('POST', '/api/projects', input),

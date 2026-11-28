@@ -243,6 +243,8 @@ export interface Ticket {
   status: TicketStatus;
   attempts: number;
   acceptanceWritten?: boolean;
+  /** The commit that holds this ticket's acceptance tests and nothing of its implementation: where an eval of it starts. */
+  testsSha?: string;
   warnings?: string[];
   feedback?: string;
   review?: Review;
@@ -466,4 +468,5 @@ export interface Meta {
 export type ServerEvent =
   | { type: 'project'; projectId: string }
   | { type: 'log'; projectId: string; runId: string; chunk: string }
-  | { type: 'accounts' };
+  | { type: 'accounts' }
+  | { type: 'evals' };
