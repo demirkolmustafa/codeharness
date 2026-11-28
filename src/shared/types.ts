@@ -1,7 +1,7 @@
 // Domain vocabulary shared by the server and the web UI.
 // Keep this file free of imports so both sides can use it.
 
-export const STAGES = ['discover', 'spec', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'] as const;
+export const STAGES = ['discover', 'spec', 'ideas', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'] as const;
 export type StageId = (typeof STAGES)[number];
 
 export const ROLES = [
@@ -44,6 +44,8 @@ export type TaskId =
   | 'spec_questions'
   | 'spec'
   | 'spec_amend'
+  | 'ideas'
+  | 'idea_questions'
   | 'acceptance'
   | 'ux_design'
   | 'architecture'
@@ -84,7 +86,7 @@ export interface Question {
   answer?: string;
   /** Which round of the interview this was asked in, and at which stage. */
   round: number;
-  stage: 'discover' | 'spec';
+  stage: 'discover' | 'spec' | 'ideas';
 }
 
 /** One key example of required behaviour. The set of examples is the contract for "done". */
@@ -152,6 +154,30 @@ export interface Review {
   findings: ReviewFinding[];
   /** Structural improvements the reviewer noticed that are outside this ticket. Fed to the architecture review. */
   improvements?: string[];
+}
+
+export const IDEA_DECISIONS = ['now', 'later', 'no'] as const;
+export type IdeaDecision = (typeof IDEA_DECISIONS)[number];
+
+/** Something the product could also do, suggested after the specification was drafted. The owner decides its fate. */
+export interface Idea {
+  id: string;
+  title: string;
+  /** What it is, in a sentence or two. */
+  description: string;
+  /** Who gains what. */
+  benefit: string;
+  /** Roughly how much it adds to the work. */
+  effort: 'small' | 'medium' | 'large';
+  decision?: IdeaDecision;
+}
+
+export interface Ideas {
+  items: Idea[];
+  /** True once the owner has sorted every idea. */
+  decided: boolean;
+  /** True once the chosen ideas have been written into the specification. */
+  merged?: boolean;
 }
 
 /** One proposed change to the structure of the code that must leave its behaviour exactly as it is. */
@@ -297,6 +323,8 @@ export interface Run {
   /** Operating-system process id and program of the agent, to find it again after a crash. */
   pid?: number;
   command?: string;
+  /** What distinguishes this run from others of the same kind, such as the persona being played. */
+  label?: string;
   /** Which account profile ran this, if not the default. */
   profile?: string;
   usage?: Usage;
@@ -315,7 +343,7 @@ export interface Project {
   error?: string;
   questions: Question[];
   /** Progress of the interviews. An interview ends when the agent has nothing left to ask, or you say so. */
-  clarify: { discoverDone?: boolean; specDraftsDone?: boolean; specDone?: boolean; discoverStopped?: boolean; specStopped?: boolean };
+  clarify: { discoverDone?: boolean; specDraftsDone?: boolean; specDone?: boolean; ideasDone?: boolean; discoverStopped?: boolean; specStopped?: boolean; ideasStopped?: boolean };
   feedback: Partial<Record<StageId, string>>;
   examples: Example[];
   /** Set when the specification is approved. Later changes need the product owner. */
@@ -323,6 +351,7 @@ export interface Project {
   pendingAmendment?: { ticketId: string; proposal: string };
   tickets: Ticket[];
   integration?: CheckResult[];
+  ideas?: Ideas;
   refactoring?: Refactoring;
   verification?: Verification;
   documentation?: Documentation;

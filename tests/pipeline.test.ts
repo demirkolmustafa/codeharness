@@ -70,7 +70,7 @@ describe('pipeline with simulated agents', () => {
       await whenSettled(p.id);
       p = reload(p.id);
     }
-    expect(seen).toEqual(['spec', 'architecture', 'security']);
+    expect(seen).toEqual(['ideas', 'architecture', 'security']); // 'ideas' is where the specification is approved
     expect(p.status).toBe('done');
   });
 
@@ -96,7 +96,7 @@ describe('pipeline with simulated agents', () => {
       await whenSettled(p.id);
       p = await answer(p.id); // the specification stage asks its own questions after the brief is approved
     }
-    expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'T2', 'verify', 'security', 'document']);
+    expect(seen).toEqual(['discover', 'ideas', 'architecture', 'plan', 'T1', 'T2', 'verify', 'security', 'document']);
     expect(p.status).toBe('done');
   });
 
@@ -253,7 +253,8 @@ describe('pipeline with simulated agents', () => {
     submitAnswers(p.id, { [fromSpec[0]!.id]: 'Yes, that is right' });
     await whenSettled(p.id);
     p = reload(p.id);
-    expect(p.gate?.stage).toBe('spec');
+    expect(p.gate?.stage).toBe('ideas'); // the specification's one approval
+    expect(p.gate?.title).toBe('Specification');
     expect(fs.readFileSync(path.join(p.workspace, 'docs/spec.md'), 'utf8')).not.toMatch(/Assumptions/);
   });
 
@@ -584,5 +585,71 @@ describe('handing work to a fresh session, and knowing when it is stuck', () => 
     expect(p.error).toMatch(/is stuck/);
     expect(p.error).toMatch(/Last failing command: `node --test "acceptance\/\*\.test\.js"` \(exit status 1\)/);
     expect(p.error).toMatch(/Attempt 1: checks failed[\s\S]*Attempt 2: checks failed/);
+  });
+});
+
+describe('further ideas after the specification is drafted', () => {
+  const sortTo = async (p: Project, choices: Record<string, 'now' | 'later' | 'no'>) => {
+    await decideGate(p.id, 'approve', '', undefined, choices);
+    await whenSettled(p.id);
+    return reload(p.id);
+  };
+
+  it('always stops for the owner to sort the ideas, even when autonomous, before anything is approved or frozen', async () => {
+    let p = await start('autonomous', '[demo:ideas]');
+    p = await answer(p.id);
+    expect(p.status).toBe('awaiting_approval');
+    expect(p.gate?.stage).toBe('ideas');
+    expect(p.gate?.reasons?.[0]).toMatch(/Only you decide what is added/);
+    expect(p.ideas?.items.map((i) => i.id)).toEqual(['I1', 'I2', 'I3']);
+    expect(p.spec).toBeUndefined(); // nothing is frozen yet
+    expect(p.runs.map((r) => r.task)).not.toContain('architecture');
+  });
+
+  it('asks new questions about the ideas chosen for now, writes them into the specification, and keeps an inventory of all three lists', async () => {
+    let p = await start('autonomous', '[demo:ideas]');
+    p = await answer(p.id);
+    p = await sortTo(p, { I1: 'now', I2: 'later', I3: 'no' });
+
+    expect(p.status).toBe('awaiting_answers'); // a new round, about the chosen idea
+    const asked = p.questions.filter((q) => q.answer === undefined);
+    expect(asked.map((q) => `${q.stage}:${q.title}`)).toEqual(['ideas:Separator between names']);
+    const ideaRun = p.runs.find((r) => r.task === 'idea_questions')!;
+    const prompt = fs.readFileSync(path.join(p.workspace, `.harness/tmp/prompt-${ideaRun.id}.md`), 'utf8');
+    expect(prompt).toContain('I1 Greet several people at once');
+    expect(prompt).not.toContain('Greetings in other languages'); // only the ones chosen for now
+
+    p = await answer(p.id);
+    expect(p.status).toBe('done'); // autonomous: the specification itself needs no approval at this level
+    expect(p.ideas?.merged).toBe(true);
+    expect(p.runs.filter((r) => r.task === 'spec').length).toBe(2); // drafted once, rewritten once with the chosen idea
+    const rewrite = p.runs.filter((r) => r.task === 'spec')[1]!;
+    const specPrompt = fs.readFileSync(path.join(p.workspace, `.harness/tmp/prompt-${rewrite.id}.md`), 'utf8');
+    expect(specPrompt).toContain('The product owner chose to add these to this version');
+    expect(specPrompt).toContain('How should several names be given?'); // the owner's decision about the idea reaches the specification
+    expect(specPrompt).toContain('An answer');
+
+    const inventory = fs.readFileSync(path.join(p.workspace, 'docs/ideas.md'), 'utf8');
+    expect(inventory).toMatch(/## In this version[\s\S]*I1 Greet several people at once[\s\S]*## For a later version[\s\S]*I2 Greetings in other languages[\s\S]*## Not wanted[\s\S]*I3 Remember favourite names/);
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/delivery-record.md'), 'utf8')).toContain('I2 Greetings in other languages: kept for a later version');
+    expect(p.spec?.version).toBe(1);
+  });
+
+  it('keeps for later anything the owner did not decide, asks nothing when nothing is chosen for now, and approves the specification once', async () => {
+    let p = await start('key_decisions', '[demo:ideas]');
+    p = await answer(p.id);
+    expect(p.gate?.title).toMatch(/3 further idea/);
+    p = await sortTo(p, { I3: 'no' });
+    expect(p.ideas?.items.map((i) => i.decision)).toEqual(['later', 'later', 'no']);
+    expect(p.runs.map((r) => r.task)).not.toContain('idea_questions');
+    expect(p.runs.filter((r) => r.task === 'spec').length).toBe(1); // nothing to add, so not rewritten
+    expect(p.gate?.stage).toBe('ideas');
+    expect(p.gate?.title).toBe('Specification'); // now the one approval of the specification
+    expect(p.gate?.summary).toMatch(/2 idea\(s\) are kept for a later version/);
+    expect(p.gate?.artifacts).toContain('docs/ideas.md');
+    expect(p.spec).toBeUndefined();
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    expect(reload(p.id).spec?.version).toBe(1); // frozen only now
   });
 });

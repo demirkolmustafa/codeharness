@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { AUTONOMY_INFO, ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
-import { AUTONOMY_LEVELS, STAGES, type Autonomy, type Example, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
+import { AUTONOMY_LEVELS, IDEA_DECISIONS, STAGES, type Autonomy, type Example, type IdeaDecision, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
 import { api, onServerEvent, type ProjectDetail } from './api.ts';
 import { STATUS_LABEL, TICKET_LABEL } from './labels.ts';
 import { Interview } from './Interview.tsx';
@@ -52,7 +52,7 @@ export function ProjectView({ id }: { id: string }) {
         </div>
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
-        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.length}`} project={project} onDecide={(d, f, sel) => act(() => api.gate(id, d, f, sel))} />}
+        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.length}`} project={project} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} />}
         {project.status === 'failed' && (
           <div>
             <h3>The team is blocked</h3>
@@ -150,7 +150,7 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
     <details className="agent-run">
       <summary>
         <span className="spinner" />
-        <span className="who">{ROLE_INFO[run.role].title}</span>
+        <span className="who">{ROLE_INFO[run.role].title}{run.label ? `: ${run.label}` : ''}</span>
         {run.ticketId && <span className="pill off">{run.ticketId}</span>}
         <span className="muted small">{run.agent}{run.profile ? ` · ${run.profile}` : ''}{run.model ? ` · ${run.model}` : ''} · {secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`}</span>
         <span className="last">{last}</span>
@@ -160,8 +160,11 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
   );
 }
 
-function GatePanel({ project, onDecide }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[]) => void }) {
+function GatePanel({ project, onDecide }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => void }) {
   const gate = project.gate!;
+  const sorting = gate.stage === 'ideas' && project.ideas && !project.ideas.decided;
+  const [fate, setFate] = useState<Record<string, IdeaDecision>>({});
+  const unsorted = sorting ? project.ideas!.items.filter((i) => !fate[i.id]).length : 0;
   const choosing = gate.stage === 'improve' && !gate.ticketId && project.refactoring && !project.refactoring.decided;
   const [picked, setPicked] = useState<string[]>(() => (project.refactoring?.candidates ?? []).filter((c) => c.value === 'high' && c.risk !== 'high').map((c) => c.id));
   const toggle = (cid: string) => setPicked((p) => (p.includes(cid) ? p.filter((x) => x !== cid) : [...p, cid]));
@@ -194,6 +197,28 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
               <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> <strong>{f.source}</strong> ({f.area}): {f.title} {f.detail && <span className="muted">— {f.detail}</span>}</li>
             ))}
           </ul>
+        </div>
+      )}
+      {sorting && (
+        <div className="ideas">
+          {project.ideas!.items.map((idea) => (
+            <div key={idea.id} className={`idea ${fate[idea.id] ?? ''}`}>
+              <div className="idea-text">
+                <strong>{idea.title}</strong> <span className="pill off">{idea.effort} effort</span>
+                <p>{idea.description}</p>
+                <p className="muted small">Benefit: {idea.benefit}</p>
+              </div>
+              <div className="idea-choice" role="radiogroup" aria-label={idea.title}>
+                {IDEA_DECISIONS.map((d) => (
+                  <label key={d} className={fate[idea.id] === d ? 'on' : ''}>
+                    <input type="radio" name={idea.id} checked={fate[idea.id] === d} onChange={() => setFate((f) => ({ ...f, [idea.id]: d }))} />
+                    {d === 'now' ? 'Yes, implement now' : d === 'later' ? 'Yes, in a later version' : "Don't implement"}
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+          <p className="muted small">Ideas you choose to implement now are discussed with you in a further round of questions, then written into the specification, which you approve after that. All three lists are kept in <code>docs/ideas.md</code>.</p>
         </div>
       )}
       {choosing && (
@@ -235,8 +260,9 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
         </label>
       )}
       <div className="actions">
-        {!asking && <button className="btn primary" onClick={() => onDecide('approve', '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : gate.escalation ? 'Approve the request' : 'Approve and continue'}</button>}
-        {!asking && <button className="btn" onClick={() => setAsking(true)}>{choosing ? 'Ask for a different review' : gate.escalation ? 'Decline' : 'Request changes'}</button>}
+        {sorting && <button className="btn primary" disabled={unsorted > 0} onClick={() => onDecide('approve', '', undefined, fate)}>{unsorted > 0 ? `${unsorted} still to decide` : 'Confirm these decisions'}</button>}
+        {!sorting && !asking && <button className="btn primary" onClick={() => onDecide('approve', '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : gate.escalation ? 'Approve the request' : 'Approve and continue'}</button>}
+        {!sorting && !asking && <button className="btn" onClick={() => setAsking(true)}>{choosing ? 'Ask for a different review' : gate.escalation ? 'Decline' : 'Request changes'}</button>}
         {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>{gate.escalation ? 'Decline with this answer' : 'Send feedback'}</button>}
         {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
       </div>
@@ -369,7 +395,7 @@ function FragmentRow({ run, id, open, toggle }: { run: Run; id: string; open: bo
     <>
       <tr>
         <td>{new Date(run.startedAt).toLocaleTimeString()}</td>
-        <td>{ROLE_INFO[run.role].title}</td>
+        <td>{ROLE_INFO[run.role].title}{run.label ? `: ${run.label}` : ''}</td>
         <td>{run.task}{run.ticketId ? ` (${run.ticketId})` : ''}</td>
         <td>{run.agent}{run.profile ? ` (${run.profile})` : ''}{run.model ? ` · ${run.model}` : ''}</td>
         <td>{run.endedAt ? `${Math.round((new Date(run.endedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)}s` : '…'}</td>

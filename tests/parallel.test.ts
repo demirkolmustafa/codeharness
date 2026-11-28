@@ -110,7 +110,7 @@ describe('several agents at once', () => {
       p = await drive(p.id);
     }
     expect(p.status).toBe('done');
-    expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'P1', 'T2', 'verify', 'security', 'document']);
+    expect(seen).toEqual(['discover', 'ideas', 'architecture', 'plan', 'T1', 'P1', 'T2', 'verify', 'security', 'document']);
   });
 
   it('with one agent at a time, nothing overlaps', async () => {

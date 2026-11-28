@@ -268,3 +268,13 @@ textarea { resize: vertical; }
 .inline-num { width: 4.2rem !important; display: inline-block; padding: .1rem .35rem !important; }
 .wbar { position: relative; overflow: visible; }
 .wbar > .mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--muted); border-radius: 1px; }
+
+/* ---- sorting ideas ---- */
+.ideas { display: grid; gap: .6rem; max-width: 52rem; }
+.idea { display: grid; grid-template-columns: 1fr auto; gap: 1rem; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: .8rem .9rem; background: var(--panel); }
+.idea.now { border-color: var(--ok); } .idea.no { opacity: .65; }
+.idea-text p { margin: .3rem 0 0; line-height: 1.5; }
+.idea-choice { display: grid; gap: .3rem; min-width: 13.5rem; }
+.idea-choice label { display: flex; gap: .5rem; align-items: center; padding: .35rem .6rem; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font-size: .9rem; }
+.idea-choice label.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); font-weight: 600; }
+@media (max-width: 760px) { .idea { grid-template-columns: 1fr; } }

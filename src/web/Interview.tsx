@@ -32,6 +32,7 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
   const earlier = project.questions.filter((q) => q.answer !== undefined);
   const round = pending[0]?.round ?? 1;
   const atSpec = pending[0]?.stage === 'spec';
+  const atIdeas = pending[0]?.stage === 'ideas';
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => Object.fromEntries(pending.map((q) => [q.id, startDraft(q)])));
   const [showMissing, setShowMissing] = useState(false);
   const set = (id: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id]!, ...patch } }));
@@ -50,9 +51,11 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
   return (
     <form className="interview" onSubmit={(e) => { e.preventDefault(); send(false); }}>
       <header className="iv-head">
-        <h3>{atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'}</h3>
+        <h3>{atIdeas ? 'About the ideas you chose to build now' : atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'}</h3>
         <p>
-          {atSpec
+          {atIdeas
+            ? 'Each idea you chose opens a few decisions of its own. Your answers are written into the specification.'
+            : atSpec
             ? 'Three agents looked at your brief from different angles and found points that could be read more than one way.'
             : round === 1
               ? 'Pick an answer for each question. A suggestion is already selected where the analyst had one; change it freely.'

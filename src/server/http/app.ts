@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AGENTS, AUTONOMY_LEVELS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
+import { AGENTS, AUTONOMY_LEVELS, IDEA_DECISIONS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
 import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
@@ -178,8 +178,8 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/gate', async (req) => {
-    const body = z.object({ decision: z.enum(['approve', 'changes']), feedback: z.string().max(10_000).default(''), selected: z.array(z.string().max(20)).max(20).optional() }).parse(req.body);
-    return decideGate(req.params.id, body.decision, body.feedback, body.selected);
+    const body = z.object({ decision: z.enum(['approve', 'changes']), feedback: z.string().max(10_000).default(''), selected: z.array(z.string().max(20)).max(20).optional(), choices: z.record(z.string().max(20), z.enum(IDEA_DECISIONS)).optional() }).parse(req.body);
+    return decideGate(req.params.id, body.decision, body.feedback, body.selected, body.choices);
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/retry', async (req) => retry(req.params.id));

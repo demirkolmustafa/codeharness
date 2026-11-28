@@ -36,6 +36,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
     case 'spec_risk':
     case 'spec_feasibility':
     case 'spec_questions':
+    case 'ideas':
+    case 'idea_questions':
       return { allow: [] };
     case 'brief':
       return { allow: ['docs/brief.md', 'docs/glossary.md'] };
@@ -170,6 +172,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
     agent: assignment.agent,
     model: assignment.model || undefined,
     profile: profile?.label,
+    label: job.persona,
     ticketId: job.ticket?.id,
     startedAt: new Date().toISOString(),
     status: 'running',

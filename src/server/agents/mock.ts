@@ -86,6 +86,19 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, 'docs/spec.md', `# Specification\n\n## User stories\n- **S1** As a user I can get a greeting for a name.\n- **S2** As a user I can run it from the command line.\n\n## Key examples\nSee \`docs/spec-examples.md\` (E1 to E3).\n\n## Out of scope\n- Translations.\n`);
         write(cwd, 'docs/examples.json', json({ examples }));
         break;
+      case 'ideas':
+        // Off in the automated tests unless a test asks for it, so that every other test is not stopped by this step.
+        write(cwd, out, json({ ideas: process.env.CODEHARNESS_MOCK_IDEAS === '0' && !has('ideas') ? [] : [
+          { id: 'I1', title: 'Greet several people at once', description: 'Give a list of names and get a greeting for each.', benefit: 'Saves repeating the command for a group.', effort: 'small' },
+          { id: 'I2', title: 'Greetings in other languages', description: 'Choose the language of the greeting.', benefit: 'Useful for users who do not greet in English.', effort: 'medium' },
+          { id: 'I3', title: 'Remember favourite names', description: 'Keep a short list of names used often.', benefit: 'Less typing for frequent users.', effort: 'large' },
+        ] }));
+        break;
+      case 'idea_questions':
+        write(cwd, out, json({ questions: ctx.round === 1 ? [
+          { id: 'q1', title: 'Separator between names', context: 'You chose to greet several people at once.', question: 'How should several names be given?', why: 'It decides how the command is typed.', options: ['Separated by spaces', 'Separated by commas'], recommended: 'Separated by spaces' },
+        ] : [] }));
+        break;
       case 'spec_amend':
         write(cwd, 'docs/spec.md', `# Specification\n\n## User stories\n- **S1** As a user I can get a greeting for a name.\n- **S2** As a user I can run it from the command line.\n\n## Key examples\nSee \`docs/spec-examples.md\`.\n\n## Change log\n- Version 2: names are trimmed of surrounding spaces (E4).\n`);
         write(cwd, 'docs/examples.json', json({ examples: [...examples, { id: 'E4', story: 'S1', title: 'Trimming spaces', given: 'the name "  Ada  "', when: 'a greeting is requested', then: 'the result is "Hello, Ada!"' }] }));

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Attempt, Autonomy, Discipline, Documentation, Escalation, Example, Gate, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
+import type { Attempt, Autonomy, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
 import { AUDIENCES, DISCIPLINES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
@@ -110,6 +110,13 @@ const GuidesSchema = z
     for (const audience of AUDIENCES) if (!value.guides.some((g) => g.audience === audience)) ctx.addIssue({ code: 'custom', message: `There is no entry for the ${audience} audience. Every audience needs an entry, even if it is "not applicable".` });
     for (const g of value.guides) if (g.applicable && !GUIDE_FILES.includes(g.file)) ctx.addIssue({ code: 'custom', message: `${g.file} is not one of the guide files: ${GUIDE_FILES.join(', ')}` });
   });
+
+const IdeasSchema = z.object({
+  ideas: z
+    .array(z.object({ id: z.string().regex(/^I[0-9]{1,2}$/), title: z.string().min(1).max(160), description: z.string().min(1).max(1200), benefit: z.string().min(1).max(800), effort: z.enum(['small', 'medium', 'large']) }))
+    .max(10)
+    .default([]),
+});
 
 const EscalationSchema = z.object({
   kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked']),
@@ -293,7 +300,7 @@ function finishStage(project: Project, stage: Exclude<StageId, 'build' | 'done'>
 }
 
 function advance(project: Project): void {
-  if (project.stage === 'spec') project.spec = { version: 1, hash: specHash(project.workspace) }; // the contract is now frozen
+  if (project.stage === 'ideas') project.spec = { version: 1, hash: specHash(project.workspace) }; // the specification is approved: the contract is now frozen
   project.gate = undefined;
   project.stage = nextStage(project.stage);
   project.status = 'idle';
@@ -312,13 +319,18 @@ function assertSpecIntact(project: Project): void {
   }
 }
 
-export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[]): Promise<Project> {
+export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>): Promise<Project> {
   const project = mustLoad(id);
   const gate = project.gate;
   if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
   const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
   project.gate = undefined;
-  if (gate.stage === 'improve' && !ticket && project.refactoring && !project.refactoring.decided) {
+  if (gate.stage === 'ideas' && project.ideas && !project.ideas.decided) {
+    // Sorting the ideas: every one gets a decision. Anything the owner did not touch is kept for later, never built by default.
+    for (const idea of project.ideas.items) idea.decision = choices?.[idea.id] ?? 'later';
+    project.ideas.decided = true;
+    project.status = 'idle';
+  } else if (gate.stage === 'improve' && !ticket && project.refactoring && !project.refactoring.decided) {
     // The owner chooses which improvements are worth doing. Choosing none is a valid answer.
     if (decision === 'approve') {
       chooseRefactors(project, selected ?? project.refactoring.candidates.filter((c) => c.value === 'high' && c.risk !== 'high').map((c) => c.id));
@@ -376,9 +388,9 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
   for (const q of project.questions) if (q.answer === undefined) q.answer = (answers[q.id] ?? '').trim() || '(no answer given; decide sensibly and state the assumption)';
   // The product owner may end the interview; the agent then states what it assumed instead of asking.
   if (finish) {
-    const spec = project.stage === 'spec';
-    project.clarify[spec ? 'specDone' : 'discoverDone'] = true;
-    project.clarify[spec ? 'specStopped' : 'discoverStopped'] = true;
+    const stage: Stage = project.stage === 'spec' ? 'spec' : project.stage === 'ideas' ? 'ideas' : 'discover';
+    project.clarify[DONE[stage]] = true;
+    project.clarify[STOPPED[stage]] = true;
   }
   project.status = 'idle';
   persist(project);
@@ -470,9 +482,12 @@ async function step(project: Project): Promise<void> {
       project.examples = out.examples;
       writeExamplesDoc(ws, project.examples, 1);
       await commitAll(ws, 'docs: specification and key examples');
-      finishStage(project, 'spec', { title: 'Specification', summary: `This is the contract for the first version: ${project.examples.length} concrete examples of correct behaviour. Anything not listed will not be built. After you approve, the examples are frozen: agents cannot change them, and any request to do so comes back to you.${remainingNote(project, 'spec', ['docs/spec.md'])}`, artifacts: ['docs/spec-examples.md', 'docs/spec.md'] });
+      // No approval yet: the owner first sees further ideas, and approves the final specification once, after that.
+      advance(project);
       return;
     }
+    case 'ideas':
+      return ideasStage(project);
     case 'architecture': {
       await checkoutMain(ws);
       // How people will use it comes before how it is built, so the design can shape the architecture.
@@ -571,8 +586,10 @@ const ESCALATION_TITLE: Record<Escalation['kind'], string> = {
 // ---------- assumptions are questions that have not been asked yet ----------
 
 const OPEN_FILE = '.harness/tmp/open.json';
-type Stage = 'discover' | 'spec';
-const stopped = (project: Project, stage: Stage) => Boolean(stage === 'spec' ? project.clarify.specStopped : project.clarify.discoverStopped);
+type Stage = 'discover' | 'spec' | 'ideas';
+const DONE = { discover: 'discoverDone', spec: 'specDone', ideas: 'ideasDone' } as const;
+const STOPPED = { discover: 'discoverStopped', spec: 'specStopped', ideas: 'ideasStopped' } as const;
+const stopped = (project: Project, stage: Stage) => Boolean(project.clarify[STOPPED[stage]]);
 const lastRound = (project: Project, stage: Stage) => Math.max(0, ...project.questions.filter((q) => q.stage === stage).map((q) => q.round));
 const mayAskMore = (project: Project, stage: Stage) => !stopped(project, stage) && lastRound(project, stage) < getSettings().maxQuestionRounds;
 
@@ -635,7 +652,7 @@ function reopenForAssumptions(project: Project, stage: Stage, docs: string[]): b
   let n = project.questions.length;
   project.questions.push(...items.map((q) => ({ ...q, id: `q${++n}`, round, stage })));
   // The answers may open further decisions, so the interview itself resumes before the document is rewritten.
-  project.clarify[stage === 'spec' ? 'specDone' : 'discoverDone'] = false;
+  project.clarify[DONE[stage]] = false;
   project.status = 'awaiting_answers';
   return true;
 }
@@ -646,7 +663,7 @@ function remainingNote(project: Project, stage: Stage, docs: string[]): string {
   return `\n\n**${n} point(s) are still assumptions**, because ${stopped(project, stage) ? 'you ended the questions' : 'the limit on question rounds was reached'}. They are listed in the document; use "Request changes" to settle any of them.`;
 }
 
-const answersText = (project: Project, stage: 'discover' | 'spec') =>
+const answersText = (project: Project, stage: Stage) =>
   project.questions.filter((q) => q.stage === stage).map((q) => `- (round ${q.round}) **${q.question}**\n  ${q.answer ?? ''}`).join('\n');
 
 /**
@@ -655,16 +672,16 @@ const answersText = (project: Project, stage: 'discover' | 'spec') =>
  * The interview ends when the agent has nothing left to ask, the owner ends it,
  * or the round limit is reached.
  */
-async function askNextRound(project: Project, stage: 'discover' | 'spec', task: 'questions' | 'spec_questions'): Promise<boolean> {
+async function askNextRound(project: Project, stage: Stage, task: 'questions' | 'spec_questions' | 'idea_questions', extra: Record<string, string> = {}): Promise<boolean> {
   const done = () => {
-    project.clarify[stage === 'spec' ? 'specDone' : 'discoverDone'] = true;
+    project.clarify[DONE[stage]] = true;
     persist(project);
     return false;
   };
   const asked = project.questions.filter((q) => q.stage === stage);
   const round = Math.max(0, ...asked.map((q) => q.round)) + 1;
   if (round > getSettings().maxQuestionRounds) return done();
-  const out = await runAgentForJson(project, { role: 'analyst', task, round, outputFile: '.harness/tmp/questions.json', vars: { answers: answersText(project, stage) || '(nothing has been asked yet)', round: String(round) } }, QuestionsSchema);
+  const out = await runAgentForJson(project, { role: 'analyst', task, round, outputFile: '.harness/tmp/questions.json', vars: { answers: answersText(project, stage) || '(nothing has been asked yet)', round: String(round), ...extra } }, QuestionsSchema);
   if (out.questions.length === 0) return done();
   let n = project.questions.length;
   // Ids are assigned here so they stay unique across rounds whatever the agent writes.
@@ -681,6 +698,85 @@ const ticketVars = (t: Ticket, examples: Example[]) => ({
   ticketExamples: examplesText(examples.filter((e) => t.examples.includes(e.id))) || '- (this ticket has no examples of its own)',
   ticketPaths: t.allowedPaths.map((p) => `- \`${p}\``).join('\n'),
 });
+
+// ---------- further ideas, and the one approval of the specification ----------
+
+const ideaLines = (ideas: Idea[]) => ideas.map((i) => `- **${i.id} ${i.title}** (${i.effort} effort): ${i.description} Benefit: ${i.benefit}`).join('\n');
+
+/** The inventory of everything suggested and what the owner decided. Generated, so it always matches the decisions. */
+function writeIdeasDoc(project: Project): void {
+  const items = project.ideas?.items ?? [];
+  const section = (title: string, intro: string, decision: IdeaDecision) => {
+    const list = items.filter((i) => i.decision === decision);
+    return [`## ${title}`, '', intro, '', ...(list.length ? list.map((i) => `- **${i.id} ${i.title}** (${i.effort} effort)\n  ${i.description}\n  *Benefit:* ${i.benefit}`) : ['- None.']), ''];
+  };
+  const lines = [
+    '# Ideas and what was decided',
+    '',
+    'Suggestions made after the specification was drafted, sorted by the product owner. This file is the backlog for later versions.',
+    '',
+    ...section('In this version', 'Chosen to be built now. They are part of the specification.', 'now'),
+    ...section('For a later version', 'Wanted, but not yet. Not part of the specification, and nothing in this version depends on them.', 'later'),
+    ...section('Not wanted', 'Considered and dropped, so they are not suggested again.', 'no'),
+  ];
+  fs.mkdirSync(path.join(project.workspace, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(project.workspace, 'docs/ideas.md'), lines.join('\n'));
+}
+
+/**
+ * The Ideas stage. With the specification drafted, the analyst suggests what
+ * else the product could do. What gets built is the owner's decision alone, so
+ * this stops at every autonomy level. Ideas chosen for now are discussed in
+ * further question rounds and written into the specification; the owner then
+ * approves the final specification once.
+ */
+async function ideasStage(project: Project): Promise<void> {
+  const ws = project.workspace;
+  await checkoutMain(ws);
+
+  if (!project.ideas) {
+    const out = await runAgentForJson(project, { role: 'analyst', task: 'ideas', outputFile: '.harness/tmp/ideas.json' }, IdeasSchema);
+    project.ideas = { items: out.ideas, decided: out.ideas.length === 0 };
+    persist(project);
+  }
+  if (!project.ideas.decided) {
+    project.gate = { stage: 'ideas', title: `${project.ideas.items.length} further idea(s) for the product`, summary: 'The specification so far covers what you asked for. These are things the product could also do. For each one choose whether to build it now, keep it for a later version, or drop it. Anything you choose to build now will be discussed with you before it is added.', artifacts: [], reasons: ['Only you decide what is added to the product, at every autonomy level.'] };
+    project.status = 'awaiting_approval';
+    return;
+  }
+
+  const now = project.ideas.items.filter((i) => i.decision === 'now');
+  if (project.ideas.items.length > 0) {
+    writeIdeasDoc(project);
+    await commitAll(ws, 'docs: ideas and decisions');
+  }
+
+  if ((now.length > 0 && !project.ideas.merged) || project.feedback.ideas) {
+    if (now.length > 0 && !project.ideas.merged) {
+      // Each chosen idea opens decisions of its own; those are the owner's too.
+      if (!project.clarify.ideasDone && (await askNextRound(project, 'ideas', 'idea_questions', { ideas: ideaLines(now) }))) return;
+    }
+    const additions = now.length ? `The product owner chose to add these to this version. Write them into the specification as user stories with key examples, exactly like the rest:\n\n${ideaLines(now)}\n\nTheir decisions about them:\n\n${answersText(project, 'ideas') || '(no further decisions were needed)'}` : '';
+    clearOpenItems(ws);
+    const out = await runAgentForJson(project, { role: 'analyst', task: 'spec', outputFile: 'docs/examples.json', vars: { feedback: [additions, feedbackBlock(project.feedback.ideas)].filter(Boolean).join('\n\n'), answers: answersText(project, 'spec') || '(none were needed)', openPolicy: openPolicy(project, 'ideas') } }, ExamplesSchema);
+    requireFile(ws, 'docs/spec.md', 'analyst');
+    if (reopenForAssumptions(project, 'ideas', ['docs/spec.md'])) {
+      await commitAll(ws, 'docs: draft specification with chosen ideas');
+      return;
+    }
+    project.examples = out.examples;
+    writeExamplesDoc(ws, project.examples, 1);
+    project.ideas.merged = true;
+    await commitAll(ws, 'docs: specification with chosen ideas');
+  }
+
+  const later = project.ideas.items.filter((i) => i.decision === 'later').length;
+  finishStage(project, 'ideas', {
+    title: 'Specification',
+    summary: `This is the contract for the first version: ${project.examples.length} concrete examples of correct behaviour${now.length ? `, including the ${now.length} idea(s) you chose to build now` : ''}. Anything not listed will not be built.${later ? ` ${later} idea(s) are kept for a later version in the ideas inventory.` : ''} After you approve, the examples are frozen: agents cannot change them, and any request to do so comes back to you.${remainingNote(project, 'ideas', ['docs/spec.md'])}`,
+    artifacts: existing(ws, ['docs/spec-examples.md', 'docs/spec.md', 'docs/ideas.md']),
+  });
+}
 
 // ---------- verification of exact commits ----------
 
@@ -1382,6 +1478,10 @@ function writeDeliveryRecord(project: Project): void {
     '## Checks on the combined result',
     '',
     ...(project.integration ?? []).map((c) => `- \`${c.command}\`: ${c.ok ? 'passed' : 'FAILED'}${c.sha ? ` on commit \`${c.sha.slice(0, 8)}\`` : ''}, run on a clean copy`),
+    '',
+    '## Ideas',
+    '',
+    ...(project.ideas?.items.length ? project.ideas.items.map((i) => `- ${i.id} ${i.title}: ${i.decision === 'now' ? 'built in this version' : i.decision === 'later' ? 'kept for a later version' : 'not wanted'}`) : ['None suggested.']),
     '',
     '## Code improvements',
     '',

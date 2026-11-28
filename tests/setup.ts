@@ -7,3 +7,4 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codeharness-test-'));
 process.env.CODEHARNESS_HOME = path.join(root, 'home');
 process.env.CODEHARNESS_WORKSPACES = path.join(root, 'workspaces');
 process.env.CODEHARNESS_MOCK_DELAY_MS = '0';
+process.env.CODEHARNESS_MOCK_IDEAS = '0';

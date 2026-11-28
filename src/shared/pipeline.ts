@@ -21,6 +21,12 @@ export const STAGE_INFO: Record<StageId, StageInfo> = {
     role: 'analyst',
     plain: 'Three agents look at your brief from three angles (what the business needs, what could go wrong, what is feasible) and agree on concrete examples of correct behaviour. Once you approve, the examples are frozen.',
   },
+  ideas: {
+    id: 'ideas',
+    title: 'Ideas',
+    role: 'analyst',
+    plain: 'With the specification drafted, the analyst suggests further things the product could do. You sort each one: build it now, keep it for a later version, or drop it. Then you approve the final specification.',
+  },
   architecture: {
     id: 'architecture',
     title: 'Architect',
@@ -106,8 +112,8 @@ export const ROLE_INFO: Record<RoleId, { title: string; plain: string; group: st
 export type GateKind = Exclude<StageId, 'build' | 'done'> | 'ticket';
 
 const GATES: Record<Autonomy, ReadonlySet<GateKind>> = {
-  every_stage: new Set<GateKind>(['discover', 'spec', 'architecture', 'plan', 'ticket', 'improve', 'verify', 'security', 'document']),
-  key_decisions: new Set<GateKind>(['spec', 'architecture', 'improve', 'security']),
+  every_stage: new Set<GateKind>(['discover', 'ideas', 'architecture', 'plan', 'ticket', 'improve', 'verify', 'security', 'document']),
+  key_decisions: new Set<GateKind>(['ideas', 'architecture', 'improve', 'security']),
   autonomous: new Set<GateKind>(),
 };
 
@@ -117,13 +123,14 @@ export function gateRequired(autonomy: Autonomy, kind: GateKind): boolean {
 }
 
 export function nextStage(stage: StageId): StageId {
-  const order: StageId[] = ['discover', 'spec', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'];
+  const order: StageId[] = ['discover', 'spec', 'ideas', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'];
   const i = order.indexOf(stage);
   return order[Math.min(i + 1, order.length - 1)]!;
 }
 
 /** Stops that apply at every autonomy level. */
 export const HARD_STOPS: string[] = [
+  'Further ideas for the product: only you decide what is added, kept for later or dropped.',
   'An agent asks to change the approved specification or its acceptance tests.',
   'A ticket touches login, permissions, payments or personal data.',
   'A ticket changes a dependency file, or an agent asks to add a package or external service.',

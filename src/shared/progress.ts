@@ -53,11 +53,11 @@ export function exampleState(example: Example, tickets: Ticket[]): ExampleState 
 }
 
 export function computeProgress(project: Project): Progress {
-  const stageOrder = ['discover', 'spec', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'];
+  const stageOrder = ['discover', 'spec', 'ideas', 'architecture', 'plan', 'build', 'improve', 'verify', 'security', 'document', 'done'];
   const reached = stageOrder.indexOf(project.stage);
   const definitions = [
     { name: 'Product brief', stage: 'discover' },
-    { name: 'Specification', stage: 'spec' },
+    { name: 'Specification', stage: 'ideas' }, // approved at the end of the ideas step
     { name: 'Architecture', stage: 'architecture' },
     { name: 'Ticket plan', stage: 'plan' },
   ].map((d) => ({ name: d.name, done: reached > stageOrder.indexOf(d.stage) }));

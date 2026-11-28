@@ -26,6 +26,7 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 |---|---|---|
 | Discover | Product analyst | An interview in rounds: each round asks everything that can be asked given your answers so far, until nothing is left to assume. Then `docs/brief.md` (goal, users, constraints) and `docs/glossary.md` |
 | Specify | Analyst, QA engineer, architect | Three separate viewpoints (business need, what could go wrong, feasibility). Points they disagree on, or that can be read two ways, come to you as further rounds of questions. Then `docs/spec.md` and a set of key examples in Given / When / Then form |
+| Ideas | Product analyst | With the specification drafted, up to eight further things the product could do. You sort each one: implement now, a later version, or don't implement. Ideas chosen for now get their own rounds of questions and are written into the specification, which you then approve once. All three lists are kept in `docs/ideas.md` |
 | Architect | UX designer, architect | `docs/ux.md` (users, flows, states, wording, accessibility), then `docs/architecture.md`, decision records in `docs/adr/`, the dependency manifest and `.harness/checks.json` |
 | Plan | Planner | Tickets. Every example belongs to a ticket; every ticket lists the files it may change and which kind of developer builds it |
 | Build | QA engineer; backend, frontend and DevOps developers; reviewer | Per ticket: acceptance tests written first by the QA engineer, then implementation by the developer of the ticket's discipline, checks, review, merge |
@@ -58,10 +59,12 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 **Autonomy** is a per-project setting you can change at any time:
 
 - *Approve every stage*: you approve each stage and each ticket.
-- *Key decisions only*: you approve the specification, the architecture, which code improvements to make, and the security report.
+- *Key decisions only*: you approve the specification (after sorting the ideas), the architecture, which code improvements to make, and the security report.
 - *Mostly autonomous*: after the interview it runs to the end and stops only when blocked.
 
-**Six things always come to you, at every autonomy level:**
+**Seven things always come to you, at every autonomy level:**
+
+0. Further ideas for the product: only you decide what is added, kept for later or dropped.
 
 1. An agent asks to change the approved specification or its acceptance tests.
 2. A ticket touches login, permissions, payments or personal data (flagged by the planner, plus a keyword check).

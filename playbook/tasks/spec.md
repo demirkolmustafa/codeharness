@@ -19,7 +19,7 @@ Produce two files.
 **1. `docs/spec.md`**
 - User stories, numbered S1, S2, ...
 - Non-functional requirements with checkable targets.
-- Out of scope.
+- Out of scope. If `docs/ideas.md` exists, anything it lists for a later version is out of scope for this one; say so in one line and point to that file.
 - Unsettled points: {{openPolicy}}
 - Do not repeat the examples here; refer to them by id.
 
