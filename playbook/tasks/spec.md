@@ -20,7 +20,7 @@ Produce two files.
 - User stories, numbered S1, S2, ...
 - Non-functional requirements with checkable targets.
 - Out of scope.
-- Assumptions. There must be no open questions: every point needing a decision was put to the product owner. If you still had to choose something yourself, list it here with what you chose and why, so the product owner sees it when approving.
+- Unsettled points: {{openPolicy}}
 - Do not repeat the examples here; refer to them by id.
 
 **2. `{{outputFile}}`**: the key examples, as JSON, exactly in this shape:

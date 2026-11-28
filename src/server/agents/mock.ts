@@ -55,6 +55,8 @@ export const mockAdapter: AgentAdapter = {
         }));
         break;
       case 'brief':
+        // Scenario: the first draft of the brief rests on an assumption, which must come back as a question.
+        if (has('assume') && !exists('docs/brief.md')) write(cwd, '.harness/tmp/open.json', json({ questions: [{ id: 'q1', question: 'Should greetings be available in more than one language?', why: 'I would otherwise assume English only.', options: ['English only', 'Several languages'], recommended: 'English only' }] }));
         write(cwd, 'docs/brief.md', `# Product brief: ${ctx.projectName}\n\n**Idea.** ${ctx.idea}\n\n## Goal\nA demo greeting tool that proves the pipeline end to end.\n\n## Users\nThe product owner.\n\n## Success\nRunning the tool prints a greeting.\n`);
         write(cwd, 'docs/glossary.md', '# Glossary\n\n**Greeting**: the line of text the tool prints for a given name.\n');
         break;
@@ -68,6 +70,12 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, out, '# Feasibility view\n\nStraightforward. No external services needed.\n');
         break;
       case 'spec':
+        if (has('assume') && !exists('docs/spec.md')) {
+          // Scenario: the agent ignores its instructions and writes an assumption straight into the document.
+          write(cwd, 'docs/spec.md', '# Specification\n\n## User stories\n- **S1** As a user I can get a greeting for a name.\n\n## Assumptions\n- Names are treated as case-sensitive.\n- None\n\n## Out of scope\n- Translations.\n');
+          write(cwd, 'docs/examples.json', json({ examples }));
+          break;
+        }
         write(cwd, 'docs/spec.md', `# Specification\n\n## User stories\n- **S1** As a user I can get a greeting for a name.\n- **S2** As a user I can run it from the command line.\n\n## Key examples\nSee \`docs/spec-examples.md\` (E1 to E3).\n\n## Out of scope\n- Translations.\n`);
         write(cwd, 'docs/examples.json', json({ examples }));
         break;

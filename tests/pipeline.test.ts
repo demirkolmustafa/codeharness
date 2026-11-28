@@ -213,4 +213,56 @@ describe('pipeline with simulated agents', () => {
     expect(p.questions.filter((q) => q.stage === 'discover').every((q) => q.round === 1)).toBe(true);
     expect(p.questions.some((q) => q.stage === 'spec')).toBe(true); // the spec stage still asks its own
   });
+
+  it('turns assumptions found in a written brief or spec into further question rounds, then rewrites the document', async () => {
+    let p = await start('every_stage', '[demo:assume]');
+    // two ordinary discovery rounds
+    for (let i = 0; i < 2; i++) {
+      submitAnswers(p.id, Object.fromEntries(p.questions.filter((q) => q.answer === undefined).map((q) => [q.id, 'An answer'])));
+      await whenSettled(p.id);
+      p = reload(p.id);
+    }
+    // the brief was written, but it rested on an assumption: no approval yet, a question instead
+    expect(p.status).toBe('awaiting_answers');
+    expect(p.gate).toBeUndefined();
+    const fromBrief = p.questions.filter((q) => q.answer === undefined);
+    expect(fromBrief.map((q) => q.question)).toEqual(['Should greetings be available in more than one language?']);
+    expect(fromBrief[0]!.round).toBe(3);
+
+    submitAnswers(p.id, { [fromBrief[0]!.id]: 'English only' });
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.gate?.stage).toBe('discover'); // rewritten from the answer, now clean
+    expect(p.gate?.summary).not.toMatch(/still assumptions/);
+    expect(p.runs.filter((r) => r.task === 'brief').length).toBe(2);
+
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    submitAnswers(p.id, Object.fromEntries(p.questions.filter((q) => q.answer === undefined).map((q) => [q.id, 'An answer'])));
+    await whenSettled(p.id);
+    p = reload(p.id);
+    // the spec agent wrote an "Assumptions" section despite its instructions: caught from the document itself
+    expect(p.status).toBe('awaiting_answers');
+    const fromSpec = p.questions.filter((q) => q.answer === undefined);
+    expect(fromSpec).toHaveLength(1); // the "None" bullet is not a question
+    expect(fromSpec[0]!.question).toContain('Names are treated as case-sensitive.');
+    expect(fromSpec[0]!.stage).toBe('spec');
+
+    submitAnswers(p.id, { [fromSpec[0]!.id]: 'Yes, that is right' });
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.gate?.stage).toBe('spec');
+    expect(fs.readFileSync(path.join(p.workspace, 'docs/spec.md'), 'utf8')).not.toMatch(/Assumptions/);
+  });
+
+  it('keeps assumptions, clearly counted, only when the owner ends the questions', async () => {
+    let p = await start('every_stage', '[demo:assume]');
+    submitAnswers(p.id, Object.fromEntries(p.questions.map((q) => [q.id, 'An answer'])), true);
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.status).toBe('awaiting_approval');
+    expect(p.gate?.stage).toBe('discover');
+    expect(p.gate?.summary).toMatch(/1 point\(s\) are still assumptions.*you ended the questions/);
+  });
 });

@@ -15,7 +15,7 @@ Your goal is a shared understanding with nothing left silently assumed. Think of
 - what the first version must and must not include, and what happens in the main situations a user will be in;
 - constraints: sensitive or personal data, money that may be spent on paid services, platforms it must run on, anything that must never happen.
 
-In this round, ask **every question that can be answered now**: the ones whose answer does not depend on another question that is still open. A question that depends on an answer you have not heard yet belongs to a later round. Do not repeat anything already answered; do follow up where an answer was vague, contradicts another answer, or opens a new decision.
+In this round, ask **every question that can be answered now**: the ones whose answer does not depend on another question that is still open. A question that depends on an answer you have not heard yet belongs to a later round. Some earlier questions may be points the analyst had assumed while drafting the brief, which the product owner has now confirmed or corrected; treat those answers like any other. Do not repeat anything already answered; do follow up where an answer was vague, contradicts another answer, or opens a new decision.
 
 Rules:
 - Ask only for decisions and preferences. The product owner is not technical: never ask them to choose technology, and never ask for a fact you could work out yourself.

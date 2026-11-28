@@ -167,7 +167,7 @@ export interface Project {
   error?: string;
   questions: Question[];
   /** Progress of the interviews. An interview ends when the agent has nothing left to ask, or you say so. */
-  clarify: { discoverDone?: boolean; specDraftsDone?: boolean; specDone?: boolean };
+  clarify: { discoverDone?: boolean; specDraftsDone?: boolean; specDone?: boolean; discoverStopped?: boolean; specStopped?: boolean };
   feedback: Partial<Record<StageId, string>>;
   examples: Example[];
   /** Set when the specification is approved. Later changes need the product owner. */

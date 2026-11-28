@@ -32,7 +32,7 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 | Secure | Security auditor | Secret scan, dependency audit, `docs/security-report.md` |
 | Done | (generated) | `docs/delivery-record.md`: each example traced to its ticket, checks and review |
 
-**Questions instead of interpretation.** Agents are told never to settle an ambiguity themselves. An interview ends when the analyst returns no more questions, when you press *Send answers and stop asking*, or at the round limit in settings (default 6). Anything still unsettled then is written down as a labelled assumption for you to review.
+**Questions instead of interpretation.** Agents are told never to settle an ambiguity themselves. If a written brief or specification still rests on an assumption, the harness does not show it for approval: the assumption comes back to you as a question, the interview resumes, and the document is rewritten from your answers. This is checked two ways: the agent hands unsettled points back as questions, and the harness also reads the document for anything under a heading such as "Assumptions" or "Open questions", so it does not depend on the agent following instructions. Assumptions remain in a document only if you press *Send answers and stop asking* or the round limit in settings (default 6) is reached, and the approval screen then says how many remain.
 
 **The examples are the contract.** When the specification is approved it is frozen and versioned. Acceptance tests are written from the examples by a different agent than the one that writes the code, before the code exists. Neither can be edited by the developer agent.
 

@@ -257,7 +257,11 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
   if (project.status !== 'awaiting_answers') throw new Error('This project is not waiting for answers.');
   for (const q of project.questions) if (q.answer === undefined) q.answer = (answers[q.id] ?? '').trim() || '(no answer given; decide sensibly and state the assumption)';
   // The product owner may end the interview; the agent then states what it assumed instead of asking.
-  if (finish) project.clarify[project.stage === 'spec' ? 'specDone' : 'discoverDone'] = true;
+  if (finish) {
+    const spec = project.stage === 'spec';
+    project.clarify[spec ? 'specDone' : 'discoverDone'] = true;
+    project.clarify[spec ? 'specStopped' : 'discoverStopped'] = true;
+  }
   project.status = 'idle';
   persist(project);
   kick(id);
@@ -302,10 +306,16 @@ async function step(project: Project): Promise<void> {
       if (!project.clarify.discoverDone && !project.feedback.discover) {
         if (await askNextRound(project, 'discover', 'questions')) return;
       }
-      await runAgent(project, { role: 'analyst', task: 'brief', vars: { answers: answersText(project, 'discover'), feedback: feedbackBlock(project.feedback.discover) } });
+      clearOpenItems(ws);
+      await runAgent(project, { role: 'analyst', task: 'brief', vars: { answers: answersText(project, 'discover'), feedback: feedbackBlock(project.feedback.discover), openPolicy: openPolicy(project, 'discover') } });
       requireFile(ws, 'docs/brief.md', 'analyst');
+      // Anything the analyst had to assume while writing goes back to the owner as another round.
+      if (reopenForAssumptions(project, 'discover', ['docs/brief.md'])) {
+        await commitAll(ws, 'docs: draft product brief'); // keep the draft so the next round builds on it
+        return;
+      }
       await commitAll(ws, 'docs: product brief');
-      finishStage(project, 'discover', { title: 'Product brief', summary: 'The analyst turned your idea and answers into a one-page brief. Check that it describes what you want.', artifacts: existing(ws, ['docs/brief.md', 'docs/glossary.md']) });
+      finishStage(project, 'discover', { title: 'Product brief', summary: `The analyst turned your idea and answers into a one-page brief. Check that it describes what you want.${remainingNote(project, 'discover', ['docs/brief.md'])}`, artifacts: existing(ws, ['docs/brief.md', 'docs/glossary.md']) });
       return;
     }
     case 'spec': {
@@ -323,12 +333,17 @@ async function step(project: Project): Promise<void> {
         // Where the viewpoints disagree or the text can be read two ways, the choice is the owner's, not the analyst's.
         if (!project.clarify.specDone && (await askNextRound(project, 'spec', 'spec_questions'))) return;
       }
-      const out = await runAgentForJson(project, { role: 'analyst', task: 'spec', outputFile: 'docs/examples.json', vars: { feedback: feedbackBlock(project.feedback.spec), answers: answersText(project, 'spec') || '(none were needed)' } }, ExamplesSchema);
+      clearOpenItems(ws);
+      const out = await runAgentForJson(project, { role: 'analyst', task: 'spec', outputFile: 'docs/examples.json', vars: { feedback: feedbackBlock(project.feedback.spec), answers: answersText(project, 'spec') || '(none were needed)', openPolicy: openPolicy(project, 'spec') } }, ExamplesSchema);
       requireFile(ws, 'docs/spec.md', 'analyst');
+      if (reopenForAssumptions(project, 'spec', ['docs/spec.md'])) {
+        await commitAll(ws, 'docs: draft specification');
+        return;
+      }
       project.examples = out.examples;
       writeExamplesDoc(ws, project.examples, 1);
       await commitAll(ws, 'docs: specification and key examples');
-      finishStage(project, 'spec', { title: 'Specification', summary: `This is the contract for the first version: ${project.examples.length} concrete examples of correct behaviour. Anything not listed will not be built. After you approve, the examples are frozen: agents cannot change them, and any request to do so comes back to you.`, artifacts: ['docs/spec-examples.md', 'docs/spec.md'] });
+      finishStage(project, 'spec', { title: 'Specification', summary: `This is the contract for the first version: ${project.examples.length} concrete examples of correct behaviour. Anything not listed will not be built. After you approve, the examples are frozen: agents cannot change them, and any request to do so comes back to you.${remainingNote(project, 'spec', ['docs/spec.md'])}`, artifacts: ['docs/spec-examples.md', 'docs/spec.md'] });
       return;
     }
     case 'architecture': {
@@ -426,6 +441,82 @@ const ESCALATION_TITLE: Record<Escalation['kind'], string> = {
   new_service: 'wants to use an external service',
   blocked: 'needs a decision',
 };
+
+// ---------- assumptions are questions that have not been asked yet ----------
+
+const OPEN_FILE = '.harness/tmp/open.json';
+type Stage = 'discover' | 'spec';
+const stopped = (project: Project, stage: Stage) => Boolean(stage === 'spec' ? project.clarify.specStopped : project.clarify.discoverStopped);
+const lastRound = (project: Project, stage: Stage) => Math.max(0, ...project.questions.filter((q) => q.stage === stage).map((q) => q.round));
+const mayAskMore = (project: Project, stage: Stage) => !stopped(project, stage) && lastRound(project, stage) < getSettings().maxQuestionRounds;
+
+function clearOpenItems(ws: string): void {
+  fs.rmSync(path.join(ws, OPEN_FILE), { force: true });
+}
+
+/** Tells the writing agent what to do with anything it cannot settle from the answers. */
+function openPolicy(project: Project, stage: Stage): string {
+  return mayAskMore(project, stage)
+    ? `Do not write assumptions or open questions into the document, and do not decide unsettled points yourself. For every point you would otherwise have to assume, add a question to \`${OPEN_FILE}\`, in this shape, with the assumption you would have made as the recommended answer:\n\n\`\`\`json\n{"questions":[{"id":"q1","question":"...","why":"...","options":["...","..."],"recommended":"..."}]}\n\`\`\`\n\nThe product owner will answer and you will be asked to write the document again. If nothing is unsettled, write \`{"questions":[]}\`.`
+    : 'The product owner has ended the questions. For every point that is still unsettled, choose the most cautious reasonable reading and list it under a heading "Assumptions", marked as yours and not the product owner\'s.';
+}
+
+/**
+ * What the agent left unsettled: the questions it handed back, plus anything
+ * it wrote under an "Assumptions" or "Open questions" heading anyway. The
+ * second part does not depend on the agent following its instructions.
+ */
+function openItems(ws: string, docs: string[]): z.infer<typeof QuestionsSchema>['questions'] {
+  let listed: z.infer<typeof QuestionsSchema>['questions'] = [];
+  try {
+    const parsed = QuestionsSchema.safeParse(JSON.parse(fs.readFileSync(path.join(ws, OPEN_FILE), 'utf8')));
+    if (parsed.success) listed = parsed.data.questions;
+  } catch {
+    /* no file: nothing was handed back */
+  }
+  const written: string[] = [];
+  for (const rel of docs) {
+    if (!fs.existsSync(path.join(ws, rel))) continue;
+    let inSection = false;
+    for (const line of fs.readFileSync(path.join(ws, rel), 'utf8').split('\n')) {
+      const heading = /^\s{0,3}(#{1,6}\s+|\*\*)(.+?)(\*\*)?:?\s*$/.exec(line);
+      if (heading) {
+        inSection = /assumption|open question|unknown|to be (decided|confirmed)|tbd/i.test(heading[2]!);
+        continue;
+      }
+      const item = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line);
+      if (inSection && item && !/^\W*(none|n\/a|nothing|no open questions|no assumptions)\b/i.test(item[1]!)) written.push(item[1]!.replace(/\*\*/g, '').trim());
+    }
+  }
+  const fromDoc = written.slice(0, 12).map((text, i) => ({
+    id: `d${i}`,
+    question: `The analyst wrote this down without asking you: "${text.slice(0, 400)}" Is that what you want?`,
+    why: 'It was recorded as an assumption or open question. It should be your decision.',
+    options: ['Yes, that is right', 'No (I will explain below)'],
+    recommended: 'Yes, that is right',
+  }));
+  return [...listed, ...fromDoc].slice(0, 12);
+}
+
+/** If the written document still rests on assumptions, turn them into the next round. Returns true if it did. */
+function reopenForAssumptions(project: Project, stage: Stage, docs: string[]): boolean {
+  if (!mayAskMore(project, stage)) return false;
+  const items = openItems(project.workspace, docs);
+  if (items.length === 0) return false;
+  const round = lastRound(project, stage) + 1;
+  let n = project.questions.length;
+  project.questions.push(...items.map((q) => ({ ...q, id: `q${++n}`, round, stage })));
+  // The answers may open further decisions, so the interview itself resumes before the document is rewritten.
+  project.clarify[stage === 'spec' ? 'specDone' : 'discoverDone'] = false;
+  project.status = 'awaiting_answers';
+  return true;
+}
+
+function remainingNote(project: Project, stage: Stage, docs: string[]): string {
+  const n = openItems(project.workspace, docs).length;
+  if (n === 0) return '';
+  return `\n\n**${n} point(s) are still assumptions**, because ${stopped(project, stage) ? 'you ended the questions' : 'the limit on question rounds was reached'}. They are listed in the document; use "Request changes" to settle any of them.`;
+}
 
 const answersText = (project: Project, stage: 'discover' | 'spec') =>
   project.questions.filter((q) => q.stage === stage).map((q) => `- (round ${q.round}) **${q.question}**\n  ${q.answer ?? ''}`).join('\n');

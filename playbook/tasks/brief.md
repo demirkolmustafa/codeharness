@@ -17,8 +17,9 @@ Write `docs/brief.md` (one page):
 - **First version**: the three to five capabilities it must have, each tied to the goal.
 - **Not in the first version.**
 - **Constraints**: data sensitivity, spending limits, platforms, things that must never happen.
-- **Assumptions.** The interview is over, so do not leave questions for the product owner here. Where something was not settled, choose the most cautious reasonable reading and state it as an assumption, marked clearly as yours and not the product owner's, so they can overrule it when they review this brief.
+
+**Unsettled points.** {{openPolicy}}
 
 Write `docs/glossary.md`: the key terms of this product, one line each. Everyone on the team will use exactly these names.
 
-Change only those two files.
+Change only those two files (and the questions file, if you are told to use one above).
