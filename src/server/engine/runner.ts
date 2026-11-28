@@ -31,6 +31,7 @@ function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
     case 'spec_business':
     case 'spec_risk':
     case 'spec_feasibility':
+    case 'spec_questions':
       return { allow: [] };
     case 'brief':
       return { allow: ['docs/brief.md', 'docs/glossary.md'] };
@@ -58,6 +59,8 @@ export interface AgentJob {
   ticket?: Ticket;
   /** Workspace-relative file the agent must write its structured result to. */
   outputFile?: string;
+  /** Interview round number, for question tasks. */
+  round?: number;
   /** Extra text added to the end of the instructions (used when retrying). */
   appendix?: string;
 }
@@ -129,7 +132,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
       timeoutMs: settings.runTimeoutMinutes * 60_000,
       env: profile?.env ?? {},
       onOutput: log,
-      ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, outputFile: job.outputFile },
+      ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, outputFile: job.outputFile, round: job.round },
     });
     run.usage = result.usage;
     recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);

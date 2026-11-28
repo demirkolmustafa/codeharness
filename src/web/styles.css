@@ -129,3 +129,6 @@ textarea { resize: vertical; }
 .banner ul { margin: .3rem 0 0; padding-left: 1.2rem; }
 .ticket-detail code { margin-right: .3rem; }
 @media (max-width: 760px) { .role, .profile, .assign, .row.three { grid-template-columns: 1fr; } }
+
+.row.four { grid-template-columns: repeat(4, 1fr); align-items: end; }
+@media (max-width: 760px) { .row.four { grid-template-columns: 1fr; } }

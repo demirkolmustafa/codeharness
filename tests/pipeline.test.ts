@@ -15,11 +15,15 @@ async function start(autonomy: Autonomy, flags = ''): Promise<Project> {
   return reload(p.id);
 }
 
+/** Answer every round of questions, at both stages, until the team stops asking. */
 async function answer(id: string): Promise<Project> {
-  const p = reload(id);
-  submitAnswers(id, Object.fromEntries(p.questions.map((q) => [q.id, 'An answer'])));
-  await whenSettled(id);
-  return reload(id);
+  let p = reload(id);
+  while (p.status === 'awaiting_answers') {
+    submitAnswers(id, Object.fromEntries(p.questions.filter((q) => q.answer === undefined).map((q) => [q.id, 'An answer'])));
+    await whenSettled(id);
+    p = reload(id);
+  }
+  return p;
 }
 
 const git = (ws: string, ...args: string[]) => execFileSync('git', args, { cwd: ws, encoding: 'utf8' });
@@ -90,7 +94,7 @@ describe('pipeline with simulated agents', () => {
       }
       await decideGate(p.id, 'approve', '');
       await whenSettled(p.id);
-      p = reload(p.id);
+      p = await answer(p.id); // the specification stage asks its own questions after the brief is approved
     }
     expect(seen).toEqual(['discover', 'spec', 'architecture', 'plan', 'T1', 'T2', 'security']);
     expect(p.status).toBe('done');
@@ -101,7 +105,8 @@ describe('pipeline with simulated agents', () => {
     p = await answer(p.id);
     expect(p.status).toBe('done');
     const tasks = p.runs.map((r) => `${r.role}:${r.task}`);
-    expect(tasks.slice(2, 6)).toEqual(['analyst:spec_business', 'tester:spec_risk', 'architect:spec_feasibility', 'analyst:spec']);
+    const first = tasks.indexOf('analyst:spec_business');
+    expect(tasks.slice(first, first + 6)).toEqual(['analyst:spec_business', 'tester:spec_risk', 'architect:spec_feasibility', 'analyst:spec_questions', 'analyst:spec_questions', 'analyst:spec']);
     expect(p.spec?.version).toBe(1);
     expect(p.examples.map((e) => e.id)).toEqual(['E1', 'E2', 'E3']);
     // the tester writes acceptance tests before the developer starts each ticket
@@ -168,5 +173,44 @@ describe('pipeline with simulated agents', () => {
     p = reload(p.id);
     expect(p.security?.verdict).toBe('pass');
     expect(p.status).toBe('done');
+  });
+
+  it('interviews in rounds until nothing is left to ask, at discovery and again at the specification', async () => {
+    let p = await start('autonomous');
+    expect(p.questions.map((q) => `${q.stage}${q.round}`)).toEqual(['discover1', 'discover1', 'discover1']);
+
+    submitAnswers(p.id, Object.fromEntries(p.questions.map((q) => [q.id, 'First answer'])));
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.status).toBe('awaiting_answers'); // a follow-up round, not a brief with open questions
+    const followUp = p.questions.filter((q) => q.answer === undefined);
+    expect(followUp.map((q) => `${q.stage}${q.round}`)).toEqual(['discover2']);
+    expect(new Set(p.questions.map((q) => q.id)).size).toBe(p.questions.length); // ids stay unique across rounds
+
+    submitAnswers(p.id, { [followUp[0]!.id]: 'Casual' });
+    await whenSettled(p.id);
+    p = reload(p.id);
+    // discovery ended because the analyst returned no more questions; the spec stage then asks its own
+    expect(p.clarify.discoverDone).toBe(true);
+    expect(p.status).toBe('awaiting_answers');
+    const specQs = p.questions.filter((q) => q.answer === undefined);
+    expect(specQs.map((q) => `${q.stage}${q.round}`)).toEqual(['spec1']);
+    expect(p.runs.filter((r) => r.task === 'spec_business').length).toBe(1);
+
+    submitAnswers(p.id, { [specQs[0]!.id]: 'Reject it with an error' });
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.status).toBe('done');
+    expect(p.runs.filter((r) => r.task === 'spec_business').length).toBe(1); // drafts are not redone after answering
+  });
+
+  it('lets the product owner end the interview early', async () => {
+    let p = await start('autonomous');
+    submitAnswers(p.id, Object.fromEntries(p.questions.map((q) => [q.id, 'Answer'])), true);
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.clarify.discoverDone).toBe(true);
+    expect(p.questions.filter((q) => q.stage === 'discover').every((q) => q.round === 1)).toBe(true);
+    expect(p.questions.some((q) => q.stage === 'spec')).toBe(true); // the spec stage still asks its own
   });
 });

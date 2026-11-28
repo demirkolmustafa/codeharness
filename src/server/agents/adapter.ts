@@ -12,7 +12,7 @@ export interface AgentRunRequest {
   env: Record<string, string>;
   onOutput: (chunk: string) => void;
   /** Structured context. Real agents read the prompt file; the mock agent uses this. */
-  ctx: { projectName: string; idea: string; ticket?: Ticket; outputFile?: string };
+  ctx: { projectName: string; idea: string; ticket?: Ticket; outputFile?: string; round?: number };
 }
 
 export interface LimitInfo {

@@ -136,7 +136,7 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
 
       <section className="card">
         <h3>Limits</h3>
-        <div className="row three">
+        <div className="row four">
           <label className="field">
             <span>Fix attempts per ticket before asking you</span>
             <input type="number" min={1} max={10} value={settings.maxFixAttempts} onChange={(e) => edit((d) => { d.maxFixAttempts = Number(e.target.value); })} />
@@ -144,6 +144,10 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           <label className="field">
             <span>Minutes before a single agent run is stopped</span>
             <input type="number" min={1} max={240} value={settings.runTimeoutMinutes} onChange={(e) => edit((d) => { d.runTimeoutMinutes = Number(e.target.value); })} />
+          </label>
+          <label className="field">
+            <span>Most interview rounds per stage</span>
+            <input type="number" min={1} max={20} value={settings.maxQuestionRounds} onChange={(e) => edit((d) => { d.maxQuestionRounds = Number(e.target.value); })} />
           </label>
           <label className="field">
             <span>Minutes to rest an account after a limit, if the tool gives no reset time</span>

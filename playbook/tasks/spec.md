@@ -6,6 +6,12 @@ Read `docs/brief.md` and `docs/glossary.md`. If they exist, also read the three 
 - `.harness/tmp/spec-risk.md` (what could go wrong)
 - `.harness/tmp/spec-feasibility.md` (what is feasible)
 
+The product owner's decisions on the points the viewpoints left open:
+
+{{answers}}
+
+These decisions are final; follow them exactly.
+
 {{feedback}}
 
 Produce two files.
@@ -14,7 +20,7 @@ Produce two files.
 - User stories, numbered S1, S2, ...
 - Non-functional requirements with checkable targets.
 - Out of scope.
-- Open questions and assumptions. Where the viewpoints disagreed and you had to choose, say what you chose and why, so the product owner can overrule it.
+- Assumptions. There must be no open questions: every point needing a decision was put to the product owner. If you still had to choose something yourself, list it here with what you chose and why, so the product owner sees it when approving.
 - Do not repeat the examples here; refer to them by id.
 
 **2. `{{outputFile}}`**: the key examples, as JSON, exactly in this shape:

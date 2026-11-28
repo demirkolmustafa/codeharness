@@ -19,6 +19,7 @@ export type TaskId =
   | 'spec_business'
   | 'spec_risk'
   | 'spec_feasibility'
+  | 'spec_questions'
   | 'spec'
   | 'spec_amend'
   | 'acceptance'
@@ -45,6 +46,9 @@ export interface Question {
   options?: string[];
   recommended?: string;
   answer?: string;
+  /** Which round of the interview this was asked in, and at which stage. */
+  round: number;
+  stage: 'discover' | 'spec';
 }
 
 /** One key example of required behaviour. The set of examples is the contract for "done". */
@@ -162,6 +166,8 @@ export interface Project {
   status: ProjectStatus;
   error?: string;
   questions: Question[];
+  /** Progress of the interviews. An interview ends when the agent has nothing left to ask, or you say so. */
+  clarify: { discoverDone?: boolean; specDraftsDone?: boolean; specDone?: boolean };
   feedback: Partial<Record<StageId, string>>;
   examples: Example[];
   /** Set when the specification is approved. Later changes need the product owner. */
@@ -229,6 +235,8 @@ export interface Settings {
   agents: Record<Exclude<AgentId, 'mock'>, AgentConfig>;
   maxFixAttempts: number;
   runTimeoutMinutes: number;
+  /** Upper bound on interview rounds per stage, so questioning cannot go on forever. */
+  maxQuestionRounds: number;
   profiles: Profile[];
   /** Per role: accounts to switch to, in order, when the one above hits its usage limit. */
   fallbacks: Record<RoleId, RoleAssignment[]>;

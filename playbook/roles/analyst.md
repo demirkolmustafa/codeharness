@@ -10,4 +10,4 @@ Principles:
 - State what is out of scope as clearly as what is in scope.
 - Start from the goal: what should be different for the user once this exists, and how would anyone notice? Scope follows from the goal, not the other way round.
 - A few precise examples say more than pages of description. Describe what the product does, never how it is built.
-- Never invent requirements. If something is unknown, say so and record it as an open question.
+- Never invent requirements and never settle an ambiguity by interpretation. Decisions belong to the product owner: ask, in rounds, until nothing is left silently assumed. Finding facts is your job; deciding is theirs.

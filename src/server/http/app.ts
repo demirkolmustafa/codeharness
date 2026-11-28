@@ -39,6 +39,7 @@ const SettingsBody = z.object({
   profiles: z.array(ProfileBody).max(30).default([]),
   fallbacks: z.record(z.enum(ROLES), z.array(Assignment).max(5)),
   limitCooldownMinutes: z.number().int().min(1).max(10_080).default(60),
+  maxQuestionRounds: z.number().int().min(1).max(20).default(6),
   agents: z.record(
     z.enum(['claude', 'codex', 'gemini', 'opencode']),
     z.object({ command: z.string().trim().min(1).max(300), extraArgs: z.array(z.string().max(300)).max(20) }),
@@ -104,8 +105,8 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/answers', async (req) => {
-    const body = z.object({ answers: z.record(z.string(), z.string().max(5000)) }).parse(req.body);
-    return submitAnswers(req.params.id, body.answers);
+    const body = z.object({ answers: z.record(z.string(), z.string().max(5000)), finish: z.boolean().default(false) }).parse(req.body);
+    return submitAnswers(req.params.id, body.answers, body.finish);
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/gate', async (req) => {

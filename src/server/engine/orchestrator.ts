@@ -24,8 +24,7 @@ const QuestionsSchema = z.object({
         recommended: z.string().optional(),
       }),
     )
-    .min(1)
-    .max(10),
+    .max(12),
 });
 
 const ExamplesSchema = z.object({
@@ -127,6 +126,7 @@ export async function createProject(input: { name: string; idea: string; autonom
     stage: 'discover',
     status: 'idle',
     questions: [],
+    clarify: {},
     feedback: {},
     examples: [],
     tickets: [],
@@ -252,10 +252,12 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
   return project;
 }
 
-export function submitAnswers(id: string, answers: Record<string, string>): Project {
+export function submitAnswers(id: string, answers: Record<string, string>, finish = false): Project {
   const project = mustLoad(id);
   if (project.status !== 'awaiting_answers') throw new Error('This project is not waiting for answers.');
-  for (const q of project.questions) q.answer = (answers[q.id] ?? '').trim() || '(no answer given)';
+  for (const q of project.questions) if (q.answer === undefined) q.answer = (answers[q.id] ?? '').trim() || '(no answer given; decide sensibly and state the assumption)';
+  // The product owner may end the interview; the agent then states what it assumed instead of asking.
+  if (finish) project.clarify[project.stage === 'spec' ? 'specDone' : 'discoverDone'] = true;
   project.status = 'idle';
   persist(project);
   kick(id);
@@ -297,14 +299,10 @@ async function step(project: Project): Promise<void> {
   switch (project.stage) {
     case 'discover': {
       await checkoutMain(ws);
-      if (project.questions.length === 0) {
-        const out = await runAgentForJson(project, { role: 'analyst', task: 'questions', outputFile: '.harness/tmp/questions.json' }, QuestionsSchema);
-        project.questions = out.questions;
-        project.status = 'awaiting_answers';
-        return;
+      if (!project.clarify.discoverDone && !project.feedback.discover) {
+        if (await askNextRound(project, 'discover', 'questions')) return;
       }
-      const answers = project.questions.map((q) => `- **${q.question}**\n  ${q.answer ?? ''}`).join('\n');
-      await runAgent(project, { role: 'analyst', task: 'brief', vars: { answers, feedback: feedbackBlock(project.feedback.discover) } });
+      await runAgent(project, { role: 'analyst', task: 'brief', vars: { answers: answersText(project, 'discover'), feedback: feedbackBlock(project.feedback.discover) } });
       requireFile(ws, 'docs/brief.md', 'analyst');
       await commitAll(ws, 'docs: product brief');
       finishStage(project, 'discover', { title: 'Product brief', summary: 'The analyst turned your idea and answers into a one-page brief. Check that it describes what you want.', artifacts: existing(ws, ['docs/brief.md', 'docs/glossary.md']) });
@@ -313,13 +311,19 @@ async function step(project: Project): Promise<void> {
     case 'spec': {
       await checkoutMain(ws);
       if (!project.feedback.spec) {
-        // Three viewpoints, written separately, so one agent's blind spots are not the specification's.
-        await runAgent(project, { role: 'analyst', task: 'spec_business', outputFile: '.harness/tmp/spec-business.md' });
-        requireFile(ws, '.harness/tmp/spec-business.md', 'analyst');
-        await runAgent(project, { role: 'tester', task: 'spec_risk', outputFile: '.harness/tmp/spec-risk.md' });
-        await runAgent(project, { role: 'architect', task: 'spec_feasibility', outputFile: '.harness/tmp/spec-feasibility.md' });
+        if (!project.clarify.specDraftsDone) {
+          // Three viewpoints, written separately, so one agent's blind spots are not the specification's.
+          await runAgent(project, { role: 'analyst', task: 'spec_business', outputFile: '.harness/tmp/spec-business.md' });
+          requireFile(ws, '.harness/tmp/spec-business.md', 'analyst');
+          await runAgent(project, { role: 'tester', task: 'spec_risk', outputFile: '.harness/tmp/spec-risk.md' });
+          await runAgent(project, { role: 'architect', task: 'spec_feasibility', outputFile: '.harness/tmp/spec-feasibility.md' });
+          project.clarify.specDraftsDone = true;
+          persist(project);
+        }
+        // Where the viewpoints disagree or the text can be read two ways, the choice is the owner's, not the analyst's.
+        if (!project.clarify.specDone && (await askNextRound(project, 'spec', 'spec_questions'))) return;
       }
-      const out = await runAgentForJson(project, { role: 'analyst', task: 'spec', outputFile: 'docs/examples.json', vars: { feedback: feedbackBlock(project.feedback.spec) } }, ExamplesSchema);
+      const out = await runAgentForJson(project, { role: 'analyst', task: 'spec', outputFile: 'docs/examples.json', vars: { feedback: feedbackBlock(project.feedback.spec), answers: answersText(project, 'spec') || '(none were needed)' } }, ExamplesSchema);
       requireFile(ws, 'docs/spec.md', 'analyst');
       project.examples = out.examples;
       writeExamplesDoc(ws, project.examples, 1);
@@ -422,6 +426,33 @@ const ESCALATION_TITLE: Record<Escalation['kind'], string> = {
   new_service: 'wants to use an external service',
   blocked: 'needs a decision',
 };
+
+const answersText = (project: Project, stage: 'discover' | 'spec') =>
+  project.questions.filter((q) => q.stage === stage).map((q) => `- (round ${q.round}) **${q.question}**\n  ${q.answer ?? ''}`).join('\n');
+
+/**
+ * One round of the interview: ask everything that can be asked now, given all
+ * answers so far. Returns true if the product owner has new questions to answer.
+ * The interview ends when the agent has nothing left to ask, the owner ends it,
+ * or the round limit is reached.
+ */
+async function askNextRound(project: Project, stage: 'discover' | 'spec', task: 'questions' | 'spec_questions'): Promise<boolean> {
+  const done = () => {
+    project.clarify[stage === 'spec' ? 'specDone' : 'discoverDone'] = true;
+    persist(project);
+    return false;
+  };
+  const asked = project.questions.filter((q) => q.stage === stage);
+  const round = Math.max(0, ...asked.map((q) => q.round)) + 1;
+  if (round > getSettings().maxQuestionRounds) return done();
+  const out = await runAgentForJson(project, { role: 'analyst', task, round, outputFile: '.harness/tmp/questions.json', vars: { answers: answersText(project, stage) || '(nothing has been asked yet)', round: String(round) } }, QuestionsSchema);
+  if (out.questions.length === 0) return done();
+  let n = project.questions.length;
+  // Ids are assigned here so they stay unique across rounds whatever the agent writes.
+  project.questions.push(...out.questions.map((q) => ({ ...q, id: `q${++n}`, round, stage })));
+  project.status = 'awaiting_answers';
+  return true;
+}
 
 const ticketVars = (t: Ticket, examples: Example[]) => ({
   ticketId: t.id,

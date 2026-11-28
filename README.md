@@ -24,13 +24,15 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 
 | Stage | Roles | Output |
 |---|---|---|
-| Discover | Product analyst | Interview questions for you, then `docs/brief.md` (goal, users, constraints) and `docs/glossary.md` |
-| Specify | Analyst, tester, architect | Three separate viewpoints (business need, what could go wrong, feasibility) merged into `docs/spec.md` and a set of key examples in Given / When / Then form |
+| Discover | Product analyst | An interview in rounds: each round asks everything that can be asked given your answers so far, until nothing is left to assume. Then `docs/brief.md` (goal, users, constraints) and `docs/glossary.md` |
+| Specify | Analyst, tester, architect | Three separate viewpoints (business need, what could go wrong, feasibility). Points they disagree on, or that can be read two ways, come to you as further rounds of questions. Then `docs/spec.md` and a set of key examples in Given / When / Then form |
 | Architect | Architect | `docs/architecture.md`, decision records in `docs/adr/`, the dependency manifest and `.harness/checks.json` |
 | Plan | Planner | Tickets. Every example belongs to a ticket, and every ticket lists the files it may change |
 | Build | Tester, developer, reviewer | Per ticket: acceptance tests written first by the tester, then implementation, checks, review, merge |
 | Secure | Security auditor | Secret scan, dependency audit, `docs/security-report.md` |
 | Done | (generated) | `docs/delivery-record.md`: each example traced to its ticket, checks and review |
+
+**Questions instead of interpretation.** Agents are told never to settle an ambiguity themselves. An interview ends when the analyst returns no more questions, when you press *Send answers and stop asking*, or at the round limit in settings (default 6). Anything still unsettled then is written down as a labelled assumption for you to review.
 
 **The examples are the contract.** When the specification is approved it is frozen and versioned. Acceptance tests are written from the examples by a different agent than the one that writes the code, before the code exists. Neither can be edited by the developer agent.
 

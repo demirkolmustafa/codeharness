@@ -49,7 +49,7 @@ export function ProjectView({ id }: { id: string }) {
           <span className="muted">{STAGE_INFO[project.stage].plain}</span>
         </div>
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
-        {project.status === 'awaiting_answers' && <Interview project={project} onSubmit={(answers) => act(() => api.answers(id, answers))} />}
+        {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
         {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.length}`} project={project} onDecide={(d, f) => act(() => api.gate(id, d, f))} />}
         {project.status === 'failed' && (
           <div>
@@ -112,14 +112,31 @@ function Working({ project }: { project: Project }) {
   );
 }
 
-function Interview({ project, onSubmit }: { project: Project; onSubmit: (answers: Record<string, string>) => void }) {
-  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(project.questions.map((q) => [q.id, q.recommended ?? ''])));
+function Interview({ project, onSubmit }: { project: Project; onSubmit: (answers: Record<string, string>, finish: boolean) => void }) {
+  const pending = project.questions.filter((q) => q.answer === undefined);
+  const earlier = project.questions.filter((q) => q.answer !== undefined);
+  const round = pending[0]?.round ?? 1;
+  const atSpec = pending[0]?.stage === 'spec';
+  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(pending.map((q) => [q.id, q.recommended ?? ''])));
   const set = (qid: string, value: string) => setAnswers((a) => ({ ...a, [qid]: value }));
   return (
-    <form onSubmit={(e) => { e.preventDefault(); onSubmit(answers); }}>
-      <h3>The analyst has a few questions</h3>
-      <p className="muted">Answer in your own words. The suggested answer is pre-filled where the analyst had a recommendation; change it freely.</p>
-      {project.questions.map((q, i) => (
+    <form onSubmit={(e) => { e.preventDefault(); onSubmit(answers, false); }}>
+      <h3>{atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'} <span className="pill off">round {round}</span></h3>
+      <p className="muted">
+        {atSpec
+          ? 'Three agents looked at your brief from different angles and found points that could be read more than one way. These are your decisions, not theirs.'
+          : round === 1
+            ? 'Answer in your own words. The suggested answer is pre-filled where the analyst had a recommendation; change it freely.'
+            : 'These follow from your earlier answers.'}{' '}
+        The questions continue in rounds until nothing is left to assume.
+      </p>
+      {earlier.length > 0 && (
+        <details className="artifact">
+          <summary>Your {earlier.length} earlier answers</summary>
+          <div className="doc"><ul>{earlier.map((q) => <li key={q.id}><strong>{q.question}</strong><br />{q.answer}</li>)}</ul></div>
+        </details>
+      )}
+      {pending.map((q, i) => (
         <div key={q.id} className="question">
           <label htmlFor={q.id}><strong>{i + 1}. {q.question}</strong></label>
           {q.why && <p className="muted small">Why it matters: {q.why}</p>}
@@ -135,7 +152,10 @@ function Interview({ project, onSubmit }: { project: Project; onSubmit: (answers
           <textarea id={q.id} rows={2} value={answers[q.id] ?? ''} onChange={(e) => set(q.id, e.target.value)} placeholder="Your answer" />
         </div>
       ))}
-      <button className="btn primary">Send answers</button>
+      <div className="actions">
+        <button className="btn primary">Send answers</button>
+        <button type="button" className="btn" title="The team stops asking. Anything still unsettled is written down as an assumption for you to review." onClick={() => onSubmit(answers, true)}>Send answers and stop asking</button>
+      </div>
     </form>
   );
 }

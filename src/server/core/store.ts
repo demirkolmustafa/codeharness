@@ -38,7 +38,14 @@ export function saveProject(project: Project): void {
 
 export function loadProject(id: string): Project | undefined {
   if (!isValidId(id)) return undefined;
-  return readJson<Project>(path.join(projectDir(id), 'project.json'));
+  const project = readJson<Project>(path.join(projectDir(id), 'project.json'));
+  if (!project) return undefined;
+  // Fill in fields that projects created by earlier versions do not have.
+  project.clarify ??= project.questions?.some((q) => q.answer !== undefined) ? { discoverDone: true, specDraftsDone: true, specDone: true } : {};
+  project.examples ??= [];
+  project.questions = (project.questions ?? []).map((q) => ({ ...q, round: q.round ?? 1, stage: q.stage ?? 'discover' }));
+  project.tickets = (project.tickets ?? []).map((t) => ({ ...t, examples: t.examples ?? [], allowedPaths: t.allowedPaths ?? [], sensitive: t.sensitive ?? false }));
+  return project;
 }
 
 export function listProjects(): Project[] {
