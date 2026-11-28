@@ -52,12 +52,17 @@ function claudeParser(): OutputParser {
         } else if (event.type === 'rate_limit_event' && event.rate_limit_info) {
           const info = event.rate_limit_info;
           const window = info.unifiedWindows?.[info.rateLimitType];
+          const windows: NonNullable<LimitInfo['windows']> = { ...parser.limit?.windows };
+          for (const [name, w] of Object.entries<any>(info.unifiedWindows ?? {})) {
+            if (typeof w?.utilization === 'number') windows[name] = { utilization: w.utilization, resetsAt: typeof w.resetsAt === 'number' ? new Date(w.resetsAt * 1000) : undefined, status: typeof w.status === 'string' ? w.status : undefined };
+          }
           parser.limit = {
             // Any status that is not an "allowed" variant is treated as a stop. Only "allowed" has been observed.
             limited: typeof info.status === 'string' && !info.status.startsWith('allowed'),
             utilization: typeof window?.utilization === 'number' ? window.utilization : undefined,
             window: typeof info.rateLimitType === 'string' ? info.rateLimitType : undefined,
             resetsAt: typeof info.resetsAt === 'number' ? new Date(info.resetsAt * 1000) : undefined,
+            windows,
           };
         } else if (event.type === 'result') {
           const u = event.usage ?? {};

@@ -4,6 +4,7 @@ import { api, onServerEvent, type ProjectSummary } from './api.ts';
 import { NewProject } from './NewProject.tsx';
 import { ProjectView } from './ProjectView.tsx';
 import { SettingsView } from './SettingsView.tsx';
+import { UsageView } from './UsageView.tsx';
 import { STATUS_LABEL } from './labels.ts';
 
 function useHash(): string {
@@ -32,11 +33,11 @@ export function App() {
   useEffect(() => {
     refresh();
     refreshMeta();
-    return onServerEvent((e) => e.type === 'project' && refresh());
+    return onServerEvent((e) => (e.type === 'project' ? refresh() : e.type === 'accounts' ? refreshMeta() : undefined));
   }, [refresh, refreshMeta]);
 
   const projectId = hash.startsWith('#/p/') ? hash.slice(4) : undefined;
-  const view = hash === '#/settings' ? 'settings' : hash === '#/new' ? 'new' : projectId ? 'project' : 'home';
+  const view = hash === '#/settings' ? 'settings' : hash === '#/usage' ? 'usage' : hash === '#/new' ? 'new' : projectId ? 'project' : 'home';
 
   return (
     <div className="shell">
@@ -53,11 +54,16 @@ export function App() {
             </a>
           ))}
         </nav>
-        <a className={`nav-item bottom ${view === 'settings' ? 'active' : ''}`} href="#/settings">Agents &amp; settings</a>
+        <a className={`nav-item bottom ${view === 'usage' ? 'active' : ''}`} href="#/usage">
+          <span>Accounts &amp; usage</span>
+          {meta?.accounts.some((a) => a.limitedUntil && new Date(a.limitedUntil) > new Date()) && <span className="dot failed" title="An account has reached its limit" />}
+        </a>
+        <a className={`nav-item ${view === 'settings' ? 'active' : ''}`} href="#/settings">Agents &amp; settings</a>
       </aside>
       <main className="main">
         {error && <div className="banner error">{error}</div>}
         {view === 'settings' && meta && <SettingsView meta={meta} onSaved={refreshMeta} />}
+        {view === 'usage' && meta && <UsageView meta={meta} onChanged={refreshMeta} />}
         {view === 'new' && <NewProject meta={meta} />}
         {view === 'project' && projectId && <ProjectView key={projectId} id={projectId} />}
         {view === 'home' && <Home meta={meta} hasProjects={projects.length > 0} />}

@@ -223,6 +223,20 @@ export interface AccountState {
   /** The harness will not use this account before this time. */
   limitedUntil?: string;
   lastLimitAt?: string;
+  /** Every usage window the tool reported (for example a weekly one), by the tool's own name for it. */
+  windows?: Record<string, UsageWindow>;
+  /** When limit data was last received from the tool. */
+  checkedAt?: string;
+  /** Consumption per calendar day (YYYY-MM-DD), most recent 30 days. */
+  daily?: Record<string, { runs: number; seconds: number; tokens: number; costUsd: number }>;
+  /** Display name: the profile label, or "Default sign-in". */
+  label?: string;
+}
+
+export interface UsageWindow {
+  utilization: number;
+  resetsAt?: string;
+  status?: string;
 }
 
 export interface AgentConfig {
@@ -262,4 +276,5 @@ export interface Meta {
 
 export type ServerEvent =
   | { type: 'project'; projectId: string }
-  | { type: 'log'; projectId: string; runId: string; chunk: string };
+  | { type: 'log'; projectId: string; runId: string; chunk: string }
+  | { type: 'accounts' };

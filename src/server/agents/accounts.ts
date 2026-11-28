@@ -1,4 +1,5 @@
-import type { AccountState, RoleAssignment, Usage } from '../../shared/types.ts';
+import type { AccountState, AgentId, RoleAssignment, Settings, Usage } from '../../shared/types.ts';
+import { emit } from '../core/events.ts';
 import { loadAccounts, saveAccounts } from '../core/store.ts';
 import type { LimitInfo } from './adapter.ts';
 
@@ -33,7 +34,20 @@ export function recordRun(a: RoleAssignment, seconds: number, usage?: Usage, lim
   if (limit?.utilization !== undefined) acc.utilization = limit.utilization;
   if (limit?.window) acc.window = limit.window;
   if (limit?.resetsAt) acc.resetsAt = limit.resetsAt.toISOString();
+  if (limit?.windows && Object.keys(limit.windows).length > 0) {
+    acc.windows = Object.fromEntries(Object.entries(limit.windows).map(([name, w]) => [name, { utilization: w.utilization, resetsAt: w.resetsAt?.toISOString(), status: w.status }]));
+    acc.checkedAt = new Date().toISOString();
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  const daily = (acc.daily ??= {});
+  const d = (daily[day] ??= { runs: 0, seconds: 0, tokens: 0, costUsd: 0 });
+  d.runs++;
+  d.seconds += seconds;
+  d.tokens += (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+  d.costUsd += usage?.costUsd ?? 0;
+  for (const old of Object.keys(daily).sort().slice(0, -30)) delete daily[old];
   saveAccounts(all);
+  emit({ type: 'accounts' });
 }
 
 export function markLimited(a: RoleAssignment, until: Date): void {
@@ -42,16 +56,29 @@ export function markLimited(a: RoleAssignment, until: Date): void {
   acc.limitedUntil = until.toISOString();
   acc.lastLimitAt = new Date().toISOString();
   saveAccounts(all);
+  emit({ type: 'accounts' });
 }
 
 export function clearLimit(key: string): void {
   const all = loadAccounts();
   if (all[key]) delete all[key].limitedUntil;
   saveAccounts(all);
+  emit({ type: 'accounts' });
 }
 
-export function listAccounts(): AccountState[] {
-  return Object.values(loadAccounts()).sort((x, y) => x.key.localeCompare(y.key));
+/**
+ * Every account the harness knows about: each configured profile, the default
+ * sign-in of each installed agent tool, and anything that has usage recorded.
+ */
+export function listAccounts(settings?: Settings, installed: AgentId[] = []): AccountState[] {
+  const all = loadAccounts();
+  const blank = (agent: AgentId, profile: string): AccountState => ({ key: `${agent}:${profile}`, agent, profile, runs: 0, seconds: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 });
+  const out = new Map<string, AccountState>(Object.entries(all));
+  for (const agent of installed) if (agent !== 'mock' && !out.has(`${agent}:default`)) out.set(`${agent}:default`, blank(agent, 'default'));
+  for (const p of settings?.profiles ?? []) if (!out.has(`${p.agent}:${p.id}`)) out.set(`${p.agent}:${p.id}`, blank(p.agent, p.id));
+  return [...out.values()]
+    .map((a) => ({ ...a, label: a.profile === 'default' ? 'Default sign-in' : (settings?.profiles.find((p) => p.id === a.profile && p.agent === a.agent)?.label ?? a.profile) }))
+    .sort((x, y) => x.agent.localeCompare(y.agent) || (x.profile === 'default' ? -1 : y.profile === 'default' ? 1 : x.label!.localeCompare(y.label!)));
 }
 
 // Fallback for tools that do not report limits in a structured way: a failed

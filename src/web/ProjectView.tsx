@@ -5,11 +5,12 @@ import { AUTONOMY_INFO, ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
 import { AUTONOMY_LEVELS, STAGES, type Autonomy, type Example, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
 import { api, onServerEvent, type ProjectDetail } from './api.ts';
 import { STATUS_LABEL, TICKET_LABEL } from './labels.ts';
+import { ProgressView } from './ProgressView.tsx';
 
 export function ProjectView({ id }: { id: string }) {
   const [detail, setDetail] = useState<ProjectDetail>();
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'documents' | 'tickets' | 'activity'>('documents');
+  const [tab, setTab] = useState<'progress' | 'documents' | 'tickets' | 'activity'>('progress');
 
   const load = useCallback(() => {
     api.project(id).then(setDetail).catch((e: Error) => setError(e.message));
@@ -68,12 +69,13 @@ export function ProjectView({ id }: { id: string }) {
       </section>
 
       <div className="tabs">
-        {(['documents', 'tickets', 'activity'] as const).map((t) => (
+        {(['progress', 'documents', 'tickets', 'activity'] as const).map((t) => (
           <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-            {t === 'documents' ? `Documents (${docs.length})` : t === 'tickets' ? `Tickets (${project.tickets.length})` : `Activity (${project.runs.length})`}
+            {t === 'progress' ? 'Progress' : t === 'documents' ? `Documents (${docs.length})` : t === 'tickets' ? `Tickets (${project.tickets.length})` : `Activity (${project.runs.length})`}
           </button>
         ))}
       </div>
+      {tab === 'progress' && <ProgressView project={project} />}
       {tab === 'documents' && <Documents id={id} docs={docs} />}
       {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} />}
       {tab === 'activity' && <Activity id={id} runs={project.runs} />}

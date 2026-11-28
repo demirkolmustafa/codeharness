@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
-import { AGENTS, ROLES, type AccountState, type AgentId, type Meta, type RoleAssignment, type Settings } from '../shared/types.ts';
+import { AGENTS, ROLES, type AgentId, type Meta, type RoleAssignment, type Settings } from '../shared/types.ts';
 import { api } from './api.ts';
 
 const CLI_IDS = ['claude', 'codex', 'gemini', 'opencode'] as const;
@@ -58,7 +58,7 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
     <div className="page">
       <h1>Agents &amp; settings</h1>
 
-      <Usage accounts={meta.accounts} profiles={settings.profiles} label={label} onChanged={onSaved} />
+      <p className="muted">Limits and consumption for each account are on the <a href="#/usage">Accounts &amp; usage</a> page.</p>
 
       <section className="card">
         <h3>Coding agents on this computer</h3>
@@ -163,56 +163,5 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
         {state === 'saved' && <span className="muted">Saved.</span>}
       </div>
     </div>
-  );
-}
-
-function Usage({ accounts, profiles, label, onChanged }: { accounts: AccountState[]; profiles: Settings['profiles']; label: (id: AgentId) => string; onChanged: () => void }) {
-  const now = Date.now();
-  return (
-    <section className="card">
-      <h3>Usage</h3>
-      {accounts.length === 0 ? (
-        <p className="muted">Usage per account appears here after the first agent run.</p>
-      ) : (
-        <table className="table">
-          <thead><tr><th>Account</th><th>Runs</th><th>Agent time</th><th>Tokens</th><th>Cost (reported)</th><th>Usage window</th><th>Status</th></tr></thead>
-          <tbody>
-            {accounts.map((a) => {
-              const resting = a.limitedUntil !== undefined && new Date(a.limitedUntil).getTime() > now;
-              const tokens = a.inputTokens + a.outputTokens;
-              return (
-                <tr key={a.key}>
-                  <td><strong>{label(a.agent)}</strong><div className="muted small">{profiles.find((p) => p.id === a.profile)?.label ?? (a.profile === 'default' ? 'Default sign-in' : a.profile)}</div></td>
-                  <td>{a.runs}</td>
-                  <td>{a.seconds >= 3600 ? `${(a.seconds / 3600).toFixed(1)} h` : `${Math.round(a.seconds / 60)} min`}</td>
-                  <td>{tokens > 0 ? tokens.toLocaleString() : <span className="muted">not reported</span>}</td>
-                  <td>{a.costUsd > 0 ? `$${a.costUsd.toFixed(2)}` : <span className="muted">not reported</span>}</td>
-                  <td>
-                    {a.utilization !== undefined ? (
-                      <>
-                        <div className="meter"><div style={{ width: `${Math.min(100, Math.round(a.utilization * 100))}%` }} /></div>
-                        <span className="small">{Math.round(a.utilization * 100)}% of {a.window?.replace(/_/g, ' ') ?? 'window'}{a.resetsAt ? `, resets ${new Date(a.resetsAt).toLocaleString()}` : ''}</span>
-                      </>
-                    ) : <span className="muted">not reported</span>}
-                  </td>
-                  <td>
-                    {resting ? (
-                      <>
-                        <span className="pill bad">Resting until {new Date(a.limitedUntil!).toLocaleString()}</span>
-                        <button className="btn small" onClick={() => api.clearLimit(a.key).then(onChanged)}>Use again now</button>
-                      </>
-                    ) : <span className="pill ok">Available</span>}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      <p className="muted small">
-        Counts only what ran through this harness. Token, cost and usage-window figures come from the agent tool and are currently read
-        from Claude Code only. On a subscription the cost is the tool's own estimate, not an amount you were charged.
-      </p>
-    </section>
   );
 }

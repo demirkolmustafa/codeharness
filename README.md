@@ -58,13 +58,17 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 - Each task may only change certain paths; anything else is reverted, even if the agent committed it. A developer agent cannot edit the specification, the acceptance tests or the checks.
 - Fix loops are capped (default 3 attempts), then the project stops and asks you.
 
+## Progress dashboard
+
+Each project opens on a **Progress** tab: definitions completed, work items (in progress, blocked, completed), acceptance examples verified, and effort, followed by one stacked bar per work package (the module the planner assigned each ticket to) with an All / Active / Blocked filter. An example counts as verified only when its ticket is merged and the acceptance tests for that ticket passed; nothing on the dashboard comes from an agent's own report.
+
 ## Accounts, fallbacks and usage
 
 Under **Agents & settings**:
 
 - **Accounts.** An account is a separate sign-in for one agent tool, kept in its own folder through an environment variable (`CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex).
 - **Fallbacks.** Each role has a primary account and an ordered list of fallbacks. When an account reaches its usage limit the harness rests it until the reset time and continues with the next one. If all are resting, the project stops with a clear message.
-- **Usage.** Per account: runs, agent time, tokens, reported cost, how much of the usage window is consumed, and whether it is resting.
+- **Accounts & usage page.** One card per subscription, grouped by tool: a bar for each usage window the tool reports with its reset time, whether the account is resting and when it is usable again, and consumption (runs, agent time, tokens, cost estimate, activity per day). *Check now* sends one tiny request to read an account's current limits.
 
 Limits on what is measured: token, cost and usage-window figures are read from Claude Code only, because it is the only tool whose output format was verified. For the other tools the harness records time and run counts, and detects limits by looking for limit wording in a failed run's output, which is a heuristic. Figures cover only what ran through the harness.
 

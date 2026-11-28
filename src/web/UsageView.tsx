@@ -1,0 +1,117 @@
+import { useEffect, useState } from 'react';
+import type { AccountState, AgentId, Meta } from '../shared/types.ts';
+import { api } from './api.ts';
+
+/** "in 19 min", "in 3 d". Returns undefined for a time that has passed. */
+function until(iso: string | undefined, now: number): string | undefined {
+  if (!iso) return undefined;
+  const ms = new Date(iso).getTime() - now;
+  if (ms <= 0) return undefined;
+  const min = Math.ceil(ms / 60_000);
+  if (min < 60) return `in ${min} min`;
+  if (min < 48 * 60) return `in ${Math.round(min / 60)} h`;
+  return `in ${Math.round(min / 1440)} d`;
+}
+
+const windowName = (name: string) => name.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+const level = (u: number) => (u >= 1 ? 'full' : u >= 0.8 ? 'high' : 'ok');
+
+function AccountCard({ account, index, now, onChanged }: { account: AccountState; index: number; now: number; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const resting = until(account.limitedUntil, now);
+  const windows = Object.entries(account.windows ?? {}).sort((a, b) => b[1].utilization - a[1].utilization);
+  const tokens = account.inputTokens + account.outputTokens;
+  const days = Object.entries(account.daily ?? {}).sort().slice(-14);
+  const peak = Math.max(1, ...days.map(([, d]) => d.seconds));
+
+  async function check() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const r = await api.checkAccount(account.key);
+      setMessage(!r.ok ? `The tool reported an error: ${r.output || 'no details'}` : r.reported ? 'Updated.' : 'The tool answered but does not report its limits.');
+      onChanged();
+    } catch (err) {
+      setMessage((err as Error).message);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div className={`account ${resting ? 'limited' : ''}`}>
+      <div className="account-head">
+        <span className="account-n">{index}</span>
+        <strong>{account.label}</strong>
+        {resting ? <span className="pill bad">Limit reached</span> : account.runs === 0 && windows.length === 0 ? <span className="pill off">No data yet</span> : <span className="pill ok">Available</span>}
+      </div>
+
+      {windows.length === 0 && <p className="muted small">This tool has not reported a usage window{account.agent === 'claude' ? ' yet. Press "Check now" or run a project.' : '. Only Claude Code reports one at present.'}</p>}
+      {windows.map(([name, w]) => (
+        <div key={name} className="window">
+          <div className="window-top"><span>{windowName(name)}</span><span className={`pct ${level(w.utilization)}`}>{Math.round(w.utilization * 100)}%</span></div>
+          <div className="wbar"><div className={level(w.utilization)} style={{ width: `${Math.min(100, w.utilization * 100)}%` }} /></div>
+          <div className="muted small">{until(w.resetsAt, now) ? `resets ${until(w.resetsAt, now)}` : w.resetsAt ? 'reset time has passed; check again for current figures' : 'reset time not reported'}</div>
+        </div>
+      ))}
+      {resting && <p className="again">Usable again {resting}</p>}
+
+      <div className="consumption">
+        <div><strong>{account.runs}</strong><span>runs</span></div>
+        <div><strong>{account.seconds >= 3600 ? `${(account.seconds / 3600).toFixed(1)} h` : `${Math.round(account.seconds / 60)} min`}</strong><span>agent time</span></div>
+        <div><strong>{tokens ? (tokens >= 1e6 ? `${(tokens / 1e6).toFixed(1)}M` : `${Math.round(tokens / 1000)}k`) : 'n/a'}</strong><span>tokens</span></div>
+        <div><strong>{account.costUsd ? `$${account.costUsd.toFixed(2)}` : 'n/a'}</strong><span>cost est.</span></div>
+      </div>
+      {days.length > 1 && (
+        <div className="spark" title="Agent time per day, last 14 days with activity">
+          {days.map(([day, d]) => <div key={day} title={`${day}: ${Math.round(d.seconds / 60)} min, ${d.runs} runs`} style={{ height: `${Math.max(6, (d.seconds / peak) * 100)}%` }} />)}
+        </div>
+      )}
+
+      <div className="actions">
+        <button className="btn small" disabled={busy || !!resting} onClick={check} title="Sends one tiny request to read the current limits. Uses a little of this account's allowance.">{busy ? 'Checking…' : 'Check now'}</button>
+        {resting && <button className="btn small" onClick={() => api.clearLimit(account.key).then(onChanged)}>Use again now</button>}
+        <span className="muted small">{message || (account.checkedAt ? `limits read ${new Date(account.checkedAt).toLocaleString()}` : '')}</span>
+      </div>
+    </div>
+  );
+}
+
+export function UsageView({ meta, onChanged }: { meta: Meta; onChanged: () => void }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const groups = new Map<AgentId, AccountState[]>();
+  for (const a of meta.accounts) groups.set(a.agent, [...(groups.get(a.agent) ?? []), a]);
+  const label = (id: AgentId) => meta.agents.find((a) => a.id === id)?.label ?? id;
+  const usedBy = (a: AccountState) => Object.entries(meta.settings.roles).some(([, r]) => r.agent === a.agent && (r.profile || 'default') === a.profile);
+
+  return (
+    <div className="page">
+      <h1>Accounts &amp; usage</h1>
+      <p className="lead">Every subscription the harness can use, how much of each usage window is consumed, and what each has done.</p>
+      {groups.size === 0 && <div className="card"><p className="muted">No agent tool was found on this computer and no accounts are configured. Add them under <a href="#/settings">Agents &amp; settings</a>.</p></div>}
+      {[...groups.entries()].map(([agent, accounts]) => (
+        <section key={agent} className="provider">
+          <div className="provider-head">
+            <h3>{label(agent)}</h3>
+            {accounts.some(usedBy) && <span className="pill ok">in use by a role</span>}
+            <span className="muted small">{accounts.length} account{accounts.length === 1 ? '' : 's'} · {accounts.filter((a) => until(a.limitedUntil, now)).length} resting</span>
+          </div>
+          <div className="account-grid">
+            {accounts.map((a, i) => <AccountCard key={a.key} account={a} index={i + 1} now={now} onChanged={onChanged} />)}
+          </div>
+        </section>
+      ))}
+      <p className="muted small">
+        Figures cover only what ran through this harness, plus the limits each tool reported the last time it ran or was checked; use of the same
+        subscription elsewhere shows up in the window percentage only after the next run or check. Window percentages, tokens and cost are read from
+        Claude Code only. Cost is the tool's own estimate, not an amount charged on a subscription. The order accounts are used in is set per role
+        under <a href="#/settings">Agents &amp; settings</a>.
+      </p>
+    </div>
+  );
+}

@@ -21,6 +21,7 @@ export interface LimitInfo {
   utilization?: number;
   window?: string;
   resetsAt?: Date;
+  windows?: Record<string, { utilization: number; resetsAt?: Date; status?: string }>;
 }
 
 export interface AgentRunResult {

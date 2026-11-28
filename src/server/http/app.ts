@@ -5,8 +5,9 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AGENTS, AUTONOMY_LEVELS, ROLES, type Meta, type Settings } from '../../shared/types.ts';
-import { clearLimit, listAccounts } from '../agents/accounts.ts';
-import { detectAgents, getSettings } from '../agents/registry.ts';
+import os from 'node:os';
+import { clearLimit, isLimited, listAccounts, recordRun } from '../agents/accounts.ts';
+import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
 import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
 import { createProject, decideGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
@@ -75,7 +76,8 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
 
   app.get('/api/meta', async (): Promise<Meta> => {
     const settings = getSettings();
-    return { agents: await detectAgents(settings), accounts: listAccounts(), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
+    const agents = await detectAgents(settings);
+    return { agents, accounts: listAccounts(settings, agents.filter((a) => a.available).map((a) => a.id)), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
   });
 
   app.put('/api/settings', async (req) => {
@@ -86,7 +88,36 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
 
   app.post<{ Params: { key: string } }>('/api/accounts/:key/clear-limit', async (req) => {
     clearLimit(req.params.key);
-    return { accounts: listAccounts() };
+    return { ok: true };
+  });
+
+  // Ask an account for its current limits by sending the smallest possible
+  // request. This consumes a little of that account's allowance, so it only
+  // happens when the owner presses the button.
+  const probing = new Set<string>();
+  app.post<{ Params: { key: string } }>('/api/accounts/:key/check', async (req) => {
+    const settings = getSettings();
+    const [agent, profileId = 'default'] = req.params.key.split(':');
+    const parsed = z.enum(AGENTS).safeParse(agent);
+    if (!parsed.success || parsed.data === 'mock') throw new Error('Unknown account.');
+    const assignment = { agent: parsed.data, model: '', profile: profileId === 'default' ? '' : profileId };
+    const profile = settings.profiles.find((p) => p.id === profileId && p.agent === parsed.data);
+    if (profileId !== 'default' && !profile) throw new Error('Unknown account.');
+    if (isLimited(assignment)) throw new Error('This account is resting after a limit. Use "Use again now" first if you want to test it.');
+    if (probing.has(req.params.key)) throw new Error('A check is already running for this account.');
+    probing.add(req.params.key);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codeharness-check-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'prompt.md'), 'Reply with the single word ok. Do not use any tools and do not create or change any files.\n');
+      const started = Date.now();
+      let output = '';
+      const result = await getAdapter(parsed.data, settings).run({ cwd: dir, promptFile: 'prompt.md', task: 'questions', model: '', timeoutMs: 120_000, env: profile?.env ?? {}, onOutput: (c) => { output = (output + c).slice(-600); }, ctx: { projectName: 'check', idea: '' } });
+      recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);
+      return { ok: result.exitCode === 0, reported: result.limit !== undefined, output: result.exitCode === 0 ? '' : output };
+    } finally {
+      probing.delete(req.params.key);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   app.get('/api/projects', async () => listProjects().map(({ runs: _runs, ...p }) => p));
