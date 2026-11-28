@@ -11,7 +11,7 @@ import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
 import { describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
-import { branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
+import { addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
 import { ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
 
@@ -122,6 +122,8 @@ const EscalationSchema = z.object({
   kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked']),
   reason: z.string().min(1).max(4000),
   proposal: z.string().max(4000).default(''),
+  // Anything that is not a plain path inside the project is dropped, not trusted.
+  paths: z.array(z.string().max(200)).max(20).default([]).transform((list) => list.filter((p) => SafePath.safeParse(p).success)),
 });
 
 const ReviewSchema = z.object({
@@ -344,7 +346,10 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
     const esc = gate.escalation;
     if (decision === 'approve') {
       if (esc.kind === 'spec_change') project.pendingAmendment = { ticketId: ticket.id, proposal: `${esc.reason}\n\n${esc.proposal}` };
-      ticket.feedback = `You raised this with the product owner: "${esc.reason}". They APPROVED it${esc.kind === 'spec_change' ? ' and the specification and acceptance tests have been updated; read them again' : ''}. Proposal that was approved: ${esc.proposal}`;
+      // Approving a request for more files has to actually grant them, or the developer's next attempt is undone again.
+      const granted = (esc.paths ?? []).filter((p) => !ticket.allowedPaths.includes(p) && !SPEC_FILES.includes(p) && !(project.protectedTests ?? []).includes(p));
+      ticket.allowedPaths.push(...granted);
+      ticket.feedback = `You raised this with the product owner: "${esc.reason}". They APPROVED it${esc.kind === 'spec_change' ? ' and the specification and acceptance tests have been updated; read them again' : ''}. Proposal that was approved: ${esc.proposal}${granted.length ? `\n\nYou may now also change: ${granted.join(', ')}.` : ''}`;
     } else {
       if (!feedback.trim()) throw new Error('Please say why, so the team knows how to proceed.');
       ticket.feedback = `You raised this with the product owner: "${esc.reason}". They DECLINED it. Their answer: ${feedback}\n\nComplete the ticket within the existing specification and dependencies.`;
@@ -934,6 +939,16 @@ async function settleTicket(project: Project, ticket: Ticket, outcome: TicketOut
   }
 }
 
+/**
+ * Projects started before the QA engineer's tests were tracked individually:
+ * work the list out from history, where those commits are recognisable.
+ */
+async function seedProtectedTests(project: Project): Promise<void> {
+  if (project.protectedTests !== undefined) return;
+  project.protectedTests = await addedByCommits(project.workspace, ': acceptance tests$', 'acceptance/');
+  persist(project);
+}
+
 const HANDOFF_FILE = '.harness/tmp/handoff.md';
 
 /**
@@ -960,7 +975,7 @@ async function writeHandoff(project: Project, ticket: Ticket, dir: string, next:
     '',
     '## Limits',
     `- You may change only: ${ticket.allowedPaths.join(', ')}`,
-    '- You may not change: the specification, the acceptance tests in `acceptance/`, or `.harness/checks.json`.',
+    `- You may not change: the specification, \`.harness/checks.json\`, or the acceptance tests the QA engineer wrote${project.protectedTests?.length ? ` (${project.protectedTests.join(', ')})` : ''}.`,
     '',
     '## What has changed so far (compared with the main branch)',
     '```',
@@ -1005,9 +1020,14 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
 
   // Acceptance tests come first and from a different agent than the developer,
   // so "done" is defined by someone who does not have to make it pass.
+  await seedProtectedTests(project);
   if (!ticket.acceptanceWritten && ticket.examples.length > 0) {
+    const beforeTests = await shaOf(dir, 'HEAD');
     await runAgent(project, { role: 'tester', task: 'acceptance', ticket, vars, cwd: dir });
     await commitAll(dir, `${ticket.id}: acceptance tests`);
+    // The test files the QA engineer just created are now off limits to every developer.
+    const written = (await addedBetween(dir, beforeTests, await shaOf(dir, 'HEAD'))).filter((f) => f.startsWith('acceptance/'));
+    project.protectedTests = [...new Set([...(project.protectedTests ?? []), ...written])];
     ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('Acceptance tests passed before'));
     if (ticket.attempts === 0 && (await verifyAt(project, dir, ['acceptance'])).ok) {
       ticket.warnings.push('Acceptance tests passed before any code was written. They may not really test the behaviour; look at them before trusting this ticket.');
@@ -1038,8 +1058,10 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
 
       const escalation = readEscalation(dir);
       if (escalation) {
+        // Never offer the contract itself for approval this way: the specification and the QA engineer's tests change only through a specification change.
+        escalation.paths = (escalation.paths ?? []).filter((p) => !SPEC_FILES.some((f) => p === f || p.startsWith(f) || f.startsWith(p)) && !(project.protectedTests ?? []).some((f) => p === f || f.startsWith(p)));
         await commitAll(dir, `${ticket.id}: work in progress`);
-        return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: { stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation } };
+        return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: { stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}${escalation.paths?.length ? `\n\n**Approving also lets the developer change:** ${escalation.paths.map((p) => `\`${p}\``).join(', ')}` : ''}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation } };
       }
       await commitAll(dir, `${ticket.id}: ${ticket.title}`);
       if (run.reverted?.length) outOfBounds = `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.`;

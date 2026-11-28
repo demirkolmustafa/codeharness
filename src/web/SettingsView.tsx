@@ -252,6 +252,16 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             </small>
           </span>
         </label>
+        <label className={`choice ${settings.codexSandboxNetwork ? 'selected' : ''}`}>
+          <input type="checkbox" checked={!!settings.codexSandboxNetwork} onChange={(e) => edit((d) => { d.codexSandboxNetwork = e.target.checked; })} />
+          <span>
+            <strong>Let Codex use the network inside its sandbox</strong>
+            <small>
+              Codex keeps its agent in a sandbox with no network, so the agent cannot start a local test server or a browser to try its own work. That is safe, and the
+              harness runs every check itself afterwards anyway. Turn this on only if Codex developers keep working blind: it also lets the agent reach the internet.
+            </small>
+          </span>
+        </label>
         <label className="field">
           <span>Variables to pass through anyway (names, separated by spaces)</span>
           <input value={settings.passThroughEnv.join(' ')} placeholder="for example MY_TEST_API_KEY" onChange={(e) => edit((d) => { d.passThroughEnv = e.target.value.split(/[\s,]+/).filter(Boolean); })} />

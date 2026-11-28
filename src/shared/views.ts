@@ -15,10 +15,13 @@ export interface TicketStep {
   state: StepState;
   /** What is going on, for the tooltip. */
   note: string;
+  /** The step said as something happening now: "being built", not "built". */
+  doing: string;
 }
 
 /** Where a ticket is among the steps every ticket goes through. */
-export function ticketSteps(ticket: Ticket, runs: Run[]): TicketStep[] {
+/** `asking`: the developer has stopped to ask the product owner something, so the wait is a question, not an approval of finished work. */
+export function ticketSteps(ticket: Ticket, runs: Run[], asking = false): TicketStep[] {
   const mine = runs.filter((r) => r.ticketId === ticket.id);
   const running = mine.find((r) => r.status === 'running');
   const runningStep = running ? (running.task === 'acceptance' ? 'tests' : running.task === 'review' ? 'review' : 'build') : undefined;
@@ -35,30 +38,41 @@ export function ticketSteps(ticket: Ticket, runs: Run[]): TicketStep[] {
     {
       id: 'tests',
       label: 'Tests written',
+      doing: 'the tests are being written',
       state: ticket.examples.length === 0 ? 'skipped' : runningStep === 'tests' ? 'current' : ticket.acceptanceWritten ? 'done' : 'waiting',
       note: ticket.examples.length === 0 ? 'This ticket has no examples, so no acceptance tests are written for it.' : 'A QA engineer writes the acceptance tests before any code.',
     },
-    { id: 'build', label: 'Built', state: runningStep === 'build' ? 'current' : built || done ? 'done' : 'waiting', note: `${ticket.attempts} attempt(s) so far.` },
+    {
+      id: 'build',
+      label: 'Built',
+      doing: asking ? 'building is paused' : 'being built',
+      state: runningStep === 'build' || (asking && !done) ? 'current' : built || done ? 'done' : 'waiting',
+      note: asking ? 'The developer has a question for you. Answer it in the yellow box at the top of the page.' : `${ticket.attempts} attempt(s) so far.`,
+    },
     {
       id: 'checks',
       label: 'Checked',
+      doing: 'the checks are running',
       state: checking ? 'current' : done || checksOk ? 'done' : checksRan && runningStep !== 'build' ? 'failed' : 'waiting',
       note: checksRan ? ticket.checks!.map((c) => `${c.name}: ${c.ok ? 'passed' : 'failed'}`).join(', ') : 'The project\'s own checks, run on a clean copy.',
     },
     {
       id: 'review',
       label: 'Reviewed',
+      doing: 'being reviewed',
       state: runningStep === 'review' ? 'current' : done || (reviewed && reviewOk && checksOk) ? 'done' : reviewed && !reviewOk && runningStep !== 'build' ? 'failed' : 'waiting',
       note: reviewed ? `Verdict: ${ticket.review!.verdict}. ${ticket.review!.summary}` : 'A different agent reads the change.',
     },
     {
       id: 'approval',
       label: 'Approved',
-      state: done ? 'done' : ticket.status === 'awaiting_approval' ? 'current' : 'waiting',
-      note: ticket.status === 'awaiting_approval' ? 'Waiting for you.' : 'Your approval, where the autonomy level or a hard stop requires it.',
+      doing: 'waiting for your approval',
+      state: done ? 'done' : ticket.status === 'awaiting_approval' && !asking ? 'current' : 'waiting',
+      note: ticket.status === 'awaiting_approval' && !asking ? 'Approve or ask for changes in the yellow box at the top of the page.' : 'Your approval, where the autonomy level or a hard stop requires it.',
     },
-    { id: 'merge', label: 'Merged', state: done ? 'done' : 'waiting', note: done ? 'In the main branch.' : 'Goes into the main branch once approved.' },
+    { id: 'merge', label: 'Merged', doing: 'being merged', state: done ? 'done' : 'waiting', note: done ? 'In the main branch.' : 'Goes into the main branch once approved.' },
   ];
+  if (asking) for (const s of steps) if ((s.id === 'checks' || s.id === 'review') && s.state !== 'done') s.state = 'waiting';
   if (ticket.status === 'blocked') {
     const stuck = steps.find((s) => s.state === 'failed') ?? steps.find((s) => s.state !== 'done' && s.state !== 'skipped');
     if (stuck) stuck.state = 'failed';

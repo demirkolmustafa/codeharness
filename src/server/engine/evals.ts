@@ -33,6 +33,8 @@ export interface EvalCase {
   idea: string;
   ticket: Pick<Ticket, 'id' | 'title' | 'description' | 'examples' | 'allowedPaths' | 'discipline' | 'kind'>;
   examples: Example[];
+  /** The QA engineer's test files at the time, which the developer may not change. */
+  protectedTests?: string[];
   createdAt: string;
 }
 
@@ -70,6 +72,7 @@ export function captureEval(project: Project, ticket: Ticket, startSha: string |
     idea: project.idea,
     ticket: { id: ticket.id, title: ticket.title, description: ticket.description, examples: ticket.examples, allowedPaths: ticket.allowedPaths, discipline: ticket.discipline, kind: ticket.kind },
     examples: project.examples.filter((e) => ticket.examples.includes(e.id)),
+    protectedTests: project.protectedTests ?? [],
     createdAt: new Date().toISOString(),
   };
   fs.mkdirSync(casesDir(), { recursive: true });
@@ -147,7 +150,7 @@ export async function runEvalOnce(c: EvalCase): Promise<EvalResult> {
     usage = result.usage;
     recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);
     await uncommitTo(dir, before);
-    base.outOfBounds = (await enforcePathRule(dir, pathRuleFor('implement', ticket))).length;
+    base.outOfBounds = (await enforcePathRule(dir, pathRuleFor('implement', ticket, c.protectedTests ?? ['acceptance/']))).length;
     base.askedForHelp = fs.existsSync(path.join(dir, ESCALATION_FILE));
     if (result.timedOut) throw new Error('The agent ran out of time.');
     if (result.exitCode !== 0) throw new Error(`The agent exited with an error (code ${result.exitCode}).`);

@@ -11,7 +11,8 @@ interface CliSpec {
   defaultCommand: string;
   hint: string;
   /** Build the headless invocation. `pointer` is a one-line prompt that points at the instruction file. */
-  build(pointer: string, model: string): { args: string[]; stdin?: string };
+  /** `extra` are the owner's extra arguments, placed where this tool accepts options. */
+  build(pointer: string, model: string, extra: string[]): { args: string[]; stdin?: string };
   /** For tools with machine-readable output: turns it into a readable log, usage and limit data. */
   parser?: () => OutputParser;
 }
@@ -90,8 +91,9 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     label: 'Claude Code',
     defaultCommand: 'claude',
     hint: 'Install Claude Code and sign in by running `claude` once in a terminal.',
-    build: (pointer, model) => ({
+    build: (pointer, model, extra) => ({
       args: [
+        ...extra,
         '-p',
         '--output-format', 'stream-json',
         '--verbose',
@@ -107,13 +109,14 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     label: 'OpenAI Codex',
     defaultCommand: 'codex',
     hint: 'Install the Codex CLI and sign in by running `codex` once in a terminal.',
-    build: (pointer, model) => ({
+    build: (pointer, model, extra) => ({
       args: [
         'exec',
         '--sandbox', 'workspace-write',
         '--skip-git-repo-check',
         '--color', 'never',
         ...(model ? ['-m', model] : []),
+        ...extra, // before the "-" that means "read the instructions from standard input"
         '-',
       ],
       stdin: pointer,
@@ -123,16 +126,16 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     label: 'Gemini CLI',
     defaultCommand: 'gemini',
     hint: 'Install the Gemini CLI and sign in by running `gemini` once in a terminal.',
-    build: (pointer, model) => ({
-      args: ['-p', pointer, '--approval-mode', 'yolo', '--skip-trust', '-o', 'text', ...(model ? ['-m', model] : [])],
+    build: (pointer, model, extra) => ({
+      args: ['-p', pointer, '--approval-mode', 'yolo', '--skip-trust', '-o', 'text', ...(model ? ['-m', model] : []), ...extra],
     }),
   },
   opencode: {
     label: 'OpenCode',
     defaultCommand: 'opencode',
     hint: 'Install OpenCode, then run `opencode providers` to add API keys or a local model server. Model format: provider/model.',
-    build: (pointer, model) => ({
-      args: ['run', pointer, '--auto', ...(model ? ['-m', model] : [])],
+    build: (pointer, model, extra) => ({
+      args: ['run', pointer, '--auto', ...(model ? ['-m', model] : []), ...extra],
     }),
   },
 };
@@ -159,9 +162,9 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
       const pointer =
         `Read the file ${req.promptFile} in the current directory and carry out the instructions in it completely. ` +
         `Work only inside the current directory. Do not ask questions; make reasonable choices and finish the task.`;
-      const built = spec.build(pointer, req.model);
+      const built = spec.build(pointer, req.model, config.extraArgs);
       const parser = spec.parser?.();
-      const res = await runProcess(command, [...built.args, ...config.extraArgs], {
+      const res = await runProcess(command, built.args, {
         cwd: req.cwd,
         stdin: built.stdin,
         timeoutMs: req.timeoutMs,

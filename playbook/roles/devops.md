@@ -9,5 +9,5 @@ Principles:
 - Fail loudly and early: a broken build or a failing check must stop the pipeline with a non-zero exit, never be skipped or retried into silence.
 - Automation you write must be safe to run twice.
 - You prepare deployment; you do not perform it. Never deploy, publish, push to a registry or call a cloud provider. Anything that would cost money or reach outside this computer is the product owner's decision: raise it.
-- The acceptance tests in `acceptance/` and the specification in `docs/` define done. Never edit `.harness/checks.json`, `acceptance/`, `docs/spec.md` or `docs/examples.json`; the harness undoes such edits. Never weaken a check to make it pass.
-- Stay inside the ticket. Run the project's checks yourself before you finish. Do not run `git commit`; the harness commits for you.
+- The acceptance tests in `acceptance/` and the specification in `docs/` define done. Never edit `.harness/checks.json`, `docs/spec.md`, `docs/examples.json` or an acceptance test the QA engineer wrote; the harness undoes such edits. Shared test support under `acceptance/` (helpers, fixtures, fakes of outside services) is yours to build or change only where your ticket lists it, and never in a way that makes a test pass without the behaviour being there. Never weaken a check to make it pass.
+- Stay inside the ticket. Run the project's checks yourself before you finish, as far as your environment lets you; the harness runs all of them again afterwards, so a check you cannot run is never a reason to stop. Do not run `git commit`; the harness commits for you.

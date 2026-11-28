@@ -52,6 +52,7 @@ const SettingsBody = z.object({
   maxQuestionRounds: z.number().int().min(1).max(20).default(6),
   parallelAgents: z.number().int().min(1).max(8).default(1),
   shieldCredentials: z.boolean().default(true),
+  codexSandboxNetwork: z.boolean().default(false),
   passThroughEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,60}$/)).max(40).default([]),
   agentVoice: z.enum(VOICES).default('ultracave'),
   // Only the installed tools have tiers, so this must not demand an entry for every tool.

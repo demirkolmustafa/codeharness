@@ -4,8 +4,8 @@ import type { Run, Ticket } from '../shared/types.ts';
 import { buildTimeline, duration, planShape, ticketSteps } from '../shared/views.ts';
 
 /** The six steps every ticket goes through, as a strip of small segments. */
-export function StepStrip({ ticket, runs }: { ticket: Ticket; runs: Run[] }) {
-  const steps = ticketSteps(ticket, runs);
+export function StepStrip({ ticket, runs, asking }: { ticket: Ticket; runs: Run[]; asking?: boolean }) {
+  const steps = ticketSteps(ticket, runs, asking);
   const now = steps.find((s) => s.state === 'current') ?? steps.find((s) => s.state === 'failed');
   return (
     <div className="steps">
@@ -15,7 +15,7 @@ export function StepStrip({ ticket, runs }: { ticket: Ticket; runs: Run[] }) {
       <div className="step-labels">
         {steps.map((s) => <span key={s.id} className={s.state}>{s.label}</span>)}
       </div>
-      {now && <div className={`step-now ${now.state}`}>{now.state === 'failed' ? 'Stuck at' : 'Now'}: {now.label.toLowerCase()}. <span className="muted">{now.note}</span></div>}
+      {now && <div className={`step-now ${now.state}`}>{now.state === 'failed' ? `Stuck at: ${now.label.toLowerCase()}.` : `Now: ${now.doing}.`} <span className="muted">{now.note}</span></div>}
     </div>
   );
 }

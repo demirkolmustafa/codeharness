@@ -79,7 +79,7 @@ export function ProjectView({ id }: { id: string }) {
       </div>
       {tab === 'progress' && <ProgressView project={project} />}
       {tab === 'documents' && <Documents id={id} docs={docs} />}
-      {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} />}
+      {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
       {tab === 'activity' && <Activity id={id} runs={project.runs} />}
     </div>
   );
@@ -183,7 +183,7 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
       )}
       <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
       {gate.stage === 'plan' && <PlanView tickets={project.tickets} />}
-      {ticket && <StepStrip ticket={ticket} runs={project.runs} />}
+      {ticket && <StepStrip ticket={ticket} runs={project.runs} asking={!!gate.escalation} />}
       {ticket && <TicketDetail ticket={ticket} examples={project.examples} />}
       {gate.stage === 'verify' && project.verification && (
         <div>
@@ -304,8 +304,10 @@ function Documents({ id, docs }: { id: string; docs: string[] }) {
 
 const COLUMNS: TicketStatus[] = ['todo', 'in_progress', 'awaiting_approval', 'done', 'blocked'];
 
-function Tickets({ tickets, examples, runs }: { tickets: Ticket[]; examples: Example[]; runs: Run[] }) {
+function Tickets({ tickets, examples, runs, asking }: { tickets: Ticket[]; examples: Example[]; runs: Run[]; asking: string[] }) {
   const [view, setView] = useState<'board' | 'plan' | 'timeline'>('board');
+  const [openId, setOpenId] = useState<string>();
+  const open = tickets.find((t) => t.id === openId);
   if (tickets.length === 0) return <p className="muted">Tickets appear here after the planning stage.</p>;
   return (
     <div>
@@ -322,17 +324,25 @@ function Tickets({ tickets, examples, runs }: { tickets: Ticket[]; examples: Exa
             <div key={col} className="column">
               <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
               {tickets.filter((t) => t.status === col).map((t) => (
-                <details key={t.id} className="ticket">
-                  <summary>
-                    <strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}
-                    <StepStrip ticket={t} runs={runs} />
-                  </summary>
-                  <TicketDetail ticket={t} examples={examples} />
-                </details>
+                <button key={t.id} type="button" className={`ticket ${openId === t.id ? 'open' : ''}`} aria-expanded={openId === t.id} onClick={() => setOpenId(openId === t.id ? undefined : t.id)}>
+                  <strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}
+                  {asking.includes(t.id) && <span className="pill sev-medium">has a question for you</span>}
+                  <StepStrip ticket={t} runs={runs} asking={asking.includes(t.id)} />
+                </button>
               ))}
             </div>
           ))}
         </div>
+      )}
+      {view === 'board' && !open && <p className="muted small">Select a ticket to see its details.</p>}
+      {view === 'board' && open && (
+        <section className="card ticket-open">
+          <div className="ticket-open-head">
+            <h3>{open.id} · {open.title}</h3>
+            <button type="button" className="link" onClick={() => setOpenId(undefined)}>Close</button>
+          </div>
+          <TicketDetail ticket={open} examples={examples} />
+        </section>
       )}
     </div>
   );
@@ -357,7 +367,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           })}
         </ul>
       )}
-      {ticket.allowedPaths.length > 0 && <p className="muted small">May change: {ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</p>}
+      {ticket.allowedPaths.length > 0 && <div className="paths muted small"><span>May change:</span>{ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</div>}
       {ticket.dependsOn.length > 0 && <p className="muted small">Depends on: {ticket.dependsOn.join(', ')}</p>}
       {ticket.checks && (
         <p>{ticket.checks.map((c) => <span key={c.name} className={`pill ${c.ok ? 'ok' : 'bad'}`} title={c.command}>{c.name}: {c.ok ? 'passed' : 'failed'}</span>)}</p>

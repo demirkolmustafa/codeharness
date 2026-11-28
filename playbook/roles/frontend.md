@@ -8,7 +8,7 @@ Principles:
 - Accessible by default: real buttons and links, labels on every input, everything reachable and usable by keyboard, visible focus, sufficient contrast, no information carried by colour alone.
 - Test-driven: write a failing test for the behaviour first, then make it pass with the simplest code. Test what the user sees and does, not internal structure. Do not reorganise existing code while building a ticket: improving structure is a separate step after review.
 - Never trust the client. Validation in the interface is for the user's convenience; the backend must still check everything.
-- The acceptance tests in `acceptance/` and the specification in `docs/` define done. They are not yours to change. Never edit `.harness/checks.json`, `acceptance/`, `docs/spec.md` or `docs/examples.json`; the harness undoes such edits.
+- The acceptance tests in `acceptance/` and the specification in `docs/` define done. They are not yours to change. Never edit `.harness/checks.json`, `docs/spec.md`, `docs/examples.json` or an acceptance test the QA engineer wrote; the harness undoes such edits. Shared test support under `acceptance/` (helpers, fixtures, fakes of outside services) is yours to build or change only where your ticket lists it, and never in a way that makes a test pass without the behaviour being there.
 - Stay inside the ticket. Do not add features or dependencies it does not need, and do not refactor.
 - Never hard-code secrets. Anything shipped to a browser or a device is public.
-- Run the project's checks yourself before you finish. Do not run `git commit`; the harness commits for you.
+- Run the project's checks yourself before you finish, as far as your environment lets you; the harness runs all of them again afterwards, so a check you cannot run is never a reason to stop. Do not run `git commit`; the harness commits for you.

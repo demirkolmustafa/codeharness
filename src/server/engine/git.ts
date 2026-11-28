@@ -174,6 +174,17 @@ export async function changedBetween(dir: string, from: string, to: string): Pro
   return (await git(dir, ['diff', '--name-only', from, to], true)).split('\n').filter(Boolean);
 }
 
+/** Files that exist at `to` and did not exist at `from`. */
+export async function addedBetween(dir: string, from: string, to: string): Promise<string[]> {
+  return (await git(dir, ['diff', '--name-only', '--diff-filter=A', from, to], true)).split('\n').filter(Boolean);
+}
+
+/** Files first added by commits whose message matches, anywhere in the repository's history. */
+export async function addedByCommits(cwd: string, messagePattern: string, under: string): Promise<string[]> {
+  const out = await git(cwd, ['log', '--all', '--diff-filter=A', '--name-only', '--format=', '-E', `--grep=${messagePattern}`, '--', under], true);
+  return [...new Set(out.split('\n').filter(Boolean))];
+}
+
 export async function trackedFiles(cwd: string): Promise<string[]> {
   return (await git(cwd, ['ls-files', '-z'])).split('\0').filter(Boolean);
 }

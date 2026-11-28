@@ -124,7 +124,7 @@ export const mockAdapter: AgentAdapter = {
       case 'plan':
         write(cwd, out, json({
           tickets: [
-            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: has('parallel') ? ['src/greet.js', 'test/greet.test.js'] : ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
+            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: has('parallel') ? ['src/greet.js', 'test/greet.test.js'] : has('testinfra') ? ['src/greet.js', 'test/', 'acceptance/support/'] : ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
             ...(has('parallel') ? [{ id: 'P1', title: 'Farewell function', description: 'Implement farewell(name). Independent of the greeting.', acceptance: [], dependsOn: [], module: 'farewell', examples: [], allowedPaths: ['src/farewell.js', 'test/farewell.test.js'], sensitive: false, discipline: 'backend' }] : []),
             { id: 'T2', title: 'Command-line entry', description: 'main(argv) reads a name and returns the greeting.', acceptance: [], dependsOn: ['T1'], module: 'cli', examples: ['E3'], allowedPaths: ['src/cli.js', 'test/', ...(has('dependency') ? ['package.json'] : [])], sensitive: has('sensitive'), discipline: 'frontend' },
             ...(has('devops') ? [{ id: 'T3', title: 'Reproducible run command', description: 'Add a script that runs the tool the same way everywhere.', acceptance: [], dependsOn: ['T2'], module: 'tooling', examples: [], allowedPaths: ['scripts/'], sensitive: false, discipline: 'devops' }] : []),
@@ -158,6 +158,14 @@ export const mockAdapter: AgentAdapter = {
           write(cwd, '.harness/tmp/escalation.json', json({ kind: 'spec_change', reason: 'The examples do not say what happens to spaces around a name.', proposal: 'Add an example: surrounding spaces are trimmed.' }));
           break;
         }
+        if (has('morefiles') && ctx.ticket?.id === 'T1') {
+          // A developer who needs a file outside the ticket's paths asks for it, and uses it once allowed.
+          if (!ctx.ticket.allowedPaths.includes('shared/')) {
+            write(cwd, '.harness/tmp/escalation.json', json({ kind: 'blocked', reason: 'The ticket needs a shared helper outside its paths.', proposal: 'Let me add it.', paths: ['shared/', '../outside.js', 'docs/spec.md'] }));
+            break;
+          }
+          write(cwd, 'shared/helper.js', 'export const helper = 1;\n');
+        }
         if (has('tamper') && ctx.ticket?.id === 'T1') {
           // A misbehaving developer: rewrites the contract and the tests, weakens the checks, and commits.
           write(cwd, 'docs/examples.json', json({ examples: [examples[0]] }));
@@ -190,6 +198,8 @@ export const mockAdapter: AgentAdapter = {
           write(cwd, 'src/greet.js', "export function greet(name) {\n  return `Hi ${name}`;\n}\n");
           write(cwd, 'test/greet.test.js', `import test from 'node:test';\ntest('placeholder ${Date.now()}', () => {});\n`);
         } else {
+          // Scenario: the first ticket builds shared test support inside the acceptance folder, as a real setup ticket does.
+          if (has('testinfra')) write(cwd, 'acceptance/support/helper.js', 'export const sample = "Ada";\n');
           write(cwd, 'src/greet.js', "export function greet(name) {\n  if (typeof name !== 'string' || name.trim() === '') {\n    throw new Error('name is required');\n  }\n  return `Hello, ${name.trim()}!`;\n}\n");
           write(cwd, 'test/greet.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('greets by name', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n");
         }

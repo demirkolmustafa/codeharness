@@ -12,6 +12,14 @@ describe('the steps inside a ticket', () => {
     expect(states(ticket('T1', { examples: [] }), [])).toContain('tests:skipped');
   });
 
+  it('shows a developer question as paused building, not as waiting for approval', () => {
+    const t = ticket('T1', { status: 'awaiting_approval', acceptanceWritten: true, attempts: 3, checks: [{ name: 'test', command: 'x', ok: false, output: '' }] });
+    const steps = ticketSteps(t, [], true);
+    expect(steps.map((s) => `${s.id}:${s.state}`).join(' ')).toBe('tests:done build:current checks:waiting review:waiting approval:waiting merge:waiting');
+    expect(steps.find((s) => s.state === 'current')!.doing).toBe('building is paused');
+    expect(ticketSteps(t, []).find((s) => s.id === 'approval')!.doing).toBe('waiting for your approval');
+  });
+
   it('follows a ticket through each step from recorded facts', () => {
     const t = ticket('T1', { status: 'in_progress' });
     expect(states(t, [run('a', 'acceptance', 0, undefined, { ticketId: 'T1' })])).toContain('tests:current build:waiting');

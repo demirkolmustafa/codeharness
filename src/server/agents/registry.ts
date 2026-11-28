@@ -31,7 +31,11 @@ export function getSettings(): Settings {
 
 export function getAdapter(id: AgentId, settings: Settings = getSettings()): AgentAdapter {
   if (id === 'mock') return mockAdapter;
-  return createCliAdapter(id, settings.agents[id]);
+  const config = settings.agents[id];
+  // Codex confines the agent to its own sandbox, which by default has no network. This is Codex's own
+  // setting for allowing it; without it the agent cannot open a local port or start a browser for tests.
+  if (id === 'codex' && settings.codexSandboxNetwork) return createCliAdapter(id, { ...config, extraArgs: [...config.extraArgs, '-c', 'sandbox_workspace_write.network_access=true'] });
+  return createCliAdapter(id, config);
 }
 
 let detected: { key: string; at: number; result: Promise<AgentStatus[]> } | undefined;

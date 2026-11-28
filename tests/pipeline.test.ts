@@ -146,6 +146,21 @@ describe('pipeline with simulated agents', () => {
     expect(p.runs.filter((r) => r.task === 'acceptance' && r.ticketId === 'T1').length).toBe(2); // rewritten against version 2
   });
 
+  it('approving a request for more files grants exactly the safe ones, so the next attempt is not undone', async () => {
+    let p = await start('autonomous', '[demo:morefiles]');
+    p = await answer(p.id);
+    expect(p.gate?.escalation?.kind).toBe('blocked');
+    expect(p.gate?.escalation?.paths).toEqual(['shared/']); // a path outside the project is dropped on reading
+    expect(p.gate?.summary).toMatch(/lets the developer change.*shared\//);
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done');
+    expect(p.tickets.find((t) => t.id === 'T1')!.allowedPaths).toContain('shared/');
+    expect(p.runs.some((r) => r.ticketId === 'T1' && (r.reverted ?? []).includes('shared/helper.js'))).toBe(false);
+  });
+
   it('hard stop: a declined request sends the developer back without changing the spec', async () => {
     let p = await start('autonomous', '[demo:escalate]');
     p = await answer(p.id);
@@ -683,5 +698,39 @@ describe('the harness\'s own working files', () => {
     expect(fs.existsSync(path.join(ws, '.harness/tmp/tickets.json'))).toBe(true); // the file itself stays
     fs.writeFileSync(path.join(ws, '.harness/tmp/tickets.json'), '{"changed":true}');
     expect(git(ws, 'status', '--porcelain').trim()).toBe(''); // and git no longer notices it
+  });
+});
+
+describe('who may change what under acceptance/', () => {
+  it('lets a setup ticket build shared test support there, while the QA engineer\'s tests stay off limits', async () => {
+    let p = await start('autonomous', '[demo:testinfra]');
+    p = await answer(p.id);
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done');
+    expect(p.tickets[0]!.attempts).toBe(1); // not undone and retried again and again
+    expect(fs.existsSync(path.join(p.workspace, 'acceptance/support/helper.js'))).toBe(true);
+    expect(p.runs.find((r) => r.ticketId === 'T1' && r.task === 'implement')!.reverted).toBeUndefined();
+    expect(p.protectedTests?.sort()).toEqual(['acceptance/cli.acceptance.test.js', 'acceptance/greet.acceptance.test.js']);
+  });
+
+  it('still undoes a developer\'s edit to a test the QA engineer wrote, and to support its ticket does not list', async () => {
+    const { pathRuleFor } = await import('../src/server/engine/runner.ts');
+    const { matchesPath } = await import('../src/server/engine/git.ts');
+    const ticket = { allowedPaths: ['src/', 'acceptance/support/'] } as never;
+    const rule = pathRuleFor('fix', ticket, ['acceptance/login.spec.ts']);
+    const blocked = (f: string) => (rule.deny ?? []).some((d) => matchesPath(f, d)) || !(rule.allow ?? []).some((a) => matchesPath(f, a));
+    expect(blocked('acceptance/login.spec.ts')).toBe(true); // the QA engineer's test
+    expect(blocked('acceptance/support/fake-service.ts')).toBe(false); // listed shared support
+    expect(blocked('acceptance/fixtures/posts.json')).toBe(true); // not listed for this ticket
+    expect(blocked('src/app.ts')).toBe(false);
+    expect(blocked('docs/spec.md')).toBe(true);
+    expect(blocked('.harness/checks.json')).toBe(true);
+  });
+
+  it('works out the QA engineer\'s tests from history for a project started before they were tracked', async () => {
+    let p = await start('autonomous');
+    p = await answer(p.id);
+    const { addedByCommits } = await import('../src/server/engine/git.ts');
+    expect((await addedByCommits(p.workspace, ': acceptance tests$', 'acceptance/')).sort()).toEqual(['acceptance/cli.acceptance.test.js', 'acceptance/greet.acceptance.test.js']);
   });
 });

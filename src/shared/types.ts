@@ -104,6 +104,8 @@ export interface Escalation {
   kind: 'spec_change' | 'new_dependency' | 'new_service' | 'blocked';
   reason: string;
   proposal: string;
+  /** Files or folders the agent asks to be allowed to change. Granted only if the owner approves. */
+  paths?: string[];
 }
 
 export const DISCIPLINES = ['backend', 'frontend', 'devops'] as const;
@@ -352,6 +354,8 @@ export interface Project {
   tickets: Ticket[];
   integration?: CheckResult[];
   ideas?: Ideas;
+  /** Acceptance test files written by the QA engineer. Developers may never change these. */
+  protectedTests?: string[];
   refactoring?: Refactoring;
   verification?: Verification;
   documentation?: Documentation;
@@ -444,6 +448,8 @@ export interface Settings {
   tiers?: Partial<Record<AgentId, TierModels>>;
   /** Style of the agents' working commentary. */
   agentVoice: Voice;
+  /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
+  codexSandboxNetwork?: boolean;
   /** Withhold unrelated credentials (cloud, source hosting, SSH agent, databases) from agents and test commands. */
   shieldCredentials: boolean;
   /** Names of environment variables to pass through even when shielding is on. */

@@ -23,11 +23,16 @@ export const ESCALATION_FILE = '.harness/tmp/escalation.json';
 
 /**
  * What each task is allowed to change in the workspace. After the
- * specification is approved, nobody but the amendment task can change it, and
- * only the tester can change acceptance tests.
+ * specification is approved, nobody but the amendment task can change it.
+ *
+ * Acceptance tests: the test files the QA engineer wrote (`protectedTests`)
+ * can never be changed by a developer. The rest of the acceptance folder is
+ * not blanket-forbidden, because the ticket that sets a project up
+ * legitimately builds shared test support there (helpers, fixtures, a fake of
+ * an outside service). A developer may touch that only where its ticket lists it.
  */
-export function pathRuleFor(task: TaskId, ticket?: Ticket): PathRule {
-  const contract = [...SPEC_FILES, ACCEPTANCE_DIR];
+export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: string[] = []): PathRule {
+  const contract = [...SPEC_FILES, ...protectedTests];
   switch (task) {
     case 'questions':
     case 'plan':
@@ -233,7 +238,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
 
     // Whatever happened, the agent's changes are checked against the task's path rule.
     if (await uncommitTo(dir, before)) log('\n[harness] The agent committed on its own; the commit was undone so its changes could be checked.\n');
-    const reverted = await enforcePathRule(dir, pathRuleFor(job.task, job.ticket));
+    const reverted = await enforcePathRule(dir, pathRuleFor(job.task, job.ticket, project.protectedTests ?? []));
     // A run in its own copy hands its result file back to the project workspace, where the engine reads it.
     if (dir !== project.workspace && job.outputFile && fs.existsSync(path.join(dir, job.outputFile))) {
       fs.mkdirSync(path.dirname(path.join(project.workspace, job.outputFile)), { recursive: true });

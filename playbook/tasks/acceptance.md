@@ -15,4 +15,6 @@ Write one automated test per example in the `acceptance/` folder. Requirements:
 - Assert exactly the outcome in "Then", with the values from the example.
 - The product code does not exist yet, so the tests are expected to fail now. Do not write product code, stubs or mocks of the thing under test to make them pass.
 
+Use the shared support code and fixtures that already exist under `acceptance/`. Add your tests as new files; do not rewrite shared support that developers built, and extend a fixture only by adding to it.
+
 Change only files under `acceptance/`.
