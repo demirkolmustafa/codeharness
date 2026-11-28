@@ -53,4 +53,28 @@ describe('recommended setup', () => {
     expect(res.json().roles.backend).toMatchObject({ agent: 'codex', model: 'cx-mid' });
     await app.close();
   });
+
+  it('updates a tool with its own update command when asked, and reports what happened', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { buildApp } = await import('../src/server/http/app.ts');
+    const { defaultSettings } = await import('../src/server/agents/registry.ts');
+    const { saveSettings } = await import('../src/server/core/store.ts');
+    // A stand-in for a tool: it records how it was called, and reports a new version afterwards.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-tool-'));
+    const tool = path.join(dir, 'codex');
+    fs.writeFileSync(tool, `#!/bin/sh\nif [ "$1" = "update" ]; then echo "updating from $(cat ${dir}/v 2>/dev/null || echo 0.1.0)"; echo 9.9.9 > ${dir}/v; exit 0; fi\nif [ "$1" = "--version" ]; then echo "codex-cli $(cat ${dir}/v 2>/dev/null || echo 0.1.0)"; exit 0; fi\nexit 0\n`, { mode: 0o755 });
+    const settings = defaultSettings();
+    settings.agents.codex.command = tool;
+    saveSettings(settings);
+    const app = await buildApp({ port: 4317, serveWeb: false });
+    const res = await app.inject({ method: 'POST', url: '/api/agents/codex/update', headers: { host: '127.0.0.1:4317', 'content-type': 'application/json' }, payload: '{}' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, version: 'codex-cli 9.9.9', newerVersion: null });
+    expect(res.json().output).toContain('updating from 0.1.0');
+    const bad = await app.inject({ method: 'POST', url: '/api/agents/notatool/update', headers: { host: '127.0.0.1:4317', 'content-type': 'application/json' }, payload: '{}' });
+    expect(bad.statusCode).toBe(400);
+    await app.close();
+  });
 });

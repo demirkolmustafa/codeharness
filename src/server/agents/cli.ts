@@ -147,7 +147,9 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
       try {
         const res = await runProcess(command, ['--version'], { cwd: process.cwd(), timeoutMs: 15000 });
         if (res.exitCode !== 0) return { ...base, available: false };
-        const version = res.output.trim().split('\n')[0]?.slice(0, 60) ?? '';
+        // Tools sometimes print warnings before their version; take the line that actually carries a version number.
+        const lines = res.output.trim().split('\n').map((l) => l.trim()).filter(Boolean);
+        const version = (lines.find((l) => /\d+\.\d+\.\d+/.test(l)) ?? lines[0] ?? '').slice(0, 60);
         return { ...base, available: true, version, ...(await inspect(id, command, version)) };
       } catch {
         return { ...base, available: false };

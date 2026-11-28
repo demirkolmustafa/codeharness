@@ -490,6 +490,8 @@ export interface AgentStatus {
   newerVersion?: string;
   /** How to update this tool. */
   updateCommand?: string;
+  /** Something about this installation that will make runs fail, in plain words. */
+  warning?: string;
   /** Models this installed tool reports, for the model dropdowns. */
   models?: ModelOption[];
   /** A first guess at this tool's model per tier, from its own model list. */

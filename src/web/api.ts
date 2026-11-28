@@ -31,6 +31,7 @@ export const api = {
   saveSettings: (s: Settings) => call<Settings>('PUT', '/api/settings', s),
   clearLimit: (key: string) => call<{ ok: boolean }>('POST', `/api/accounts/${encodeURIComponent(key)}/clear-limit`, {}),
   checkAccount: (key: string, afterReset = false) => call<{ ok: boolean; reported: boolean; model: string; output: string }>('POST', `/api/accounts/${encodeURIComponent(key)}/check`, { afterReset }),
+  updateAgent: (id: string) => call<{ ok: boolean; output: string; version?: string; newerVersion: string | null }>('POST', `/api/agents/${id}/update`, {}),
   evals: () => call<{ cases: EvalCaseView[]; job: { caseId: string; done: number; total: number } | null }>('GET', '/api/evals'),
   runEval: (id: string, repeats: number) => call<unknown>('POST', `/api/evals/${encodeURIComponent(id)}/run`, { repeats }),
   projects: () => call<ProjectSummary[]>('GET', '/api/projects'),

@@ -27,6 +27,19 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
   const [settings, setSettings] = useState<Settings>(meta.settings);
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState('');
+  const [updating, setUpdating] = useState<string>();
+  const [updated, setUpdated] = useState<Record<string, { ok: boolean; output: string; version?: string }>>({});
+  async function update(id: string) {
+    setUpdating(id);
+    try {
+      const r = await api.updateAgent(id);
+      setUpdated((u) => ({ ...u, [id]: r }));
+      onSaved(); // re-read versions, model lists and warnings
+    } catch (err) {
+      setUpdated((u) => ({ ...u, [id]: { ok: false, output: (err as Error).message } }));
+    }
+    setUpdating(undefined);
+  }
 
   const edit = (fn: (draft: Settings) => void) => {
     const draft = structuredClone(settings);
@@ -105,9 +118,15 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
                     {status?.missingFlags && status.missingFlags.length > 0 && (
                       <div className="banner error small">This version does not list options the harness uses ({status.missingFlags.join(', ')}). It may not work. {status.newerVersion ? 'Update it.' : 'The tool may have changed; tell the harness developer.'}</div>
                     )}
+                    {status?.warning && <div className="banner error small">{status.warning}</div>}
                     {status?.newerVersion && (
-                      <div className="muted small">Update available: {status.newerVersion}. In a terminal run <code>{status.updateCommand}</code></div>
+                      <div className="muted small">
+                        Update available: {status.newerVersion}.{' '}
+                        <button className="btn small" disabled={updating !== undefined} onClick={() => update(id)} title={`Runs: ${status.updateCommand}`}>{updating === id ? 'Updating…' : 'Update now'}</button>
+                        <div>This runs <code>{status.updateCommand}</code> on this computer.</div>
+                      </div>
                     )}
+                    {updated[id] && <pre className={`log short ${updated[id]!.ok ? '' : 'failed'}`}>{updated[id]!.ok ? `Updated. Now ${updated[id]!.version ?? 'installed'}.` : 'The update did not succeed.'}{updated[id]!.output ? `\n\n${updated[id]!.output}` : ''}</pre>}
                   </td>
                   <td><input value={settings.agents[id].command} onChange={(e) => edit((d) => { d.agents[id].command = e.target.value; })} /></td>
                   <td><input value={settings.agents[id].extraArgs.join(' ')} placeholder="optional" onChange={(e) => edit((d) => { d.agents[id].extraArgs = e.target.value.split(/\s+/).filter(Boolean); })} /></td>

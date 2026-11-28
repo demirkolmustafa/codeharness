@@ -134,10 +134,21 @@ Each project opens on a **Progress** tab: definitions completed, work items (in 
 
 Under **Agents & settings**:
 
-- **Update notices.** For each installed tool the harness shows its version, whether a newer one is published (looked up from the npm registry, at most every six hours) and the command to update it. After updating, press *Check tools again*.
+- **Update notices and updating.** For each installed tool the harness shows its version and whether a newer one is published (looked up from the npm registry, at most every six hours). *Update now* runs the tool's own update command on this computer and re-reads its version and model list. It is refused while agents are working. For Gemini CLI the command assumes an npm installation.
+- **Default-model warning.** If a tool's own default model is one its installed version does not know (typical when an older command-line tool shares settings with a newer app), the harness says so before a run fails on it.
 - **Compatibility check.** The harness reads each tool's own help text and warns if an option it relies on is no longer listed. That is how you find out an update changed something, before a project fails on it.
 - **Model dropdowns.** The model boxes offer what each tool reports: Codex and OpenCode list their models, newer Gemini CLI versions do, and Claude Code names the aliases it accepts. You can still type any name. A tool listing a model does not mean your subscription includes it; *Check now* on the Accounts & usage page tests that.
 - **Recommended setup.** You choose a strongest, balanced and fastest model per tool (pre-filled from the tool's list where possible), and one button assigns all fourteen roles, with the other installed tools as fallbacks at the same tier. The rules: the strongest model where a mistake is expensive and runs are few (analyst, architect, planner, reviewer, security auditor, penetration tester); a balanced one for building; a fast one for persona testing, which repeats; and a checker never on the same tool as what it checks. These are judgements, not benchmark results. The Accounts & usage page and each project's delivery record are there to compare setups on your own projects.
+
+## Board, dependencies and timeline
+
+The **Tickets** tab has three views:
+
+- **Board.** Each ticket card carries a strip of the six steps every ticket goes through: tests written, built, checked, reviewed, approved, merged. It shows where the ticket is now and, if it is stuck, at which step. Cards cannot be dragged: a ticket's position comes from recorded results, not from someone moving it.
+- **Dependencies.** Tickets laid out in columns by what must come first, with how many could be built side by side and the longest chain. It is also shown at the Plan approval, with warnings for a plan that is one long chain, tickets without examples, and tickets marked sensitive. Columns are order, not dates.
+- **Timeline.** Every agent run drawn from its real start and end time, one row per ticket, so you can see where the time went and what ran in parallel. Long pauses with nothing running are shortened and marked.
+
+There is deliberately no date-based Gantt chart: agents have no reliable duration estimates, so a schedule would be invented.
 
 ## Accounts, fallbacks and usage
 

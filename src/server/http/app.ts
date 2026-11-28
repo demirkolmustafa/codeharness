@@ -7,10 +7,12 @@ import { z } from 'zod';
 import { AGENTS, AUTONOMY_LEVELS, IDEA_DECISIONS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
 import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
+import { updateTool } from '../agents/catalog.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
 import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
+import { agentsRunning } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
 import { createProject, decideGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 
@@ -145,6 +147,16 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
       probing.delete(req.params.key);
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // Update an agent tool with its own update command. Refused while agents are working: replacing a program that is running is asking for trouble.
+  app.post<{ Params: { id: string } }>('/api/agents/:id/update', async (req) => {
+    const id = z.enum(['claude', 'codex', 'gemini', 'opencode']).parse(req.params.id);
+    if (agentsRunning() > 0) throw new Error('Agents are working right now. Update when no project is running.');
+    const settings = getSettings();
+    const result = await updateTool(id, settings.agents[id].command);
+    const status = (await detectAgents(settings, true)).find((a) => a.id === id);
+    return { ...result, version: status?.version, newerVersion: status?.newerVersion ?? null };
   });
 
   app.get('/api/evals', async () => {

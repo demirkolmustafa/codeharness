@@ -7,6 +7,7 @@ import { api, onServerEvent, type ProjectDetail } from './api.ts';
 import { STATUS_LABEL, TICKET_LABEL } from './labels.ts';
 import { Interview } from './Interview.tsx';
 import { ProgressView } from './ProgressView.tsx';
+import { PlanView, StepStrip, TimelineView } from './TicketViews.tsx';
 
 export function ProjectView({ id }: { id: string }) {
   const [detail, setDetail] = useState<ProjectDetail>();
@@ -78,7 +79,7 @@ export function ProjectView({ id }: { id: string }) {
       </div>
       {tab === 'progress' && <ProgressView project={project} />}
       {tab === 'documents' && <Documents id={id} docs={docs} />}
-      {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} />}
+      {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} />}
       {tab === 'activity' && <Activity id={id} runs={project.runs} />}
     </div>
   );
@@ -181,6 +182,8 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
         </div>
       )}
       <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
+      {gate.stage === 'plan' && <PlanView tickets={project.tickets} />}
+      {ticket && <StepStrip ticket={ticket} runs={project.runs} />}
       {ticket && <TicketDetail ticket={ticket} examples={project.examples} />}
       {gate.stage === 'verify' && project.verification && (
         <div>
@@ -301,21 +304,36 @@ function Documents({ id, docs }: { id: string; docs: string[] }) {
 
 const COLUMNS: TicketStatus[] = ['todo', 'in_progress', 'awaiting_approval', 'done', 'blocked'];
 
-function Tickets({ tickets, examples }: { tickets: Ticket[]; examples: Example[] }) {
+function Tickets({ tickets, examples, runs }: { tickets: Ticket[]; examples: Example[]; runs: Run[] }) {
+  const [view, setView] = useState<'board' | 'plan' | 'timeline'>('board');
   if (tickets.length === 0) return <p className="muted">Tickets appear here after the planning stage.</p>;
   return (
-    <div className="board">
-      {COLUMNS.filter((c) => c !== 'blocked' || tickets.some((t) => t.status === 'blocked')).map((col) => (
-        <div key={col} className="column">
-          <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
-          {tickets.filter((t) => t.status === col).map((t) => (
-            <details key={t.id} className="ticket">
-              <summary><strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}</summary>
-              <TicketDetail ticket={t} examples={examples} />
-            </details>
+    <div>
+      <div className="segmented view-switch">
+        {(['board', 'plan', 'timeline'] as const).map((v) => (
+          <button key={v} className={view === v ? 'active' : ''} onClick={() => setView(v)}>{v === 'board' ? 'Board' : v === 'plan' ? 'Dependencies' : 'Timeline'}</button>
+        ))}
+      </div>
+      {view === 'plan' && <PlanView tickets={tickets} />}
+      {view === 'timeline' && <TimelineView runs={runs} />}
+      {view === 'board' && (
+        <div className="board">
+          {COLUMNS.filter((c) => c !== 'blocked' || tickets.some((t) => t.status === 'blocked')).map((col) => (
+            <div key={col} className="column">
+              <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
+              {tickets.filter((t) => t.status === col).map((t) => (
+                <details key={t.id} className="ticket">
+                  <summary>
+                    <strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}
+                    <StepStrip ticket={t} runs={runs} />
+                  </summary>
+                  <TicketDetail ticket={t} examples={examples} />
+                </details>
+              ))}
+            </div>
           ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }

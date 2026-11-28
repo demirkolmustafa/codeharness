@@ -1,0 +1,239 @@
+import { pathsOverlap } from './paths.ts';
+import { ROLE_INFO } from './pipeline.ts';
+import type { Run, Ticket } from './types.ts';
+
+// Three read-only views of a project, all derived from recorded facts:
+// where each ticket is in its own steps, how the plan hangs together, and
+// what actually ran when. Nothing here is an estimate.
+
+// ---------- 1. the steps inside one ticket ----------
+
+export type StepState = 'done' | 'current' | 'failed' | 'waiting' | 'skipped';
+export interface TicketStep {
+  id: 'tests' | 'build' | 'checks' | 'review' | 'approval' | 'merge';
+  label: string;
+  state: StepState;
+  /** What is going on, for the tooltip. */
+  note: string;
+}
+
+/** Where a ticket is among the steps every ticket goes through. */
+export function ticketSteps(ticket: Ticket, runs: Run[]): TicketStep[] {
+  const mine = runs.filter((r) => r.ticketId === ticket.id);
+  const running = mine.find((r) => r.status === 'running');
+  const runningStep = running ? (running.task === 'acceptance' ? 'tests' : running.task === 'review' ? 'review' : 'build') : undefined;
+  const done = ticket.status === 'done';
+  const built = mine.some((r) => ['implement', 'fix', 'refactor'].includes(r.task) && r.status === 'ok');
+  const checksRan = (ticket.checks?.length ?? 0) > 0;
+  const checksOk = checksRan && ticket.checks!.every((c) => c.ok);
+  const reviewed = ticket.review !== undefined;
+  const reviewOk = reviewed && !(ticket.review!.verdict === 'changes' && ticket.review!.findings.some((f) => f.severity !== 'minor'));
+  // Checks are run by the harness itself, so there is no agent run to see: it is "checking" when the ticket is active, built, and no agent is running.
+  const checking = ticket.status === 'in_progress' && !running && built && !(checksOk && reviewed);
+
+  const steps: TicketStep[] = [
+    {
+      id: 'tests',
+      label: 'Tests written',
+      state: ticket.examples.length === 0 ? 'skipped' : runningStep === 'tests' ? 'current' : ticket.acceptanceWritten ? 'done' : 'waiting',
+      note: ticket.examples.length === 0 ? 'This ticket has no examples, so no acceptance tests are written for it.' : 'A QA engineer writes the acceptance tests before any code.',
+    },
+    { id: 'build', label: 'Built', state: runningStep === 'build' ? 'current' : built || done ? 'done' : 'waiting', note: `${ticket.attempts} attempt(s) so far.` },
+    {
+      id: 'checks',
+      label: 'Checked',
+      state: checking ? 'current' : done || checksOk ? 'done' : checksRan && runningStep !== 'build' ? 'failed' : 'waiting',
+      note: checksRan ? ticket.checks!.map((c) => `${c.name}: ${c.ok ? 'passed' : 'failed'}`).join(', ') : 'The project\'s own checks, run on a clean copy.',
+    },
+    {
+      id: 'review',
+      label: 'Reviewed',
+      state: runningStep === 'review' ? 'current' : done || (reviewed && reviewOk && checksOk) ? 'done' : reviewed && !reviewOk && runningStep !== 'build' ? 'failed' : 'waiting',
+      note: reviewed ? `Verdict: ${ticket.review!.verdict}. ${ticket.review!.summary}` : 'A different agent reads the change.',
+    },
+    {
+      id: 'approval',
+      label: 'Approved',
+      state: done ? 'done' : ticket.status === 'awaiting_approval' ? 'current' : 'waiting',
+      note: ticket.status === 'awaiting_approval' ? 'Waiting for you.' : 'Your approval, where the autonomy level or a hard stop requires it.',
+    },
+    { id: 'merge', label: 'Merged', state: done ? 'done' : 'waiting', note: done ? 'In the main branch.' : 'Goes into the main branch once approved.' },
+  ];
+  if (ticket.status === 'blocked') {
+    const stuck = steps.find((s) => s.state === 'failed') ?? steps.find((s) => s.state !== 'done' && s.state !== 'skipped');
+    if (stuck) stuck.state = 'failed';
+  }
+  return steps;
+}
+
+// ---------- 2. the shape of the plan ----------
+
+export interface PlanShape {
+  /** Tickets grouped by how many tickets must finish before them. Tickets in one group do not depend on each other. */
+  levels: Ticket[][];
+  /** The longest run of tickets that must happen one after another. */
+  longestChain: string[];
+  /** The most tickets that could be built at the same time, counting only tickets that share no files. */
+  widest: number;
+  /** Pairs in the same group that cannot be built together because they may touch the same files. */
+  sharedFiles: [string, string][];
+  /** Tickets that depend on something that is not in the plan, or on each other in a circle. */
+  problems: string[];
+  withoutExamples: string[];
+  sensitive: string[];
+}
+
+export function planShape(tickets: Ticket[]): PlanShape {
+  const byId = new Map(tickets.map((t) => [t.id, t]));
+  const level = new Map<string, number>();
+  const chain = new Map<string, string[]>();
+  const problems: string[] = [];
+  const visit = (t: Ticket, trail: string[]): number => {
+    if (level.has(t.id)) return level.get(t.id)!;
+    if (trail.includes(t.id)) {
+      problems.push(`${[...trail.slice(trail.indexOf(t.id)), t.id].join(' → ')} depend on each other in a circle.`);
+      return 0;
+    }
+    let best = -1;
+    let bestChain: string[] = [];
+    for (const d of t.dependsOn) {
+      const dep = byId.get(d);
+      if (!dep) {
+        problems.push(`${t.id} depends on ${d}, which is not in the plan.`);
+        continue;
+      }
+      const l = visit(dep, [...trail, t.id]);
+      if (l > best) {
+        best = l;
+        bestChain = chain.get(dep.id) ?? [];
+      }
+    }
+    level.set(t.id, best + 1);
+    chain.set(t.id, [...bestChain, t.id]);
+    return best + 1;
+  };
+  for (const t of tickets) visit(t, []);
+
+  const levels: Ticket[][] = [];
+  for (const t of tickets) (levels[level.get(t.id) ?? 0] ??= []).push(t);
+  const sharedFiles: [string, string][] = [];
+  let widest = 0;
+  for (const group of levels) {
+    if (!group) continue;
+    // How many of this group can really run together: pick greedily, skipping any that share files with one already picked.
+    const together: Ticket[] = [];
+    for (const t of group) {
+      const clash = together.find((o) => pathsOverlap(o.allowedPaths, t.allowedPaths));
+      if (clash) sharedFiles.push([clash.id, t.id]);
+      else together.push(t);
+    }
+    widest = Math.max(widest, together.length);
+  }
+  const longestChain = [...chain.values()].sort((a, b) => b.length - a.length)[0] ?? [];
+  return {
+    levels: levels.filter(Boolean),
+    longestChain,
+    widest,
+    sharedFiles,
+    problems: [...new Set(problems)],
+    withoutExamples: tickets.filter((t) => t.kind !== 'refactor' && t.examples.length === 0).map((t) => t.id),
+    sensitive: tickets.filter((t) => t.sensitive).map((t) => t.id),
+  };
+}
+
+// ---------- 3. what actually ran, and when ----------
+
+export interface TimelineBar {
+  /** Position and width as a share of the whole width, 0 to 1. */
+  x: number;
+  w: number;
+  run: Run;
+  seconds: number;
+}
+export interface TimelineRow {
+  label: string;
+  /** A ticket id, or undefined for work that belongs to a stage. */
+  ticketId?: string;
+  bars: TimelineBar[];
+  seconds: number;
+}
+export interface Timeline {
+  rows: TimelineRow[];
+  /** Positions (0 to 1) where a stretch with nothing running was cut out, and how long it was. */
+  breaks: { x: number; seconds: number }[];
+  /** Seconds during which at least one agent was running. */
+  activeSeconds: number;
+  /** Seconds of agent work added up; more than activeSeconds when agents ran side by side. */
+  agentSeconds: number;
+  /** Seconds from the first start to the last end, including waiting for the owner. */
+  elapsedSeconds: number;
+}
+
+const GROUP_ORDER = ['Define', 'Build', 'Test', 'Secure', 'Document'];
+
+/**
+ * Lay out every agent run on a time axis. Stretches where nothing ran (the
+ * project waiting for its owner, usually) are cut down to a sliver and marked,
+ * otherwise an evening's pause would squash all the work into a corner.
+ */
+export function buildTimeline(runs: Run[], now = Date.now(), gapSeconds = 120): Timeline {
+  const spans = runs.map((run) => ({ run, start: new Date(run.startedAt).getTime(), end: run.endedAt ? new Date(run.endedAt).getTime() : now })).filter((s) => s.end >= s.start).sort((a, b) => a.start - b.start);
+  if (spans.length === 0) return { rows: [], breaks: [], activeSeconds: 0, agentSeconds: 0, elapsedSeconds: 0 };
+
+  // Merge all runs into stretches of continuous activity.
+  const busy: { start: number; end: number }[] = [];
+  for (const s of spans) {
+    const last = busy.at(-1);
+    if (last && s.start <= last.end + gapSeconds * 1000) last.end = Math.max(last.end, s.end);
+    else busy.push({ start: s.start, end: s.end });
+  }
+  const active = busy.reduce((sum, b) => sum + (b.end - b.start), 0) || 1;
+  const sliver = busy.length > 1 ? Math.min(0.03, 0.25 / (busy.length - 1)) : 0; // share of the width each cut takes
+  const scale = (1 - sliver * (busy.length - 1)) / active;
+  const offsets: number[] = [];
+  let cursor = 0;
+  const breaks: Timeline['breaks'] = [];
+  busy.forEach((b, i) => {
+    offsets.push(cursor);
+    cursor += (b.end - b.start) * scale;
+    if (i < busy.length - 1) {
+      breaks.push({ x: cursor + sliver / 2, seconds: Math.round((busy[i + 1]!.start - b.end) / 1000) });
+      cursor += sliver;
+    }
+  });
+  const place = (t: number) => {
+    const i = Math.max(0, busy.findIndex((b) => t <= b.end));
+    const b = busy[i === -1 ? busy.length - 1 : i]!;
+    return offsets[busy.indexOf(b)]! + (Math.min(Math.max(t, b.start), b.end) - b.start) * scale;
+  };
+
+  const rows = new Map<string, TimelineRow>();
+  for (const s of spans) {
+    const key = s.run.ticketId ? `t:${s.run.ticketId}` : `g:${ROLE_INFO[s.run.role]?.group ?? 'Other'}`;
+    const row = rows.get(key) ?? { label: s.run.ticketId ? `Ticket ${s.run.ticketId}` : (ROLE_INFO[s.run.role]?.group ?? 'Other'), ticketId: s.run.ticketId, bars: [], seconds: 0 };
+    const seconds = Math.round((s.end - s.start) / 1000);
+    row.bars.push({ x: place(s.start), w: Math.max(0.004, place(s.end) - place(s.start)), run: s.run, seconds });
+    row.seconds += seconds;
+    rows.set(key, row);
+  }
+  const first = (r: TimelineRow) => Math.min(...r.bars.map((b) => b.x));
+  const ordered = [...rows.values()].sort((a, b) => {
+    // Stage work in pipeline order, tickets in the order they started.
+    if (!a.ticketId && !b.ticketId) return GROUP_ORDER.indexOf(a.label) - GROUP_ORDER.indexOf(b.label);
+    return first(a) - first(b);
+  });
+  return {
+    rows: ordered,
+    breaks,
+    activeSeconds: Math.round(active / 1000),
+    agentSeconds: spans.reduce((sum, s) => sum + Math.round((s.end - s.start) / 1000), 0),
+    elapsedSeconds: Math.round((Math.max(...spans.map((s) => s.end)) - spans[0]!.start) / 1000),
+  };
+}
+
+export function duration(seconds: number): string {
+  if (seconds < 60) return `${Math.max(0, Math.round(seconds))}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ${String(Math.round((seconds % 3600) / 60)).padStart(2, '0')}m`;
+  return `${Math.floor(seconds / 86_400)}d ${Math.round((seconds % 86_400) / 3600)}h`;
+}

@@ -160,6 +160,9 @@ export function orderAccounts(usable: RoleAssignment[], primary: RoleAssignment,
   return [...rank.map((r) => r.a), ...usable.filter((a) => !same(a))];
 }
 
+/** How many agents are running right now, across all projects. */
+export const agentsRunning = () => [...inUse.values()].reduce((a, b) => a + b, 0);
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignment, settings: Settings): Promise<{ run: Run; limited: boolean }> {

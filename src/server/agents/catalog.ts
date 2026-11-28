@@ -1,4 +1,7 @@
 import type { AgentId, ModelOption, TierModels } from '../../shared/types.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { runProcess } from './process.ts';
 
 // What an installed tool can tell us about itself: whether it still accepts
@@ -11,11 +14,15 @@ type CliId = Exclude<AgentId, 'mock'>;
 interface CatalogSpec {
   npmPackage: string;
   updateCommand: string;
+  /** The program and arguments that perform the update. `command` is the tool as configured in settings. */
+  update(command: string): { cmd: string; args: string[] };
   /** Arguments that print the help text listing the options the harness uses. */
   helpArgs: string[];
   /** Options the adapter passes. If the help text stops mentioning one, the tool changed. */
   requiredFlags: string[];
   models(command: string, help: string): Promise<ModelOption[]>;
+  /** The model this tool uses when the harness names none, if that can be read from its own configuration. */
+  defaultModel?(): string | undefined;
   suggestTiers(models: ModelOption[]): TierModels;
 }
 
@@ -35,6 +42,7 @@ export const CATALOG: Record<CliId, CatalogSpec> = {
   claude: {
     npmPackage: '@anthropic-ai/claude-code',
     updateCommand: 'claude update',
+    update: (command) => ({ cmd: command, args: ['update'] }),
     helpArgs: ['--help'],
     requiredFlags: ['--print', '--output-format', '--verbose', '--permission-mode', '--allowedTools', '--model'],
     // Claude Code has no command that lists models; its help names the aliases it accepts.
@@ -50,6 +58,7 @@ export const CATALOG: Record<CliId, CatalogSpec> = {
   codex: {
     npmPackage: '@openai/codex',
     updateCommand: 'codex update',
+    update: (command) => ({ cmd: command, args: ['update'] }),
     helpArgs: ['exec', '--help'],
     requiredFlags: ['--sandbox', '--skip-git-repo-check', '--color', '--model'],
     async models(command) {
@@ -59,6 +68,16 @@ export const CATALOG: Record<CliId, CatalogSpec> = {
         return (parsed.models ?? []).filter((m) => m.slug && m.visibility !== 'hide').map((m) => ({ id: m.slug!, description: m.description }));
       } catch {
         return [];
+      }
+    },
+    // Codex keeps its default in a `model = "..."` line of its config file ($CODEX_HOME, or ~/.codex).
+    defaultModel() {
+      try {
+        const text = fs.readFileSync(path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'), 'config.toml'), 'utf8');
+        // Only the top-level setting counts: stop at the first [section].
+        return /^model\s*=\s*["']([^"']+)["']/m.exec(text.split(/^\[/m)[0] ?? '')?.[1];
+      } catch {
+        return undefined;
       }
     },
     // The catalogue describes each model in a sentence; these pick on that wording and are only a starting point.
@@ -74,6 +93,8 @@ export const CATALOG: Record<CliId, CatalogSpec> = {
   gemini: {
     npmPackage: '@google/gemini-cli',
     updateCommand: 'npm install -g @google/gemini-cli@latest',
+    // Gemini CLI has no update command of its own; this is right only if it was installed with npm.
+    update: () => ({ cmd: 'npm', args: ['install', '-g', '@google/gemini-cli@latest'] }),
     helpArgs: ['--help'],
     requiredFlags: ['--prompt', '--approval-mode', '--skip-trust', '--output-format', '--model'],
     async models(command, help) {
@@ -90,6 +111,7 @@ export const CATALOG: Record<CliId, CatalogSpec> = {
   opencode: {
     npmPackage: 'opencode-ai',
     updateCommand: 'opencode upgrade',
+    update: (command) => ({ cmd: command, args: ['upgrade'] }),
     helpArgs: ['run', '--help'],
     requiredFlags: ['--model', '--auto'],
     async models(command) {
@@ -120,6 +142,7 @@ async function latestVersion(pkg: string): Promise<string> {
 
 export interface Inspection {
   missingFlags: string[];
+  warning?: string;
   newerVersion?: string;
   updateCommand: string;
   models: ModelOption[];
@@ -131,12 +154,38 @@ export async function inspect(id: CliId, command: string, installedVersion: stri
   const spec = CATALOG[id];
   const help = await run(command, spec.helpArgs);
   const [models, latest] = await Promise.all([spec.models(command, help), latestVersion(spec.npmPackage)]);
+  const newer = isNewer(latest, installedVersion) ? latest : undefined;
+  // A default model this installed version has never heard of is the usual sign of an old command-line
+  // tool sharing its settings with a newer app: the app can use the model, this version cannot.
+  const preferred = spec.defaultModel?.();
+  const unknown = preferred && models.length > 0 && !models.some((m) => m.id === preferred);
   return {
+    warning: unknown
+      ? `This tool's own default model is "${preferred}", which this installed version does not know. Runs that do not name a model will fail. ${newer ? `Update the tool (version ${newer} is available), or` : 'Either update the tool, or'} choose a model from its list for each role that uses it.`
+      : undefined,
     // No help text at all means we could not check, which is not the same as incompatible.
     missingFlags: help ? spec.requiredFlags.filter((f) => !help.includes(f)) : [],
-    newerVersion: isNewer(latest, installedVersion) ? latest : undefined,
+    newerVersion: newer,
     updateCommand: spec.updateCommand,
     models,
     suggestedTiers: spec.suggestTiers(models),
   };
+}
+
+const updating = new Set<string>();
+
+/**
+ * Run a tool's own update. This changes a program installed on this computer,
+ * so it only ever happens when the owner presses the button for it.
+ */
+export async function updateTool(id: CliId, command: string): Promise<{ ok: boolean; output: string }> {
+  if (updating.has(id)) throw new Error('This tool is already being updated.');
+  updating.add(id);
+  try {
+    const { cmd, args } = CATALOG[id].update(command);
+    const res = await runProcess(cmd, args, { cwd: os.homedir(), timeoutMs: 10 * 60_000 });
+    return { ok: res.exitCode === 0 && !res.timedOut, output: res.output.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').trim().slice(-2500) };
+  } finally {
+    updating.delete(id);
+  }
 }
