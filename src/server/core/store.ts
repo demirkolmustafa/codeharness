@@ -103,6 +103,11 @@ export function verifyDir(projectId: string): string {
 }
 
 /** Where one piece of parallel work (a ticket, a tester) has its own copy of the code. Outside the workspace on purpose. */
+/** Where pictures of the product taken for a ticket are kept. */
+export function screensDir(projectId: string, ticketId: string): string {
+  return path.join(projectDir(projectId), 'screens', ticketId.toLowerCase().replace(/[^a-z0-9-]+/g, '-'));
+}
+
 export function workDir(projectId: string, name: string): string {
   return path.join(projectDir(projectId), 'work', name.toLowerCase().replace(/[^a-z0-9-]+/g, '-'));
 }

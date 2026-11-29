@@ -16,6 +16,7 @@ Produce:
    - **How to run it locally**: the exact commands to install, start and stop the product on one computer, with test data. Testers rely on this.
 2. One ADR per significant decision in `docs/adr/NNNN-short-title.md` (decision, why, alternatives, consequences).
 3. `.harness/checks.json`: the shell commands the harness will run after every ticket to verify the project. Shape:
+   If the product has anything a person looks at (a web page, an app screen, a browser extension panel), also add a `screenshots` command to that file. It must start the product by itself with made-up example data, save a picture of each main screen as `.harness/tmp/screens/01-name.png`, `02-name.png` and so on (at most 8, PNG), and then stop. It must need no account, key or network service. The harness runs it when a frontend ticket passes and shows the pictures to the product owner, who approves what they can see. Leave it out for a product with no screen.
 
 ```json
 {"install":"...","test":"...","acceptance":"...","lint":"...","typecheck":"..."}

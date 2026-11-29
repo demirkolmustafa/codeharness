@@ -1,3 +1,4 @@
+import { ProjectCards } from './Glance.tsx';
 import { STAGE_INFO } from '../shared/pipeline.ts';
 import { useCallback, useEffect, useState } from 'react';
 import type { Meta } from '../shared/types.ts';
@@ -90,23 +91,10 @@ function Home({ meta, projects }: { meta?: Meta; projects: ProjectSummary[] }) {
   return (
     <div className="page narrow">
       {hasProjects && (
-        <div className={`card ${waiting.length ? 'now awaiting_approval' : ''}`}>
-          <h3>{waiting.length ? `Waiting for you (${waiting.length})` : 'Nothing is waiting for you'}</h3>
-          {waiting.map((p) => (
-            <a key={p.id} className="home-row" href={`#/p/${p.id}`}>
-              <strong>{p.name}</strong>
-              <span>{waitingFor(p)}</span>
-              <span className={`pill status ${p.status}`}>{p.status === 'failed' ? 'Look at it' : p.status === 'awaiting_answers' ? 'Answer' : p.gate?.escalation?.kind === 'question' ? 'Answer' : 'Decide'}</span>
-            </a>
-          ))}
-          {working.length > 0 && <p className="muted small home-working">The team is working on: {working.map((p, i) => <span key={p.id}>{i > 0 && ', '}<a href={`#/p/${p.id}`}>{p.name}</a> ({STAGE_INFO[p.stage].title.toLowerCase()})</span>)}.</p>}
-          {quiet.length > 0 && (
-            <details className="evidence">
-              <summary>{quiet.length} finished project(s)</summary>
-              {quiet.map((p) => <a key={p.id} className="home-row" href={`#/p/${p.id}`}><strong>{p.name}</strong><span className="muted">Finished</span></a>)}
-            </details>
-          )}
-        </div>
+        <section className="home-projects">
+          <h2>{waiting.length ? `${waiting.length} project${waiting.length === 1 ? '' : 's'} waiting for you` : 'Nothing is waiting for you'}</h2>
+          <ProjectCards projects={projects} />
+        </section>
       )}
       <h1>Your software team</h1>
       <p className="lead">

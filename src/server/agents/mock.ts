@@ -119,7 +119,7 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, 'package.json', json({ name: 'demo', version: '0.0.1', type: 'module', private: true }) + '\n');
         // Scenario: a real architect writes the ignore file its stack needs, without the harness's line in it.
         if (has('gitignore')) write(cwd, '.gitignore', 'node_modules/\ndist/\n.env\n');
-        write(cwd, '.harness/checks.json', json({ test: 'node --test "test/*.test.js"', acceptance: 'node --test "acceptance/*.test.js"' }) + '\n');
+        write(cwd, '.harness/checks.json', json({ test: 'node --test "test/*.test.js"', acceptance: 'node --test "acceptance/*.test.js"', ...(has('screens') ? { screenshots: 'mkdir -p .harness/tmp/screens && printf demo-picture > .harness/tmp/screens/01-greeting.png && printf x > .harness/tmp/screens/notes.txt' } : has('badscreens') ? { screenshots: 'echo "Error: no browser here" && exit 3' } : {}) }) + '\n');
         break;
       case 'plan':
         write(cwd, out, json({

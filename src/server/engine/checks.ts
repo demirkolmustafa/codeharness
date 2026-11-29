@@ -14,6 +14,8 @@ const ChecksSchema = z.object({
   acceptance: z.string().min(1),
   lint: z.string().min(1).optional(),
   typecheck: z.string().min(1).optional(),
+  /** Optional: starts the product, saves pictures of its screens to .harness/tmp/screens/, and stops. */
+  screenshots: z.string().min(1).optional(),
 });
 export type Checks = z.infer<typeof ChecksSchema>;
 
@@ -123,3 +125,37 @@ export function describeFailures(results: CheckResult[]): string {
     .map((r) => `The check "${r.name}" (\`${r.command}\`) failed. Output:\n\n${r.output.slice(-3000)}`)
     .join('\n\n');
 }
+
+const PICTURE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(png|jpe?g|webp)$/;
+
+/**
+ * Take pictures of the real product at one exact commit, if the project says
+ * how (the `screenshots` command in .harness/checks.json). Runs in a clean copy,
+ * like the checks, and copies the pictures to `outDir`. Returns their names, or
+ * the reason none could be taken. Never throws: pictures are a help for the
+ * owner, not a condition of the work.
+ */
+export async function captureScreens(ws: string, ref: string, scratch: string, outDir: string): Promise<{ files: string[]; problem?: string }> {
+  const settings = getSettings();
+  try {
+    await checkoutClean(ws, await shaOf(ws, ref), scratch);
+    const checks = loadChecks(scratch);
+    if (!checks.screenshots) return { files: [] };
+    const env = { ...checkEnv(process.env, settings.shieldCredentials, settings.passThroughEnv).env, CI: 'true' };
+    if (checks.install) await runProcess('sh', ['-c', checks.install], { cwd: scratch, timeoutMs: 15 * 60_000, env });
+    const from = path.join(scratch, '.harness', 'tmp', 'screens');
+    fs.rmSync(from, { recursive: true, force: true });
+    const res = await runProcess('sh', ['-c', checks.screenshots], { cwd: scratch, timeoutMs: 5 * 60_000, env });
+    const found = fs.existsSync(from) ? fs.readdirSync(from).filter((f) => PICTURE.test(f) && fs.statSync(path.join(from, f)).size < 4_000_000).sort().slice(0, 8) : [];
+    if (found.length === 0) return { files: [], problem: res.exitCode === 0 ? 'The command ran but saved no pictures.' : `The command that takes them failed: ${failureLines(res.output, 2).join(' · ') || res.output.trim().split('\n').pop() || 'no output'}`.slice(0, 300) };
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.mkdirSync(outDir, { recursive: true });
+    for (const f of found) fs.copyFileSync(path.join(from, f), path.join(outDir, f));
+    return { files: found };
+  } catch (err) {
+    return { files: [], problem: err instanceof Error ? err.message.slice(0, 300) : String(err) };
+  } finally {
+    await removeClean(ws, scratch).catch(() => undefined);
+  }
+}
+

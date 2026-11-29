@@ -87,6 +87,30 @@ describe('the pictures for the owner', () => {
   });
 });
 
+describe('pictures of the real product', () => {
+  it('takes them from the version that passed, for tickets a person will see, when the project says how', async () => {
+    const { screensDir } = await import('../src/server/core/store.ts');
+    const p = await finished('[demo:screens]');
+    const seen = p.tickets.filter((t) => t.screens?.length);
+    expect(seen.map((t) => [t.discipline, t.screens])).toEqual([['frontend', ['01-greeting.png']]]); // only picture files, only frontend tickets
+    expect(fs.readFileSync(path.join(screensDir(p.id, seen[0]!.id), '01-greeting.png'), 'utf8')).toBe('demo-picture');
+    expect(p.tickets.filter((t) => t.discipline !== 'frontend').every((t) => t.screens === undefined)).toBe(true);
+  });
+
+  it('carries on without pictures when they cannot be taken, and says why', async () => {
+    const p = await finished('[demo:badscreens]');
+    expect(p.status).toBe('done');
+    const t = p.tickets.find((x) => x.discipline === 'frontend')!;
+    expect(t.screens).toBeUndefined();
+    expect(t.warnings!.join(' ')).toMatch(/Pictures of the product could not be taken for this ticket\. The command that takes them failed: Error: no browser here/);
+  });
+
+  it('has none, and no warning, for a project that does not provide a way to take them', async () => {
+    const p = await finished();
+    expect(p.tickets.every((t) => t.screens === undefined && !(t.warnings ?? []).some((w) => w.startsWith('Pictures')))).toBe(true);
+  });
+});
+
 describe('the council', () => {
   it('asks three other viewpoints on different roles before the advisor answers, only when asked to', async () => {
     const p = await finished();

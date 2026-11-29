@@ -1,3 +1,5 @@
+import { Journey, Scorecard, TeamBoard } from './Glance.tsx';
+import { GlossaryContext, Md, parseGlossary } from './Md.tsx';
 import { ArchitectureView } from './ArchitectureView.tsx';
 import { ProductView } from './ProductView.tsx';
 import { LessonsCard } from './Lessons.tsx';
@@ -5,8 +7,6 @@ import { AdvisorPanel } from './AdvisorPanel.tsx';
 import { PublishPanel } from './PublishPanel.tsx';
 import { readable } from '../shared/readable.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { AUTONOMY_INFO, ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
 import { AUTONOMY_LEVELS, IDEA_DECISIONS, STAGES, type Autonomy, type Example, type IdeaDecision, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
 import { api, onServerEvent, type ProjectDetail } from './api.ts';
@@ -20,6 +20,12 @@ export function ProjectView({ id }: { id: string }) {
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'progress' | 'product' | 'architecture' | 'documents' | 'tickets' | 'activity'>('progress');
   const [retryNote, setRetryNote] = useState('');
+  const [glossary, setGlossary] = useState<Record<string, string>>({});
+  const hasGlossary = detail?.docs.includes('docs/glossary.md');
+  useEffect(() => {
+    if (!hasGlossary) return;
+    api.artifact(id, 'docs/glossary.md').then((a) => setGlossary(parseGlossary(a.content))).catch(() => undefined);
+  }, [id, hasGlossary]);
   const [advisorOpen, setAdvisorOpen] = useState(() => { try { return localStorage.getItem('advisor') !== 'closed'; } catch { return true; } });
   const showAdvisor = (open: boolean) => { setAdvisorOpen(open); try { localStorage.setItem('advisor', open ? 'open' : 'closed'); } catch { /* remembering it is a convenience only */ } };
 
@@ -40,6 +46,7 @@ export function ProjectView({ id }: { id: string }) {
   const askAdvisor = (question: string) => { showAdvisor(true); void act(() => api.askAdvisor(id, question)); };
 
   return (
+    <GlossaryContext.Provider value={glossary}>
     <div className={`project-layout ${advisorOpen ? 'with-advisor' : ''}`}>
     <div className="page">
       <header className="project-head">
@@ -55,13 +62,14 @@ export function ProjectView({ id }: { id: string }) {
         </label>
       </header>
 
-      <Stepper project={project} />
+      <Journey project={project} docs={docs} onOpen={setTab} />
 
       <section className={`card now ${project.status}`}>
         <div className="now-head">
           <span className={`pill status ${project.status}`}>{project.status === 'awaiting_approval' && project.gate?.escalation ? (project.gate.escalation.kind === 'question' ? 'Needs your answer' : 'Needs your decision') : STATUS_LABEL[project.status]}</span>
           <span className="muted">{STAGE_INFO[project.stage].plain}</span>
         </div>
+        {(project.status === 'running' || project.status === 'idle') && <TeamBoard project={project} compact />}
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
         {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.filter((r) => r.task !== 'explain' && r.task !== 'advise').length}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
@@ -115,7 +123,9 @@ export function ProjectView({ id }: { id: string }) {
         </details>
       )}
       {project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
+      {tab === 'progress' && <Scorecard project={project} />}
       {tab === 'progress' && <ProgressView project={project} />}
+      {tab === 'progress' && <section className="card"><h3>The team</h3><p className="muted small">One card per role. A pulsing mark means that role is working right now.</p><TeamBoard project={project} /></section>}
       {tab === 'progress' && <LessonsCard project={project} onChanged={load} />}
       {tab === 'product' && <ProductView project={project} onChanged={load} />}
       {tab === 'architecture' && <ArchitectureView project={project} onChanged={load} />}
@@ -125,6 +135,7 @@ export function ProjectView({ id }: { id: string }) {
     </div>
     {advisorOpen ? <AdvisorPanel project={project} onChanged={load} onClose={() => showAdvisor(false)} /> : <button type="button" className="advisor-tab" onClick={() => showAdvisor(true)}>Advisor</button>}
     </div>
+    </GlossaryContext.Provider>
   );
 }
 
@@ -236,12 +247,12 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
       {gate.simple && (
         <div className="simple">
           <strong className="simple-head">In simpler words</strong>
-          <Markdown remarkPlugins={[remarkGfm]}>{gate.simple.explanation}</Markdown>
+          <Md>{gate.simple.explanation}</Md>
           {gate.simple.terms.length > 0 && <dl>{gate.simple.terms.map((t) => <div key={t.term}><dt>{t.term}</dt><dd>{t.meaning}</dd></div>)}</dl>}
           <p className="muted small">Written by an agent to help you read the message below. The message below is what you are deciding on.</p>
         </div>
       )}
-      <Markdown remarkPlugins={[remarkGfm]}>{readable(gate.summary)}</Markdown>
+      <Md>{readable(gate.summary)}</Md>
       <p className="explain-row">
         <button type="button" className="link" disabled={explaining} onClick={onExplain}>{explaining ? 'Writing a simpler explanation…' : gate.simple ? 'Explain it again' : 'Explain this more simply'}</button>
         <button type="button" className="link" onClick={() => onAsk(`I am being asked to decide on "${gate.title}". Help me understand it, tell me my options and what you recommend.`)}>Ask the advisor about this</button>
@@ -270,6 +281,7 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
           <TicketDetail ticket={ticket} examples={project.examples} />
         </details>
       )}
+      {ticket && !esc && <Pictures projectId={project.id} ticket={ticket} />}
       {ticket && !esc && <StepStrip ticket={ticket} runs={project.runs} />}
       {ticket && !esc && (
         <details className="evidence">
@@ -277,6 +289,7 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
           <TicketDetail ticket={ticket} examples={project.examples} />
         </details>
       )}
+      {(gate.stage === 'verify' || gate.stage === 'security') && <Scorecard project={project} />}
       {gate.stage === 'verify' && project.verification && (
         <div>
           <table className="table">
@@ -384,7 +397,7 @@ function ArtifactView({ id, path }: { id: string; path: string }) {
     <details className="artifact" open>
       <summary><code>{path}</code></summary>
       <div className="doc">
-        {content === undefined ? <span className="muted">Loading…</span> : path.endsWith('.md') ? <Markdown remarkPlugins={[remarkGfm]}>{content}</Markdown> : <pre>{content}</pre>}
+        {content === undefined ? <span className="muted">Loading…</span> : path.endsWith('.md') ? <Md>{content}</Md> : <pre>{content}</pre>}
       </div>
     </details>
   );
@@ -454,7 +467,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
   const mine = examples.filter((e) => ticket.examples.includes(e.id));
   return (
     <div className="ticket-detail">
-      <Markdown remarkPlugins={[remarkGfm]}>{readable(ticket.description)}</Markdown>
+      <Md>{readable(ticket.description)}</Md>
       {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
       {ticket.diagnosis && (
         <div className="banner warn">
@@ -484,7 +497,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
       {ticket.review && (
         <div>
           <p><span className={`pill ${ticket.review.verdict === 'approve' ? 'ok' : 'bad'}`}>review: {ticket.review.verdict}</span></p>
-          <Markdown remarkPlugins={[remarkGfm]}>{readable(ticket.review.summary)}</Markdown>
+          <Md>{readable(ticket.review.summary)}</Md>
           {ticket.review.findings.length > 0 && <ul className="findings">{ticket.review.findings.map((f, i) => <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.file && <code>{f.file}</code>} {f.summary}</li>)}</ul>}
           {ticket.secondReview && <p><span className={`pill ${ticket.secondReview.verdict === 'approve' ? 'ok' : 'bad'}`}>second review: {ticket.secondReview.verdict}</span> {ticket.secondReview.summary}</p>}
         </div>
@@ -561,3 +574,24 @@ function LogView({ id, runId, live }: { id: string; runId: string; live: boolean
   }, [log]);
   return <pre className="log" ref={ref}>{log || 'No output yet.'}</pre>;
 }
+
+/** Pictures of the real product, taken from the exact version that passed. */
+function Pictures({ projectId, ticket }: { projectId: string; ticket: Ticket }) {
+  if (!ticket.screens?.length) return null;
+  const src = (f: string) => `/api/projects/${projectId}/screens/${encodeURIComponent(ticket.id)}/${encodeURIComponent(f)}`;
+  return (
+    <div className="pictures">
+      <h4>What it looks like now</h4>
+      <div className="picture-row">
+        {ticket.screens.map((f) => (
+          <a key={f} href={src(f)} target="_blank" rel="noreferrer" title="Open at full size">
+            <img src={src(f)} alt={`The product: ${f.replace(/^\d+-/, '').replace(/\.\w+$/, '').replace(/[-_]/g, ' ')}`} loading="lazy" />
+            <span>{f.replace(/^\d+-/, '').replace(/\.\w+$/, '').replace(/[-_]/g, ' ')}</span>
+          </a>
+        ))}
+      </div>
+      <p className="muted small">Taken by the harness from the version it checked, using made-up example data. Click a picture to see it at full size.</p>
+    </div>
+  );
+}
+

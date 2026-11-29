@@ -1,6 +1,5 @@
+import { Md } from './Md.tsx';
 import { useEffect, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import type { AdviceAction, Project } from '../shared/types.ts';
 import { readable } from '../shared/readable.ts';
 import { api } from './api.ts';
@@ -73,7 +72,7 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
         )}
         {messages.map((m) => (
           <div key={m.id} className={`msg ${m.from} ${m.failed ? 'failed' : ''}`}>
-            {m.from === 'owner' ? <p>{m.text}</p> : <Markdown remarkPlugins={[remarkGfm]}>{readable(m.text)}</Markdown>}
+            {m.from === 'owner' ? <p>{m.text}</p> : <Md>{readable(m.text)}</Md>}
             {m.voices && m.voices.length > 0 && (
               <details className="evidence voices">
                 <summary>The {m.voices.length} separate viewpoints it heard</summary>

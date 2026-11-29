@@ -21,7 +21,7 @@ import { updateTool } from '../agents/catalog.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
-import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
+import { screensDir, HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
 import { agentsRunning } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
 import { createProject, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
@@ -240,6 +240,15 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const result = await testProvider(z.enum(PROVIDER_IDS).parse(req.params.id));
     void detectAgents(getSettings(), true);
     return { ...result, providers: providerStatuses() };
+  });
+
+  // Pictures of the real product, taken when a ticket passed.
+  app.get<{ Params: { id: string; ticket: string; file: string } }>('/api/projects/:id/screens/:ticket/:file', async (req, reply) => {
+    const { id, ticket, file } = req.params;
+    if (!isValidId(id) || !/^[A-Za-z0-9-]{1,20}$/.test(ticket) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(png|jpe?g|webp)$/.test(file)) return reply.code(404).send({ error: 'Not found' });
+    const abs = path.join(screensDir(id, ticket), file);
+    if (!fs.existsSync(abs)) return reply.code(404).send({ error: 'Not found' });
+    return reply.type(file.endsWith('.png') ? 'image/png' : file.endsWith('.webp') ? 'image/webp' : 'image/jpeg').header('Cache-Control', 'no-cache').send(fs.readFileSync(abs));
   });
 
   // The pictures: the architecture map and the sketches of the screens.

@@ -11,9 +11,9 @@ import { AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
-import { isValidId, journal, loadProject, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
+import { isValidId, journal, loadProject, screensDir, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
-import { failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
+import { captureScreens, failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
 import { addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
 import { ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
@@ -1133,6 +1133,7 @@ export function ticketGateSummary(ticket: Ticket, sha: string): string {
       checks.length ? `All ${checks.length} automatic checks passed on a clean copy of the code (${checks.map((c) => c.name).join(', ')}).` : 'The automatic checks passed on a clean copy of the code.',
       ...(ticket.examples.length ? [`${proven} of the ${ticket.examples.length} approved example(s) for this ticket are proven by a passing test.`] : []),
       `A second agent, which did not write the code, reviewed it and ${review?.verdict === 'approve' ? 'approved it' : 'asked for changes that were then made'}.`,
+      ticket.screens?.length ? `${ticket.screens.length} picture(s) of the real product were taken from this exact version. They are shown below.` : '',
       ticket.secondReview ? 'Because this ticket touches a sensitive area, another independent reviewer checked it as well, and also passed it.' : '',
       ...(own?.checked ?? []).map((c) => `Confirmed by the reviewer: ${c}`),
     ])}`,
@@ -1524,6 +1525,13 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
 
   ticket.lastFailure = undefined;
   ticket.evidence = { baseSha, candidateSha: accepted.sha, verifiedAt: new Date().toISOString(), diffStat: await diffStatFromMain(dir) };
+  // For something a person will see: pictures of the real product, so the owner approves what they can look at.
+  if (ticket.discipline === 'frontend') {
+    const shots = await captureScreens(dir, 'HEAD', workDir(project.id, `screens-${ticket.id}`), screensDir(project.id, ticket.id));
+    ticket.screens = shots.files.length ? shots.files : undefined;
+    ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('Pictures of the product'));
+    if (shots.problem) ticket.warnings.push(`Pictures of the product could not be taken for this ticket. ${shots.problem}`);
+  }
   rememberVerified(project, accepted.tree);
   const unseen = ticket.examples.filter((id) => ticket.exampleResults?.[id]?.state !== 'passed');
   ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('No passing acceptance test could be matched'));
