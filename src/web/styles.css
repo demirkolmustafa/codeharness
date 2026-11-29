@@ -253,8 +253,8 @@ textarea { resize: vertical; }
 .row.five { grid-template-columns: repeat(5, 1fr); align-items: end; }
 @media (max-width: 900px) { .row.five { grid-template-columns: 1fr 1fr; } }
 /* ---- several agents at once ---- */
-.agents { display: grid; gap: .6rem; }
-.agent-run { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.agents { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+.agent-run { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; overflow: hidden; }
 .agent-run > summary { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; cursor: pointer; flex-wrap: wrap; }
 .agent-run > summary .who { font-weight: 600; }
 .agent-run > summary .last { flex: 1 1 14rem; min-width: 0; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
