@@ -24,7 +24,8 @@ import { subscribe } from '../core/events.ts';
 import { screensDir, HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
 import { agentsRunning } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
-import { createProject, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
+import { createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
+import { checkingNow } from '../engine/checks.ts';
 
 const NewProject = z.object({
   name: z.string().trim().min(1).max(80),
@@ -259,6 +260,7 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   });
 
   // The pictures: the architecture map and the sketches of the screens.
+  app.get<{ Params: { id: string } }>('/api/projects/:id/checking', async (req) => ({ checking: checkingNow(mustLoad(req.params.id).workspace) ?? null }));
   app.post<{ Params: { id: string } }>('/api/projects/:id/visuals', async (req) => redrawVisuals(req.params.id));
 
   // Lessons: what the team learned on a project, and the ones the owner carries into every project.

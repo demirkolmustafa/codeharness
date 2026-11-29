@@ -167,7 +167,7 @@ function Working({ project }: { project: Project }) {
       </div>
     );
   }
-  if (running.length === 0) return <p className="muted"><span className="spinner" /> Running checks or preparing the next step…</p>;
+  if (running.length === 0) return <Checking id={project.id} />;
   if (running.length === 1) {
     const run = running[0]!;
     return (
@@ -184,6 +184,31 @@ function Working({ project }: { project: Project }) {
     <div>
       <p><span className="spinner" /> <strong>{running.length} agents</strong> are working at the same time. Open one to follow it.</p>
       <div className="agents">{running.map((run) => <AgentRun key={run.id} id={project.id} run={run} />)}</div>
+    </div>
+  );
+}
+
+const CHECK_WORDS: Record<string, string> = { install: 'installing what the project needs', typecheck: 'checking the code for type errors', lint: 'checking the code style', architecture: 'checking the architecture rules', test: 'running the unit tests', acceptance: 'running the acceptance tests (these use the product for real, so they are the slowest)' };
+
+/** What the harness itself is doing when no agent is working: which of the project's checks is running, and for how long. */
+function Checking({ id }: { id: string }) {
+  const [state, setState] = useState<{ name: string; step: number; of: number; startedAt: string } | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    let live = true;
+    const ask = () => api.checking(id).then((r) => { if (live) setState(r.checking); }).catch(() => undefined);
+    ask();
+    const poll = setInterval(ask, 3000);
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => { live = false; clearInterval(poll); clearInterval(tick); };
+  }, [id]);
+  if (!state) return <p className="muted"><span className="spinner" /> Preparing the next step…</p>;
+  const secs = Math.max(0, Math.round((now - new Date(state.startedAt).getTime()) / 1000));
+  return (
+    <div>
+      <p><span className="spinner" /> <strong>No agent is working right now: the harness is running the project's own checks.</strong></p>
+      <p className="muted">Check {state.step} of {state.of}: {CHECK_WORDS[state.name] ?? state.name}. Running for {secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`}. A check is stopped after 15 minutes if it has not finished.</p>
+      {secs > 300 && <p className="muted small">This one is slow. A test that waits for something on a screen that never appears uses its whole waiting time before it fails, and several of those add up.</p>}
     </div>
   );
 }

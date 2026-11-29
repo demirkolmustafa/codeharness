@@ -46,6 +46,10 @@ export interface Verified {
  * This is cleaner than checking in place but it is not a separate machine:
  * the commands still run on this computer as the same user.
  */
+/** Which check of which project is running at this moment, so the page can say what the harness itself is busy with. Kept in memory only. */
+const checking = new Map<string, { name: string; step: number; of: number; startedAt: string }>();
+export const checkingNow = (ws: string) => checking.get(ws);
+
 export async function verifyCommit(ws: string, ref: string, scratch: string, only?: (keyof Checks)[]): Promise<Verified> {
   const settings = getSettings();
   const sha = await shaOf(ws, ref);
@@ -55,9 +59,11 @@ export async function verifyCommit(ws: string, ref: string, scratch: string, onl
     const checks = loadChecks(scratch);
     const order: (keyof Checks)[] = ['install', 'typecheck', 'lint', 'architecture', 'test', 'acceptance'];
     const results: CheckResult[] = [];
+    const planned = order.filter((name) => checks[name] && !(only && name !== 'install' && !only.includes(name)));
     for (const name of order) {
       const command = checks[name];
       if (!command || (only && name !== 'install' && !only.includes(name))) continue;
+      checking.set(ws, { name, step: planned.indexOf(name) + 1, of: planned.length, startedAt: new Date().toISOString() });
       const res = await runProcess('sh', ['-c', command], { cwd: scratch, timeoutMs: 15 * 60_000, env: { ...checkEnv(process.env, settings.shieldCredentials, settings.passThroughEnv).env, CI: 'true' } });
       const ok = res.exitCode === 0 && !res.timedOut;
       // The scratch path means nothing to anyone reading the output, and would make identical failures look different.
@@ -66,6 +72,7 @@ export async function verifyCommit(ws: string, ref: string, scratch: string, onl
     }
     return { sha, tree, results, ok: results.every((r) => r.ok) };
   } finally {
+    checking.delete(ws);
     await removeClean(ws, scratch);
   }
 }
