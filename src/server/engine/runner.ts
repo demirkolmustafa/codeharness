@@ -71,6 +71,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'env_check':
     case 'retrospective':
     case 'council_voice':
+    case 'arch_map':
+    case 'ux_screens':
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product
     case 'persona_test':
     case 'ux_test':

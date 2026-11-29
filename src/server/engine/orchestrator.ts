@@ -7,7 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
 import type { Attempt, Autonomy, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
-import { AUDIENCES, DISCIPLINES, STUCK_CAUSES } from '../../shared/types.ts';
+import { AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
@@ -618,9 +618,10 @@ async function step(project: Project): Promise<void> {
       requireFile(ws, 'docs/architecture.md', 'architect');
       loadChecks(ws); // fails with a clear message if missing or invalid
       await commitAll(ws, 'docs: architecture and decisions');
+      await drawVisuals(project);
       finishStage(project, 'architecture', { title: 'Architecture', summary: gateText(
         ['What this is', ['The UX designer described how people will use the product.', 'The architect chose the technology and split the product into parts.', 'Each big decision is written down with what was gained and what was given up.']],
-        ['What to check', ['Read the UX design first: do the screens and steps match how you picture the product?', 'In the decision records, look for anything that costs money, ties you to a company, or limits what the product can do later.', 'You do not need to judge the technology itself.']],
+        ['What to check', ['Look at the pictures first: the sketches of the screens and the map of the system are under the Product and Architecture tabs.', 'Do the screens and steps match how you picture the product?', 'In the decision records, look for anything that costs money, ties you to a company, or limits what the product can do later.', 'You do not need to judge the technology itself.']],
         ['What your approval does', ['The work is cut into small tickets, following this design.', 'Changing the design later is possible but costs rework.']],
       ), artifacts: [...existing(ws, ['docs/ux.md', 'docs/architecture.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
       return;
@@ -730,6 +731,19 @@ const OPEN_FILE = '.harness/tmp/open.json';
 type Stage = 'discover' | 'spec' | 'ideas';
 
 const ReadinessSchema = z.object({ verdict: z.enum(['ready', 'not_ready']), summary: z.string().max(1200).default(''), findings: z.array(z.object({ severity: z.enum(['blocker', 'major', 'minor']), title: z.string().min(1).max(300), detail: z.string().max(1200).optional(), fix: z.string().max(600).optional() })).max(20).default([]) });
+const Id = z.string().min(1).max(60).regex(/^[a-z0-9][a-z0-9-]*$/);
+const ArchMapSchema = z.object({
+  title: z.string().max(200).optional(),
+  nodes: z.array(z.object({ id: Id, name: z.string().min(1).max(60), layer: z.enum(LAYERS), does: z.string().max(600).default(''), why: z.string().max(400).optional(), holds: z.string().max(400).optional(), paths: z.array(z.string().max(200)).max(12).default([]) })).min(1).max(16),
+  links: z.array(z.object({ from: Id, to: Id, label: z.string().max(120).optional() })).max(30).default([]),
+  decisions: z.array(z.object({ title: z.string().min(1).max(200), node: z.string().max(60).optional(), chose: z.string().max(500).default(''), rejected: z.string().max(500).optional(), cost: z.string().max(300).optional(), lockIn: z.string().max(300).optional() })).max(20).default([]),
+  walkthroughs: z.array(z.object({ example: z.string().max(20).optional(), title: z.string().min(1).max(160), steps: z.array(z.object({ node: z.string().max(60), text: z.string().min(1).max(400) })).min(1).max(10) })).max(6).default([]),
+});
+const SketchesSchema = z.object({
+  applicable: z.boolean().default(true),
+  screens: z.array(z.object({ id: Id, name: z.string().min(1).max(80), purpose: z.string().max(400).optional(), elements: z.array(z.object({ type: z.enum(ELEMENT_TYPES).catch('text'), label: z.string().max(300).default(''), note: z.string().max(300).optional(), primary: z.boolean().optional() })).max(14).default([]) })).max(14).default([]),
+  flows: z.array(z.object({ from: Id, to: Id, action: z.string().max(160).optional() })).max(30).default([]),
+});
 const RetrospectiveSchema = z.object({ summary: z.string().max(1200).default(''), wentWell: z.array(z.string().max(400)).max(4).default([]), stuck: z.array(z.object({ what: z.string().max(400), why: z.string().max(400), cost: z.string().max(300).optional() })).max(5).default([]), unblockedBy: z.array(z.string().max(400)).max(4).default([]), nextTime: z.array(z.string().max(400)).max(5).default([]), lessons: z.array(z.string().max(400)).max(4).default([]) });
 const DiagnosisSchema = z.object({ cause: z.enum(STUCK_CAUSES), explanation: z.string().min(1).max(2000), evidence: z.string().max(4000).default(''), suggestion: z.string().max(3000).default(''), lesson: z.string().max(400).default('') });
 const EnvCheckSchema = z.object({ summary: z.string().max(600).default(''), problems: z.array(z.object({ command: z.string().max(300), reason: z.string().max(600), kind: z.string().max(40).default('other') })).max(10).default([]) });
@@ -1106,7 +1120,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export function ticketGateSummary(ticket: Ticket, sha: string): string {
   const review = ticket.review;
   const own = review?.forOwner;
-  const bullets = (items: string[]) => items.map((i) => `- ${i}`).join('\n');
+  const bullets = (items: string[]) => items.filter((i) => i.trim() !== '').map((i) => `- ${i}`).join('\n');
   const checks = ticket.checks ?? [];
   const minor = review?.findings.filter((f) => f.severity === 'minor').length ?? 0;
   const tests = Object.values(ticket.exampleResults ?? {});
@@ -1214,6 +1228,60 @@ function stuckReport(ticket: Ticket): string {
     'What was tried:',
     ...log.slice(-6).map((a) => `- Attempt ${a.n}: ${a.outcome.replace('_', ' ')}. ${a.error}${a.changed.length ? ` (changed ${a.changed.slice(0, 6).join(', ')})` : ' (changed nothing)'}`),
   ].filter(Boolean).join('\n');
+}
+
+/**
+ * Draw the pictures the owner is shown: the architecture as boxes and lines, and
+ * sketches of the screens. Each is one read-only agent run. A picture that cannot
+ * be made is simply absent; it is never a reason for the project to stop.
+ */
+export async function drawVisuals(project: Project, which: { map?: boolean; sketches?: boolean } = { map: true, sketches: true }): Promise<void> {
+  const ids = (list: { id: string }[]) => new Set(list.map((x) => x.id));
+  if (which.sketches) {
+    try {
+      const out = await runAgentForJson(project, { role: 'ux_designer', task: 'ux_screens', outputFile: '.harness/tmp/screens.json', vars: {} }, SketchesSchema);
+      const known = ids(out.screens);
+      project.sketches = { ...out, flows: out.flows.filter((f) => known.has(f.from) && known.has(f.to) && f.from !== f.to), at: new Date().toISOString() };
+    } catch {
+      /* no sketches */
+    }
+  }
+  if (which.map) {
+    try {
+      const out = await runAgentForJson(project, { role: 'architect', task: 'arch_map', outputFile: '.harness/tmp/arch-map.json', vars: {} }, ArchMapSchema);
+      const known = ids(out.nodes);
+      // Lines and steps that point at a box that does not exist are dropped, not drawn to nowhere.
+      project.archMap = {
+        ...out,
+        links: out.links.filter((l) => known.has(l.from) && known.has(l.to) && l.from !== l.to),
+        decisions: out.decisions.map((d) => ({ ...d, node: d.node && known.has(d.node) ? d.node : undefined })),
+        walkthroughs: out.walkthroughs.map((w) => ({ ...w, steps: w.steps.filter((st) => known.has(st.node)) })).filter((w) => w.steps.length > 0),
+        at: new Date().toISOString(),
+      };
+    } catch {
+      /* no map */
+    }
+  }
+  persist(project);
+}
+
+const drawing = new Set<string>();
+/** The owner asks for the pictures to be drawn (again), for a project whose architecture already exists. */
+export async function redrawVisuals(id: string): Promise<Project> {
+  notWhileAdvising(id);
+  const project = mustLoad(id);
+  if (live.has(id)) throw new Error('The team is working right now. Draw the pictures when it stops for you, or when it is finished.');
+  if (!fs.existsSync(path.join(project.workspace, 'docs/architecture.md'))) throw new Error('There is no architecture to draw yet. It is written in the Architect stage.');
+  if (drawing.has(id) || explaining.has(id)) throw new Error('The pictures are already being drawn.');
+  drawing.add(id);
+  explaining.add(id); // the owner's decisions wait, as they do for an explanation
+  try {
+    await drawVisuals(project);
+    return project;
+  } finally {
+    drawing.delete(id);
+    explaining.delete(id);
+  }
 }
 
 /** At the end: an honest account of how the project went, from the measured record. Never a reason for the project to fail. */

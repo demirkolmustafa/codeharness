@@ -1,3 +1,5 @@
+import { ArchitectureView } from './ArchitectureView.tsx';
+import { ProductView } from './ProductView.tsx';
 import { LessonsCard } from './Lessons.tsx';
 import { AdvisorPanel } from './AdvisorPanel.tsx';
 import { PublishPanel } from './PublishPanel.tsx';
@@ -16,7 +18,7 @@ import { PlanView, StepStrip, TimelineView } from './TicketViews.tsx';
 export function ProjectView({ id }: { id: string }) {
   const [detail, setDetail] = useState<ProjectDetail>();
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'progress' | 'documents' | 'tickets' | 'activity'>('progress');
+  const [tab, setTab] = useState<'progress' | 'product' | 'architecture' | 'documents' | 'tickets' | 'activity'>('progress');
   const [retryNote, setRetryNote] = useState('');
   const [advisorOpen, setAdvisorOpen] = useState(() => { try { return localStorage.getItem('advisor') !== 'closed'; } catch { return true; } });
   const showAdvisor = (open: boolean) => { setAdvisorOpen(open); try { localStorage.setItem('advisor', open ? 'open' : 'closed'); } catch { /* remembering it is a convenience only */ } };
@@ -99,9 +101,9 @@ export function ProjectView({ id }: { id: string }) {
       </section>
 
       <div className="tabs">
-        {(['progress', 'documents', 'tickets', 'activity'] as const).map((t) => (
+        {(['progress', 'product', 'architecture', 'documents', 'tickets', 'activity'] as const).map((t) => (
           <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-            {t === 'progress' ? 'Progress' : t === 'documents' ? `Documents (${docs.length})` : t === 'tickets' ? `Tickets (${project.tickets.length})` : `Activity (${project.runs.length})`}
+            {t === 'progress' ? 'Progress' : t === 'product' ? 'Product' : t === 'architecture' ? 'Architecture' : t === 'documents' ? `Documents (${docs.length})` : t === 'tickets' ? `Tickets (${project.tickets.length})` : `Activity (${project.runs.length})`}
           </button>
         ))}
       </div>
@@ -115,6 +117,8 @@ export function ProjectView({ id }: { id: string }) {
       {project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
       {tab === 'progress' && <ProgressView project={project} />}
       {tab === 'progress' && <LessonsCard project={project} onChanged={load} />}
+      {tab === 'product' && <ProductView project={project} onChanged={load} />}
+      {tab === 'architecture' && <ArchitectureView project={project} onChanged={load} />}
       {tab === 'documents' && <Documents id={id} docs={docs} />}
       {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
       {tab === 'activity' && <Activity id={id} runs={project.runs} />}

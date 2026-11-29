@@ -275,6 +275,30 @@ export const mockAdapter: AgentAdapter = {
         ] }));
         break;
       }
+      case 'arch_map':
+        write(cwd, out, json({
+          title: 'A greeting tool',
+          nodes: [
+            { id: 'person', name: 'The person', layer: 'people', does: 'Types a name and reads the greeting.', paths: [] },
+            { id: 'command', name: 'Command line', layer: 'screens', does: 'Takes the name the person typed and shows the answer.', why: 'It is the only thing a person touches.', paths: ['src/cli.js'] },
+            { id: 'greeter', name: 'Greeting rules', layer: 'logic', does: 'Decides what the greeting says and refuses an empty name.', why: 'The rules live in one place.', holds: 'Nothing is kept.', paths: ['src/greet.js'] },
+            { id: 'ghost', name: 'Nothing stored', layer: 'data', does: 'This product keeps no data.', paths: [] },
+          ],
+          links: [{ from: 'person', to: 'command', label: 'a name' }, { from: 'command', to: 'greeter', label: 'the name' }, { from: 'greeter', to: 'nowhere', label: 'dropped' }],
+          decisions: [{ title: 'Plain JavaScript, no framework', node: 'greeter', chose: 'Plain JavaScript.', rejected: 'A framework: too much for one rule.', cost: 'Nothing extra.', lockIn: 'None.' }],
+          walkthroughs: [{ example: 'E1', title: 'Greeting Ada', steps: [{ node: 'person', text: 'The person types the name Ada.' }, { node: 'command', text: 'The command line passes it on.' }, { node: 'greeter', text: 'The rules build "Hello, Ada!".' }, { node: 'missing', text: 'This step points nowhere.' }] }],
+        }));
+        break;
+      case 'ux_screens':
+        write(cwd, out, json(has('noscreen') ? { applicable: false, screens: [], flows: [] } : {
+          applicable: true,
+          screens: [
+            { id: 'ask', name: 'Ask for a name', purpose: 'The person says who to greet.', elements: [{ type: 'heading', label: 'Who should I greet?' }, { type: 'input', label: 'Name', note: 'required' }, { type: 'button', label: 'Greet', primary: true }] },
+            { id: 'result', name: 'The greeting', purpose: 'The person reads the greeting.', elements: [{ type: 'text', label: 'Hello, Ada!' }, { type: 'message', label: 'Please type a name.', note: 'shown when the name is empty' }, { type: 'nav', label: 'Greet someone else' }] },
+          ],
+          flows: [{ from: 'ask', to: 'result', action: 'presses Greet' }, { from: 'result', to: 'ask', action: 'chooses to greet someone else' }, { from: 'ask', to: 'nowhere', action: 'x' }],
+        }));
+        break;
       case 'retrospective':
         write(cwd, out, json({ summary: 'A small greeting tool was built without serious trouble.', wentWell: ['The examples were clear from the start.'], stuck: [{ what: 'Nothing stopped for long', why: 'The work was small.', cost: 'None.' }], unblockedBy: ['Your first answers.'], nextTime: ['Give the advisor your strongest model.'], lessons: ['Say in the first interview which language users read.'] }));
         break;

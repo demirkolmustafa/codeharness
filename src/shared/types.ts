@@ -72,7 +72,9 @@ export type TaskId =
   | 'env_check'
   | 'readiness'
   | 'retrospective'
-  | 'council_voice';
+  | 'council_voice'
+  | 'arch_map'
+  | 'ux_screens';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -295,6 +297,8 @@ export interface Ticket {
   warnings?: string[];
   feedback?: string;
   review?: Review;
+  /** Pictures of the real product taken when this ticket passed, by file name. */
+  screens?: string[];
   /** For sensitive tickets: the verdict of a second, independent reviewer. Both must pass. */
   secondReview?: Review;
   checks?: CheckResult[];
@@ -350,6 +354,28 @@ export interface Lesson {
   text: string;
   /** Where it came from, in a few words. */
   source: string;
+  at: string;
+}
+
+export const LAYERS = ['people', 'screens', 'logic', 'data', 'outside'] as const;
+export type Layer = (typeof LAYERS)[number];
+
+/** The architecture as a picture: boxes in five rows, what passes between them, and one action walked through. */
+export interface ArchMap {
+  title?: string;
+  nodes: { id: string; name: string; layer: Layer; does: string; why?: string; holds?: string; paths: string[] }[];
+  links: { from: string; to: string; label?: string }[];
+  decisions: { title: string; node?: string; chose: string; rejected?: string; cost?: string; lockIn?: string }[];
+  walkthroughs: { example?: string; title: string; steps: { node: string; text: string }[] }[];
+  at: string;
+}
+
+export const ELEMENT_TYPES = ['heading', 'text', 'input', 'button', 'toggle', 'choice', 'list', 'image', 'badge', 'nav', 'message'] as const;
+/** Sketches of the product's screens and how a person moves between them. */
+export interface ScreenSketches {
+  applicable: boolean;
+  screens: { id: string; name: string; purpose?: string; elements: { type: (typeof ELEMENT_TYPES)[number]; label: string; note?: string; primary?: boolean }[] }[];
+  flows: { from: string; to: string; action?: string }[];
   at: string;
 }
 
@@ -462,6 +488,10 @@ export interface Project {
   lessons?: Lesson[];
   /** When the project was waiting: for the owner, or blocked. Used to show where the time went. */
   waits?: { kind: 'awaiting_approval' | 'awaiting_answers' | 'failed'; from: string; to?: string }[];
+  /** The architecture drawn as a picture, for the owner. */
+  archMap?: ArchMap;
+  /** Sketches of the screens, for the owner. */
+  sketches?: ScreenSketches;
   /** How the project went, written when it finished. */
   retrospective?: Retrospective;
   /** Questions asked before building, so the build does not stop for them later. */

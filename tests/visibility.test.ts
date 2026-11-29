@@ -69,6 +69,24 @@ describe('at the end of a project', () => {
   });
 });
 
+describe('the pictures for the owner', () => {
+  it('draws the architecture and the screens once the architecture is decided, and drops lines that lead nowhere', async () => {
+    const p = await finished();
+    const map = p.archMap!;
+    expect(map.nodes.map((n) => [n.id, n.layer])).toEqual([['person', 'people'], ['command', 'screens'], ['greeter', 'logic'], ['ghost', 'data']]);
+    expect(map.links).toEqual([{ from: 'person', to: 'command', label: 'a name' }, { from: 'command', to: 'greeter', label: 'the name' }]); // the one to a box that does not exist is gone
+    expect(map.walkthroughs[0]!.steps.map((s) => s.node)).toEqual(['person', 'command', 'greeter']);
+    expect(map.decisions[0]).toMatchObject({ node: 'greeter', lockIn: 'None.' });
+    expect(p.sketches!.screens.map((s) => s.id)).toEqual(['ask', 'result']);
+    expect(p.sketches!.flows).toHaveLength(2);
+    // Each picture is one read-only run, made during the Architect stage.
+    const tasks = p.runs.map((r) => r.task);
+    expect(tasks.filter((t) => t === 'arch_map' || t === 'ux_screens')).toEqual(['ux_screens', 'arch_map']);
+    expect(tasks.indexOf('arch_map')).toBeLessThan(tasks.indexOf('plan'));
+    expect(p.runs.filter((r) => r.task === 'arch_map' || r.task === 'ux_screens').every((r) => (r.reverted ?? []).length === 0)).toBe(true);
+  });
+});
+
 describe('the council', () => {
   it('asks three other viewpoints on different roles before the advisor answers, only when asked to', async () => {
     const p = await finished();
