@@ -151,7 +151,7 @@ describe('pipeline with simulated agents', () => {
     p = await answer(p.id);
     expect(p.gate?.escalation?.kind).toBe('blocked');
     expect(p.gate?.escalation?.paths).toEqual(['shared/']); // a path outside the project is dropped on reading
-    expect(p.gate?.summary).toMatch(/lets the developer change.*shared\//);
+    expect(p.gate?.summary).toMatch(/### If you approve[\s\S]*lets the developer change.*shared\//);
     await decideGate(p.id, 'approve', '');
     await whenSettled(p.id);
     p = reload(p.id);
@@ -167,7 +167,7 @@ describe('pipeline with simulated agents', () => {
     expect(p.gate?.escalation?.kind).toBe('question');
     expect(p.gate?.title).toMatch(/needs information from you/);
     expect(p.gate?.escalation?.questions).toHaveLength(2);
-    expect(p.gate?.summary).not.toMatch(/Approve to allow/);
+    expect(p.gate?.summary).toMatch(/^### What the developer needs from you\n\n- I need to know how the greeting should end\./);
     await expect(decideGate(p.id, 'approve', '  ')).rejects.toThrow(/answer/);
     await decideGate(p.id, 'approve', 'Which punctuation mark ends the greeting?\n!');
     await whenSettled(p.id);

@@ -503,7 +503,12 @@ async function step(project: Project): Promise<void> {
         return;
       }
       await commitAll(ws, 'docs: product brief');
-      finishStage(project, 'discover', { title: 'Product brief', summary: `The analyst turned your idea and answers into a one-page brief. Check that it describes what you want.${remainingNote(project, 'discover', ['docs/brief.md'])}`, artifacts: existing(ws, ['docs/brief.md', 'docs/glossary.md']) });
+      finishStage(project, 'discover', { title: 'Product brief', summary: gateText(
+        ['What this is', ['The analyst turned your idea and your answers into a one-page brief.', 'Everything that follows is built from it.']],
+        ['What to check', ['Does it describe the product you have in mind?', 'Is anything important missing, or there that you do not want?']],
+        ['Worth knowing', [remainingNote(project, 'discover', ['docs/brief.md'])]],
+        ['What your approval does', ['The team goes on to write the specification: concrete examples of correct behaviour.', 'To correct the brief, choose "Request changes" and say what in your own words.']],
+      ), artifacts: existing(ws, ['docs/brief.md', 'docs/glossary.md']) });
       return;
     }
     case 'spec': {
@@ -551,7 +556,11 @@ async function step(project: Project): Promise<void> {
       requireFile(ws, 'docs/architecture.md', 'architect');
       loadChecks(ws); // fails with a clear message if missing or invalid
       await commitAll(ws, 'docs: architecture and decisions');
-      finishStage(project, 'architecture', { title: 'Architecture', summary: 'The UX designer described how people will use the product, and the architect chose the technology and the module structure. The decision records explain the trade-offs. The checks file lists the commands that will verify every ticket.', artifacts: [...existing(ws, ['docs/ux.md', 'docs/architecture.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
+      finishStage(project, 'architecture', { title: 'Architecture', summary: gateText(
+        ['What this is', ['The UX designer described how people will use the product.', 'The architect chose the technology and split the product into parts.', 'Each big decision is written down with what was gained and what was given up.']],
+        ['What to check', ['Read the UX design first: do the screens and steps match how you picture the product?', 'In the decision records, look for anything that costs money, ties you to a company, or limits what the product can do later.', 'You do not need to judge the technology itself.']],
+        ['What your approval does', ['The work is cut into small tickets, following this design.', 'Changing the design later is possible but costs rework.']],
+      ), artifacts: [...existing(ws, ['docs/ux.md', 'docs/architecture.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
       return;
     }
     case 'plan': {
@@ -560,7 +569,11 @@ async function step(project: Project): Promise<void> {
       const ids = new Set(out.tickets.map((t) => t.id));
       project.tickets = out.tickets.map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => ids.has(d) && d !== t.id), sensitive: t.sensitive || looksSensitive(t), status: 'todo', attempts: 0 }));
       const list = project.tickets.map((t) => `- **${t.id}** ${t.title} — examples ${t.examples.join(', ') || 'none'}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}${t.sensitive ? ' — **sensitive**' : ''} — ${t.discipline}`).join('\n');
-      finishStage(project, 'plan', { title: 'Ticket plan', summary: `The work was cut into ${project.tickets.length} tickets. Every approved example is assigned to a ticket.\n\n${list}`, artifacts: [] });
+      finishStage(project, 'plan', { title: 'Ticket plan', summary: `${gateText(
+        ['What this is', [`The work was cut into ${plural(project.tickets.length, 'ticket')}. Each one delivers a small working piece.`, 'Every approved example is assigned to a ticket.', project.tickets.some((t) => t.sensitive) && `${plural(project.tickets.filter((t) => t.sensitive).length, 'ticket')} marked sensitive (login, permissions, payments or personal data). Each of those will stop for your approval.`]],
+        ['What to check', ['Does the order make sense: does something you can try arrive early?', 'Is anything you expected missing from the list?']],
+        ['What your approval does', ['The team starts building, ticket by ticket.']],
+      )}\n\n### The tickets\n\n${list}`, artifacts: [] });
       return;
     }
     case 'build':
@@ -636,6 +649,14 @@ const ESCALATION_TITLE: Record<Escalation['kind'], string> = {
   new_service: 'wants to use an external service',
   blocked: 'needs a decision',
   question: 'needs information from you',
+};
+
+const ESCALATION_EFFECT: Record<Escalation['kind'], string> = {
+  spec_change: 'The specification and its tests are updated as proposed, then the ticket continues.',
+  new_dependency: 'The developer may add the package. The ticket will still stop for you if a dependency file changes.',
+  new_service: 'The developer may use the service. Check first what it costs and what data is sent to it.',
+  blocked: 'The developer proceeds as proposed.',
+  question: 'Your answer is passed to the developer.',
 };
 
 // ---------- assumptions are questions that have not been asked yet ----------
@@ -715,7 +736,7 @@ function reopenForAssumptions(project: Project, stage: Stage, docs: string[]): b
 function remainingNote(project: Project, stage: Stage, docs: string[]): string {
   const n = openItems(project.workspace, docs).length;
   if (n === 0) return '';
-  return `\n\n**${n} point(s) are still assumptions**, because ${stopped(project, stage) ? 'you ended the questions' : 'the limit on question rounds was reached'}. They are listed in the document; use "Request changes" to settle any of them.`;
+  return `**${n} point(s) are still assumptions**, because ${stopped(project, stage) ? 'you ended the questions' : 'the limit on question rounds was reached'}. They are listed in the document. Use "Request changes" to settle any of them.`;
 }
 
 const answersText = (project: Project, stage: Stage) =>
@@ -795,7 +816,11 @@ async function ideasStage(project: Project): Promise<void> {
     persist(project);
   }
   if (!project.ideas.decided) {
-    project.gate = { stage: 'ideas', title: `${project.ideas.items.length} further idea(s) for the product`, summary: 'The specification so far covers what you asked for. These are things the product could also do. For each one choose whether to build it now, keep it for a later version, or drop it. Anything you choose to build now will be discussed with you before it is added.', artifacts: [], reasons: ['Only you decide what is added to the product, at every autonomy level.'] };
+    project.gate = { stage: 'ideas', title: `${project.ideas.items.length} further idea(s) for the product`, summary: gateText(
+      ['What this is', ['The specification so far covers what you asked for.', 'These are further things the product could do, suggested by the analyst.']],
+      ['What to do', ['For each idea choose: build it now, keep it for a later version, or drop it.', 'Choosing none is fine.']],
+      ['What happens next', ['Ideas you choose to build now are discussed with you in a few more questions before they are added.', 'Then you approve the final specification.']],
+    ), artifacts: [], reasons: ['Only you decide what is added to the product, at every autonomy level.'] };
     project.status = 'awaiting_approval';
     return;
   }
@@ -828,7 +853,12 @@ async function ideasStage(project: Project): Promise<void> {
   const later = project.ideas.items.filter((i) => i.decision === 'later').length;
   finishStage(project, 'ideas', {
     title: 'Specification',
-    summary: `This is the contract for the first version: ${project.examples.length} concrete examples of correct behaviour${now.length ? `, including the ${now.length} idea(s) you chose to build now` : ''}. Anything not listed will not be built.${later ? ` ${later} idea(s) are kept for a later version in the ideas inventory.` : ''} After you approve, the examples are frozen: agents cannot change them, and any request to do so comes back to you.${remainingNote(project, 'ideas', ['docs/spec.md'])}`,
+    summary: gateText(
+      ['What this is', [`The contract for the first version: ${plural(project.examples.length, 'concrete example')} of correct behaviour.`, now.length > 0 && `It includes the ${plural(now.length, 'idea')} you chose to build now.`, 'Anything not listed will not be built.']],
+      ['What to check', ['Read the examples as a user would: is each one what you want to happen?', 'Is a situation you care about missing?']],
+      ['Worth knowing', [later > 0 && `${later} idea(s) are kept for a later version in the ideas inventory.`, remainingNote(project, 'ideas', ['docs/spec.md'])]],
+      ['What your approval does', ['The examples are frozen. Agents cannot change them.', 'Any request to change them later comes back to you.']],
+    ),
     artifacts: existing(ws, ['docs/spec-examples.md', 'docs/spec.md', 'docs/ideas.md']),
   });
 }
@@ -974,6 +1004,17 @@ async function runWave(project: Project, wave: Ticket[]): Promise<void> {
   // Finished tickets are merged and approvals are queued before a failure is reported, so nothing that succeeded is lost.
   if (problems.length > 0) throw new Error(problems.join('\n\n'));
 }
+
+type Points = (string | false | undefined | null)[];
+/** Every approval is laid out the same way: short headlines, each over a few short points. Empty sections are left out. */
+export function gateText(...parts: [heading: string, points: Points][]): string {
+  return parts
+    .map(([h, items]) => [h, items.filter((i): i is string => !!i && i.trim() !== '')] as const)
+    .filter(([, items]) => items.length > 0)
+    .map(([h, items]) => `### ${h}\n\n${items.map((i) => `- ${i.trim()}`).join('\n')}`)
+    .join('\n\n');
+}
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * What the owner reads when a finished ticket waits for approval: headlines and
@@ -1141,8 +1182,13 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         escalation.paths = (escalation.paths ?? []).filter((p) => !SPEC_FILES.some((f) => p === f || p.startsWith(f) || f.startsWith(p)) && !(project.protectedTests ?? []).some((f) => p === f || f.startsWith(p)));
         await commitAll(dir, `${ticket.id}: work in progress`);
         return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: { stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: escalation.kind === 'question'
-          ? `${escalation.reason}${escalation.proposal ? `\n\n${escalation.proposal}` : ''}`
-          : `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}${escalation.paths?.length ? `\n\n**Approving also lets the developer change:** ${escalation.paths.map((p) => `\`${p}\``).join(', ')}` : ''}\n\nApprove to allow it (you can add a note), or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation } };
+          ? gateText(['What the developer needs from you', sentences(escalation.reason)], ['More from the developer', sentences(escalation.proposal)], ['What your answer does', ['It is passed to the developer word for word, and work on this ticket continues.', 'It is kept for every later ticket, so you are not asked twice.']])
+          : gateText(
+              ['What the developer is asking', sentences(escalation.proposal || 'The developer gave no proposal.')],
+              ['Why', sentences(escalation.reason)],
+              ['If you approve', [ESCALATION_EFFECT[escalation.kind], escalation.paths?.length ? `It also lets the developer change: ${escalation.paths.map((p) => `\`${p}\``).join(', ')}` : '', 'You can add a note for the developer.']],
+              ['If you decline', ['You say how the team should proceed instead, and the developer continues within the existing limits.']],
+            ), artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation } };
       }
       await commitAll(dir, `${ticket.id}: ${ticket.title}`);
       if (run.reverted?.length) outOfBounds = `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.`;
@@ -1304,7 +1350,11 @@ async function improveStage(project: Project): Promise<void> {
     if (out.candidates.length === 0) {
       project.refactoring.decided = true;
     } else if (gateRequired(project.autonomy, 'improve')) {
-      project.gate = { stage: 'improve', title: `${out.candidates.length} possible improvement(s) to the code`, summary: `${out.summary}\n\nNone of these change what the product does. Each one you choose is carried out as its own ticket and must pass every existing check. Choosing none is fine.`, artifacts: [] };
+      project.gate = { stage: 'improve', title: `${out.candidates.length} possible improvement(s) to the code`, summary: gateText(
+        ['What this is', ['The product is built. The architect looked at the code as a whole and proposes ways to make it simpler to work on.', ...sentences(out.summary).slice(0, 4)]],
+        ['What to do', ['Tick the improvements you want carried out. Choosing none is fine.', 'High value with low risk is the safest kind to accept.']],
+        ['Worth knowing', ['None of these change what the product does.', 'Each one is done as its own ticket and must pass every existing check.', 'One that cannot be made to pass is dropped, and the code is left as it was.']],
+      ), artifacts: [] };
       project.status = 'awaiting_approval';
       return;
     } else {
@@ -1425,7 +1475,11 @@ async function verifyStage(project: Project): Promise<void> {
   await commitAll(ws, 'docs: test report');
   const v = project.verification!;
   const serious = v.findings.filter(SERIOUS).length;
-  const gate = { title: `Test report: ${v.verdict.toUpperCase()}`, summary: `${v.coverage.filter((c) => c.applicable).length} tester(s) used the product. ${v.findings.length} finding(s), ${serious} serious.${serious ? ' Use "Request changes" to say what should be done, or approve to accept them as they are.' : ''}`, artifacts: ['docs/test-report.md'] };
+  const gate = { title: `Test report: ${v.verdict.toUpperCase()}`, summary: gateText(
+    ['What happened', [`${plural(v.coverage.filter((c) => c.applicable).length, 'tester')} used the finished product the way different people would.`, `They reported ${plural(v.findings.length, 'finding')}. ${serious === 0 ? 'None is serious.' : `${serious} ${serious === 1 ? 'is' : 'are'} serious.`}`]],
+    ['The serious findings', v.findings.filter(SERIOUS).slice(0, 6).map((f) => `**${f.title}** (found by: ${f.source})`)],
+    ['What to do', serious ? ['Choose "Request changes" and say which findings must be fixed.', 'Or approve, to accept the product as it is.'] : ['Look through the table below, then approve to go on to the security check.']],
+  ), artifacts: ['docs/test-report.md'] };
   if (serious > 0) {
     project.gate = { stage: 'verify', ...gate, reasons: [`Testers found serious problems that ${max} round(s) of automatic fixes did not resolve.`] };
     project.status = 'awaiting_approval';
@@ -1501,7 +1555,13 @@ async function securityStage(project: Project): Promise<void> {
   await commitAll(ws, 'docs: security audit and penetration test reports');
   delete project.feedback.security;
 
-  const gate = { title: `Security report: ${failing ? 'FAIL' : 'PASS'}`, summary: `${project.security.summary}\n\n${findings.length} finding(s).${failing ? ' Use "Request changes" to have them fixed, or approve to accept the risk.' : ''}`, artifacts: existing(ws, ['docs/security-report.md', 'docs/pentest-report.md']) };
+  const gate = { title: `Security report: ${failing ? 'FAIL' : 'PASS'}`, summary: gateText(
+    ['What happened', ['Scanners looked for leaked passwords and unsafe building blocks.', 'A security auditor read the code, and a penetration tester attacked a running copy of the product.', findings.length === 0 ? 'They found nothing.' : `They reported ${plural(findings.length, 'finding')}: ${(['critical', 'high', 'medium', 'low'] as const).map((sev) => [sev, findings.filter((f) => f.severity === sev).length] as const).filter(([, n]) => n > 0).map(([sev, n]) => `${n} ${sev}`).join(', ')}.`]],
+    ['What the auditor says', sentences(audit.summary).slice(0, 4)],
+    ['What the penetration tester says', sentences(pentest.summary).slice(0, 4)],
+    ['Worth knowing', scan.notes],
+    ['What to do', failing ? ['A critical or high finding is a weakness an attacker could plausibly use against your users or their data.', 'Choose "Request changes" to have the findings fixed. This is the usual choice.', 'Or approve, to accept the risk as it is.'] : ['Approve to go on to the documentation.']],
+  ), artifacts: existing(ws, ['docs/security-report.md', 'docs/pentest-report.md']) };
   if (failing) {
     // Hard stop: a serious finding is never waved through automatically.
     project.gate = { stage: 'security', ...gate, reasons: ['The security audit or penetration test found a critical or high severity problem.'] };
@@ -1549,7 +1609,11 @@ async function documentStage(project: Project): Promise<void> {
   const serious = d.findings.filter((f) => f.severity !== 'minor').length;
   const gate = {
     title: `Documentation: ${d.verdict === 'pass' ? 'checked' : 'problems remain'}`,
-    summary: `${written.length} guide(s) written${d.guides.some((g) => !g.applicable) ? `; not applicable to this product: ${d.guides.filter((g) => !g.applicable).map((g) => g.audience.replace('_', ' ')).join(', ')}` : ''}. A second agent followed them: ${d.exercised || 'it did not say what it ran'}. ${d.findings.length} finding(s), ${serious} serious.`,
+    summary: gateText(
+      ['What happened', [`A technical writer wrote ${plural(written.length, 'guide')} for the people who use, run and maintain the product.`, d.guides.some((g) => !g.applicable) && `Not needed for this product: ${d.guides.filter((g) => !g.applicable).map((g) => g.audience.replace('_', ' ')).join(', ')}.`, 'A second agent then followed the guides step by step.', ...sentences(d.exercised || 'It did not say what it ran.').slice(0, 3)]],
+      ['What it found', [d.findings.length === 0 ? 'Every step it followed worked as written.' : `${plural(d.findings.length, 'place')} where a guide did not work or did not match the product. ${serious === 0 ? 'None is serious.' : `${serious} ${serious === 1 ? 'is' : 'are'} serious.`}`]],
+      ['What your approval does', ['The project is finished. Everything is in the main version in the project folder.']],
+    ),
     artifacts: ['README.md', ...written.map((g) => g.file).filter((f) => f !== 'README.md')],
   };
   if (serious > 0) {
