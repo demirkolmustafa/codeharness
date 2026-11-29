@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Autonomy, Project } from '../src/shared/types.ts';
 import { gateRequired } from '../src/shared/pipeline.ts';
 import { loadProject } from '../src/server/core/store.ts';
-import { createProject, decideGate, explainGate, ensureBaseline, retry, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
+import { createProject, decideGate, explainGate, ticketGateSummary, ensureBaseline, retry, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
 
 const reload = (id: string) => loadProject(id) as Project;
 
@@ -176,6 +176,23 @@ describe('pipeline with simulated agents', () => {
     expect(p.status).toBe('done');
     expect(p.ownerAnswers).toEqual([{ ticketId: 'T1', asked: 'I need to know how the greeting should end.', answer: 'Which punctuation mark ends the greeting?\n!' }]);
     expect(p.runs.filter((r) => r.ticketId === 'T1' && ['implement', 'fix'].includes(r.task)).length).toBe(2); // asked once, then built
+  });
+
+  it('a ticket approval is laid out as headlines and short points, product first', () => {
+    const base = { id: 'T9', title: 't', description: '', acceptance: [], dependsOn: [], examples: ['E1'], allowedPaths: [], sensitive: false, discipline: 'backend' as const, status: 'todo' as const, attempts: 1 };
+    const checks = [{ name: 'test', command: 'x', ok: true, output: '' }, { name: 'acceptance', command: 'y', ok: true, output: '' }];
+    const text = ticketGateSummary({ ...base, checks, exampleResults: { E1: { state: 'passed' } }, review: { verdict: 'approve', summary: 'Long technical text.', findings: [{ severity: 'minor', summary: 'x' }], forOwner: { adds: ['Posts are marked.'], checked: ['A wrong key is reported.'], toKnow: ['Each check costs money.'] } } } as never, 'abcdef1234567890');
+    expect(text.split('\n').filter((l) => l.startsWith('### '))).toEqual(['### What this adds to the product', '### How it was checked', '### Worth knowing', '### What your approval does']);
+    expect(text).toContain('- Posts are marked.');
+    expect(text).toContain('All 2 automatic checks passed');
+    expect(text).toContain('1 of the 1 approved example(s)');
+    expect(text).toContain('1 small remark(s)');
+    expect(text).not.toContain('Long technical text');
+    expect(text).toContain('`abcdef12`');
+    // An older review without the owner's version is at least broken into points.
+    const old = ticketGateSummary({ ...base, examples: [], review: { verdict: 'approve', summary: 'First thing. Second thing happens here. Third.', findings: [] } } as never, 'abcdef1234567890');
+    expect(old).toContain('### What the reviewer says\n\n- First thing.\n- Second thing happens here.\n- Third.');
+    expect(old).not.toContain('Worth knowing');
   });
 
   it('explains an approval in simpler words on request, without deciding anything', async () => {

@@ -215,7 +215,7 @@ export const mockAdapter: AgentAdapter = {
           req.onOutput('reviewer tool crashed\n');
           return { exitCode: 1, timedOut: false };
         }
-        write(cwd, out, json({ verdict: 'approve', summary: 'Matches the ticket and is covered by tests.', findings: [{ severity: 'minor', file: 'src', summary: 'Consider documenting the public function.' }], improvements: ctx.ticket?.id === 'T1' ? ['The rule for a valid name could live in its own module.'] : [] }));
+        write(cwd, out, json({ verdict: 'approve', summary: 'Matches the ticket and is covered by tests.', forOwner: { adds: ['People can be greeted by name.'], checked: ['An empty name is refused.'], toKnow: [] }, findings: [{ severity: 'minor', file: 'src', summary: 'Consider documenting the public function.' }], improvements: ctx.ticket?.id === 'T1' ? ['The rule for a valid name could live in its own module.'] : [] }));
         break;
       case 'security': {
         const insecure = has('insecure') && !exists('src/hardening.js');

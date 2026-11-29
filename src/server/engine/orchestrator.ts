@@ -1,3 +1,4 @@
+import { sentences } from '../../shared/readable.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -134,6 +135,7 @@ const ReviewSchema = z.object({
     .array(z.object({ severity: z.enum(['blocker', 'major', 'minor']), file: z.string().optional(), summary: z.string() }))
     .default([]),
   improvements: z.array(z.string().max(600)).max(10).default([]),
+  forOwner: z.object({ adds: z.array(z.string().max(300)).max(5).default([]), checked: z.array(z.string().max(300)).max(5).default([]), toKnow: z.array(z.string().max(300)).max(5).default([]) }).optional(),
 });
 
 /** What the architecture review hands back: a short list of behaviour-preserving changes, each sized like a ticket. */
@@ -973,6 +975,35 @@ async function runWave(project: Project, wave: Ticket[]): Promise<void> {
   if (problems.length > 0) throw new Error(problems.join('\n\n'));
 }
 
+/**
+ * What the owner reads when a finished ticket waits for approval: headlines and
+ * short points, product first. The technical record stays one click away.
+ */
+export function ticketGateSummary(ticket: Ticket, sha: string): string {
+  const review = ticket.review;
+  const own = review?.forOwner;
+  const bullets = (items: string[]) => items.map((i) => `- ${i}`).join('\n');
+  const checks = ticket.checks ?? [];
+  const minor = review?.findings.filter((f) => f.severity === 'minor').length ?? 0;
+  const tests = Object.values(ticket.exampleResults ?? {});
+  const proven = tests.filter((t) => t.state === 'passed').length;
+  const parts: string[] = [];
+  if (own?.adds.length) parts.push(`### What this adds to the product\n\n${bullets(own.adds)}`);
+  else if (review?.summary) parts.push(`### What the reviewer says\n\n${bullets(sentences(review.summary).slice(0, 8))}`);
+  parts.push(
+    `### How it was checked\n\n${bullets([
+      checks.length ? `All ${checks.length} automatic checks passed on a clean copy of the code (${checks.map((c) => c.name).join(', ')}).` : 'The automatic checks passed on a clean copy of the code.',
+      ...(ticket.examples.length ? [`${proven} of the ${ticket.examples.length} approved example(s) for this ticket are proven by a passing test.`] : []),
+      `A second agent, which did not write the code, reviewed it and ${review?.verdict === 'approve' ? 'approved it' : 'asked for changes that were then made'}.`,
+      ...(own?.checked ?? []).map((c) => `Confirmed by the reviewer: ${c}`),
+    ])}`,
+  );
+  const know = [...(own?.toKnow ?? []), ...(minor ? [`The reviewer left ${minor} small remark(s). None of them blocks this ticket. They are listed under the technical details.`] : []), ...(ticket.warnings ?? [])];
+  if (know.length) parts.push(`### Worth knowing\n\n${bullets(know)}`);
+  parts.push(`### What your approval does\n\n${bullets(['It adds this work to the main version of the product.', 'If something is wrong, choose "Request changes" and say what in your own words.'])}`);
+  return `${parts.join('\n\n')}\n\nChecked version of the code: \`${sha.slice(0, 8)}\``;
+}
+
 /** Act on a finished ticket: ask the owner where that is required, otherwise merge it. */
 async function settleTicket(project: Project, ticket: Ticket, outcome: TicketOutcome): Promise<void> {
   const queue = (project.pendingGates ??= []);
@@ -981,7 +1012,7 @@ async function settleTicket(project: Project, ticket: Ticket, outcome: TicketOut
     queue.push(outcome.escalation);
   } else if (outcome.reasons.length > 0 || gateRequired(project.autonomy, 'ticket')) {
     ticket.status = 'awaiting_approval';
-    queue.push({ stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: ${ticket.title}`, summary: `Checks passed on a clean copy of commit \`${outcome.sha.slice(0, 8)}\` and the reviewer's verdict is "${ticket.review?.verdict}". ${ticket.review?.summary ?? ''}\n\nApproving merges this ticket into the main branch.`, artifacts: [], reasons: outcome.reasons.length ? outcome.reasons : undefined });
+    queue.push({ stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: ${ticket.title}`, summary: ticketGateSummary(ticket, outcome.sha), artifacts: [], reasons: outcome.reasons.length ? outcome.reasons : undefined });
   } else {
     await mergeTicket(project, ticket);
   }

@@ -28,7 +28,7 @@ How to write it, in the manner of Simplified Technical English:
 - Common words. Use the same word for the same thing every time.
 - No function names, variable names, file paths or internal terms. Describe what the thing does for the user instead.
 - Where a technical term cannot be avoided, use it once and put it in `terms` with a meaning of one sentence.
-- No more than about 150 words in `explanation`. Short Markdown is fine: bold lead-ins, a short list.
+- No more than about 150 words in `explanation`. Lay it out as Markdown: the four parts above as bold lead-ins, each followed by one to three short list points (`- `). No paragraph longer than two sentences.
 - Do not add facts that are not in the message or the project. If something is unknown, say that it is unknown.
 - Do not change what is being asked, and do not decide for them.
 

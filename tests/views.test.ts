@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { Run, Ticket } from '../src/shared/types.ts';
+import { readable } from '../src/shared/readable.ts';
 import { buildTimeline, duration, planShape, ticketSteps } from '../src/shared/views.ts';
 
 const ticket = (id: string, over: Partial<Ticket> = {}): Ticket => ({ id, title: id, description: '', acceptance: [], dependsOn: [], examples: ['E1'], allowedPaths: [`src/${id}/`], sensitive: false, discipline: 'backend', status: 'todo', attempts: 0, ...over });
 const run = (id: string, task: Run['task'], start: number, end: number | undefined, over: Partial<Run> = {}): Run => ({ id, role: task === 'review' ? 'reviewer' : task === 'acceptance' ? 'tester' : 'backend', task, agent: 'mock', startedAt: new Date(start * 1000).toISOString(), endedAt: end === undefined ? undefined : new Date(end * 1000).toISOString(), status: end === undefined ? 'running' : 'ok', ...over });
 const states = (t: Ticket, runs: Run[]) => ticketSteps(t, runs).map((s) => `${s.id}:${s.state}`).join(' ');
+
+describe('long paragraphs from agents', () => {
+  it('turns a paragraph of more than three sentences into points and leaves everything else alone', () => {
+    const long = 'Checks passed on a clean copy of commit `43d90d75`. The module does what the ticket asks. The price is $0.0416 per million tokens. All 24 tests pass. Nothing blocks this ticket.';
+    expect(readable(`${long}\n\nApproving merges this ticket.`)).toBe(`- Checks passed on a clean copy of commit \`43d90d75\`.\n- The module does what the ticket asks.\n- The price is $0.0416 per million tokens.\n- All 24 tests pass.\n- Nothing blocks this ticket.\n\nApproving merges this ticket.`);
+    expect(readable('**Why:** One. Two. Three. Four.')).toBe('**Why:**\n\n- One.\n- Two.\n- Three.\n- Four.');
+    for (const kept of ['Short one. And two.', '### Heading\n\n- a. b. c. d. e.', '```\nA. B. C. D. E.\n```', '| a | b |\n| - | - |\n| A. B. C. D. | x |']) expect(readable(kept)).toBe(kept);
+  });
+});
 
 describe('the steps inside a ticket', () => {
   it('shows a ticket that has not started, and one with no examples', () => {

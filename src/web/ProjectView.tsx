@@ -1,3 +1,4 @@
+import { readable } from '../shared/readable.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -198,7 +199,7 @@ function GatePanel({ project, onDecide, onExplain }: { project: Project; onDecid
           <p className="muted small">Written by an agent to help you read the message below. The message below is what you are deciding on.</p>
         </div>
       )}
-      <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
+      <Markdown remarkPlugins={[remarkGfm]}>{readable(gate.summary)}</Markdown>
       <p className="explain-row">
         <button type="button" className="link" disabled={explaining} onClick={onExplain}>{explaining ? 'Writing a simpler explanation…' : gate.simple ? 'Explain it again' : 'Explain this more simply'}</button>
       </p>
@@ -227,7 +228,12 @@ function GatePanel({ project, onDecide, onExplain }: { project: Project; onDecid
         </details>
       )}
       {ticket && !esc && <StepStrip ticket={ticket} runs={project.runs} />}
-      {ticket && !esc && <TicketDetail ticket={ticket} examples={project.examples} />}
+      {ticket && !esc && (
+        <details className="evidence">
+          <summary>Technical details: the ticket as written for developers, the files, the full review and the check results</summary>
+          <TicketDetail ticket={ticket} examples={project.examples} />
+        </details>
+      )}
       {gate.stage === 'verify' && project.verification && (
         <div>
           <table className="table">
@@ -395,7 +401,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
   const mine = examples.filter((e) => ticket.examples.includes(e.id));
   return (
     <div className="ticket-detail">
-      <p>{ticket.description}</p>
+      <Markdown remarkPlugins={[remarkGfm]}>{readable(ticket.description)}</Markdown>
       {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
       {mine.length > 0 && (
         <ul>
@@ -417,7 +423,8 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
       )}
       {ticket.review && (
         <div>
-          <p><span className={`pill ${ticket.review.verdict === 'approve' ? 'ok' : 'bad'}`}>review: {ticket.review.verdict}</span> {ticket.review.summary}</p>
+          <p><span className={`pill ${ticket.review.verdict === 'approve' ? 'ok' : 'bad'}`}>review: {ticket.review.verdict}</span></p>
+          <Markdown remarkPlugins={[remarkGfm]}>{readable(ticket.review.summary)}</Markdown>
           {ticket.review.findings.length > 0 && <ul className="findings">{ticket.review.findings.map((f, i) => <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.file && <code>{f.file}</code>} {f.summary}</li>)}</ul>}
         </div>
       )}

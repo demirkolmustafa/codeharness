@@ -158,6 +158,8 @@ export interface Review {
   verdict: 'approve' | 'changes';
   summary: string;
   findings: ReviewFinding[];
+  /** The same review for a product owner who does not read code: short points, no identifiers. */
+  forOwner?: { adds: string[]; checked: string[]; toKnow: string[] };
   /** Structural improvements the reviewer noticed that are outside this ticket. Fed to the architecture review. */
   improvements?: string[];
 }
