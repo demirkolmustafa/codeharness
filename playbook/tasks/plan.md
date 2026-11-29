@@ -9,7 +9,7 @@ Read `docs/spec.md`, `docs/ux.md` and `docs/architecture.md`. The approved examp
 Cut the work into tickets following your principles. Write them as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json
-{"tickets":[{"id":"T1","title":"...","description":"...","dependsOn":[],"module":"...","examples":["E1"],"allowedPaths":["src/greeting/","tests/greeting/"],"sensitive":false,"discipline":"backend"}]}
+{"tickets":[{"id":"T1","title":"...","description":"...","dependsOn":[],"module":"...","examples":["E1"],"allowedPaths":["src/greeting/","tests/greeting/"],"sensitive":false,"hard":false,"discipline":"backend"}]}
 ```
 
 Plan for work to happen side by side. {{agents}} agent(s) build at the same time, and a ticket can start only when everything in its `dependsOn` is finished, so the longest chain of tickets that depend on one another sets how long the whole build takes.
@@ -25,6 +25,7 @@ Rules:
 - `allowedPaths`: the files or folders (folders end with `/`) the developer may change for this ticket, as narrow as the architecture allows. Include the unit-test location. Include the project manifest only in a ticket that genuinely needs it.
 - The first ticket normally sets up the test tooling. If the acceptance tests will need shared support (helpers, fixtures, a stand-in for an outside service), that ticket builds it: list those exact folders, for example `acceptance/support/`. Do not list acceptance test files for examples in any ticket; the QA engineer writes those and developers cannot change them.
 - `sensitive`: `true` if the ticket touches login, permissions, payments or personal data.
+- `hard`: `true` for the few tickets where a first attempt is most likely to go wrong: unusual logic, tricky timing or state, an unfamiliar outside service, or many cases that interact. Such a ticket is built twice, by two different models, and the better build is kept, which costs twice as much. Mark at most one ticket in five, and none if nothing stands out.
 - `discipline`: who builds it. `backend` for data, business rules, APIs and integrations; `frontend` for anything a person sees or touches, following `docs/ux.md`; `devops` for build scripts, automated check pipelines, container definitions and environment configuration. A slice that needs two disciplines becomes two tickets, the second depending on the first.
 - Include the DevOps tickets the architecture calls for (for example a reproducible build and a run command), but no deployment: nothing in the plan may publish, deploy or spend money.
 

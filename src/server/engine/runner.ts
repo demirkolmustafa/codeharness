@@ -3,7 +3,7 @@ import { providerEnv } from '../agents/providers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
-import type { Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
+import type { Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
 import { accountKey, fullestWindow, isLimited, limitedUntil, clearGeneralLimit, looksLikeLimit, markLimited, nextReset, recordLimits, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
@@ -71,6 +71,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'env_check':
     case 'retrospective':
     case 'council_voice':
+    case 'compare':
+    case 'severity_check':
     case 'arch_map':
     case 'ux_screens':
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product
@@ -104,6 +106,12 @@ export interface AgentJob {
   cwd?: string;
   /** A few words shown next to the run, when the role alone does not say what it was for. */
   label?: string;
+  /** Which tier of model to use, where the tool has tiers set and the owner allows cheaper models to go first. */
+  tier?: Tier;
+  /** Use the role's next choice of account first, so two runs of the same task come from different models. */
+  preferFallback?: boolean;
+  /** Prefer an account from a different company than this one, so the work is not checked by the model that made it. */
+  avoidVendor?: string;
   /** Extra environment variables for this run. */
   env?: Record<string, string>;
   /** Persona name, for persona test tasks. */
@@ -159,10 +167,16 @@ export async function refreshLimits(chain: RoleAssignment[], settings: Settings,
   );
 }
 
+/** Which company's model an account uses, as far as the harness can tell: the tool, or the provider named in the model for tools that host several. */
+export const vendorOf = (a: Pick<RoleAssignment, 'agent' | 'model'>): string => (a.agent === 'opencode' || a.agent === 'mock' ? `${a.agent}:${a.model.includes('/') ? a.model.split('/')[0] : ''}` : a.agent);
+
 export async function runAgent(project: Project, job: AgentJob): Promise<Run> {
   for (;;) {
     const settings = getSettings();
-    const chain = chainFor(job.role, project.demo, settings);
+    let chain = chainFor(job.role, project.demo, settings);
+    if (job.preferFallback && chain.length > 1) chain = [...chain.slice(1), chain[0]!];
+    // Listed order is kept within each group; accounts from another company simply come first.
+    if (job.avoidVendor) chain = [...chain.filter((a) => vendorOf(a) !== job.avoidVendor), ...chain.filter((a) => vendorOf(a) === job.avoidVendor)];
     if (!project.demo) await refreshLimits(chain, settings);
     for (const assignment of orderAccounts(chain.filter((a) => !isLimited(a)), chain[0]!, settings)) {
       const outcome = await runOnce(project, job, assignment, settings);
@@ -223,7 +237,10 @@ export const agentsRunning = () => [...inUse.values()].reduce((a, b) => a + b, 0
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignment, settings: Settings): Promise<{ run: Run; limited: boolean }> {
+async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, settings: Settings): Promise<{ run: Run; limited: boolean }> {
+  // Cheaper models go first where the owner allows it and has said which model is which for this tool.
+  const tiered = job.tier && settings.modelCascade !== false ? settings.tiers?.[chosen.agent]?.[job.tier] : undefined;
+  const assignment: RoleAssignment = tiered ? { ...chosen, model: tiered } : chosen;
   const adapter = getAdapter(assignment.agent, settings);
   const profile = settings.profiles.find((p) => p.id === assignment.profile && p.agent === assignment.agent);
   const run: Run = {

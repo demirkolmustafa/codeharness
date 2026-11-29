@@ -259,6 +259,28 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
       </section>
 
       <section className="card">
+        <h3>Using several models well</h3>
+        <label className={`choice ${settings.modelCascade !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.modelCascade !== false} onChange={(e) => edit((d) => { d.modelCascade = e.target.checked; })} />
+          <span>
+            <strong>Cheaper models first</strong>
+            <small>A developer's first attempt at a ticket uses the fast model of its tool, the second the balanced one, later ones the strongest. Most tickets pass early, so the expensive model is used only where it is needed. This only applies to tools whose three tiers are filled in above; roles that judge (analyst, architect, reviewer, advisor) always keep the model you gave them.</small>
+          </span>
+        </label>
+        <label className={`choice ${settings.secondOpinions !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.secondOpinions !== false} onChange={(e) => edit((d) => { d.secondOpinions = e.target.checked; })} />
+          <span>
+            <strong>A second opinion before you are stopped</strong>
+            <small>When a stuck ticket is blamed on its test or on the specification, and when a security finding is rated critical or high, the Code reviewer's model is asked as well. A disagreement about a stuck ticket goes back to the developer instead of to you; a disagreement about a finding is shown to you and never lowers it. One extra run each time.</small>
+          </span>
+        </label>
+        <p className="muted small">
+          Two things happen without a switch. A ticket the planner marks as hard is built twice, by the developer role's first choice and its fallback, and the better build is kept; this needs a fallback
+          to be set for that role. And a ticket is reviewed by a different company's model than the one that built it, whenever the Code reviewer role or its fallback offers one.
+        </p>
+      </section>
+
+      <section className="card">
         <h3>Starting tickets before their turn</h3>
         <p className="muted">A ticket normally waits until the tickets it depends on are merged. It can be started earlier as a draft, which is then brought up to date. Earlier is faster, and wastes more when the dependency turns out different.</p>
         {DRAFT_TIMINGS.map((m) => (

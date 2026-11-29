@@ -124,7 +124,7 @@ export const mockAdapter: AgentAdapter = {
       case 'plan':
         write(cwd, out, json({
           tickets: [
-            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: has('parallel') || has('apart') ? ['src/greet.js', 'test/greet.test.js'] : has('testinfra') ? ['src/greet.js', 'test/', 'acceptance/support/'] : ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
+            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', hard: has('hard'), examples: ['E1', 'E2'], allowedPaths: has('parallel') || has('apart') ? ['src/greet.js', 'test/greet.test.js'] : has('testinfra') ? ['src/greet.js', 'test/', 'acceptance/support/'] : ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
             ...(has('parallel') ? [{ id: 'P1', title: 'Farewell function', description: 'Implement farewell(name). Independent of the greeting.', acceptance: [], dependsOn: [], module: 'farewell', examples: [], allowedPaths: ['src/farewell.js', 'test/farewell.test.js'], sensitive: false, discipline: 'backend' }] : []),
             { id: 'T2', title: 'Command-line entry', description: 'main(argv) reads a name and returns the greeting.', acceptance: [], dependsOn: ['T1'], module: 'cli', examples: ['E3'], allowedPaths: ['src/cli.js', has('apart') ? 'test/cli.test.js' : 'test/', ...(has('dependency') ? ['package.json'] : [])], sensitive: has('sensitive'), discipline: 'frontend' },
             ...(has('devops') ? [{ id: 'T3', title: 'Reproducible run command', description: 'Add a script that runs the tool the same way everywhere.', acceptance: [], dependsOn: ['T2'], module: 'tooling', examples: [], allowedPaths: ['scripts/'], sensitive: false, discipline: 'devops' }] : []),
@@ -299,6 +299,12 @@ export const mockAdapter: AgentAdapter = {
           flows: [{ from: 'ask', to: 'result', action: 'presses Greet' }, { from: 'result', to: 'ask', action: 'chooses to greet someone else' }, { from: 'ask', to: 'nowhere', action: 'x' }],
         }));
         break;
+      case 'compare':
+        write(cwd, out, json({ choice: has('rivalwins') ? 'B' : 'A', why: 'The chosen build handles the empty name in one place.', forOwner: 'The kept version is the simpler of the two.' }));
+        break;
+      case 'severity_check':
+        write(cwd, out, json({ ratings: [{ n: 1, severity: has('overrated') ? 'medium' : 'high', why: has('overrated') ? 'It needs a name longer than any real one to matter.' : 'A long name can stall the tool.' }] }));
+        break;
       case 'retrospective':
         write(cwd, out, json({ summary: 'A small greeting tool was built without serious trouble.', wentWell: ['The examples were clear from the start.'], stuck: [{ what: 'Nothing stopped for long', why: 'The work was small.', cost: 'None.' }], unblockedBy: ['Your first answers.'], nextTime: ['Give the advisor your strongest model.'], lessons: ['Say in the first interview which language users read.'] }));
         break;
@@ -310,6 +316,10 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, out, json(has('notready') && !exists('src/hardening.js') ? { verdict: 'not_ready', summary: 'One thing would stop real users.', findings: [{ severity: 'blocker', title: 'A wrong name ends the tool with no message', detail: 'Nothing is printed.', fix: 'Print what was wrong.' }] } : { verdict: 'ready', summary: 'Nothing here would hurt a user on a bad day.', findings: [{ severity: 'minor', title: 'No version number is shown', fix: 'Add one later.' }] }));
         break;
       case 'diagnose':
+        if (has('dispute') && out.endsWith('-2.json')) {
+          write(cwd, out, json({ cause: 'product', explanation: 'The product really does draw something on the post.', evidence: 'Seen in the page after loading.', suggestion: 'Stop drawing on posts that have no text.', lesson: '' }));
+          break;
+        }
         write(cwd, out, json(has('diagnose-test')
           ? { cause: 'test', explanation: 'The test compares two pictures taken at different moments, so it fails even when the product is right.', evidence: 'The comparison fails on the main version too.', suggestion: 'Take both pictures in the same tab after the same wait.', lesson: 'Compare pictures only when both were taken under the same conditions.' }
           : { cause: 'unknown', explanation: 'The cause could not be established.', evidence: '', suggestion: 'Look at the last run log.', lesson: '' }));

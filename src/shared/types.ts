@@ -74,7 +74,9 @@ export type TaskId =
   | 'retrospective'
   | 'council_voice'
   | 'arch_map'
-  | 'ux_screens';
+  | 'ux_screens'
+  | 'compare'
+  | 'severity_check';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -305,6 +307,10 @@ export interface Ticket {
   warnings?: string[];
   feedback?: string;
   review?: Review;
+  /** The planner judged this ticket hard enough to have it built twice, by different models, and keep the better. */
+  hard?: boolean;
+  /** How the choice between the two builds of a hard ticket went. */
+  rival?: { chosen: 'A' | 'B' | 'only A' | 'only B'; why: string; a?: string; b?: string };
   /** Pictures of the real product taken when this ticket passed, by file name. */
   screens?: string[];
   /** For sensitive tickets: the verdict of a second, independent reviewer. Both must pass. */
@@ -323,6 +329,8 @@ export interface SecurityFinding {
   file?: string;
   recommendation?: string;
   source: 'scanner' | 'agent' | 'pentest';
+  /** What a second, independent model rated this, and why, for findings serious enough to stop the project. */
+  second?: { severity: 'critical' | 'high' | 'medium' | 'low'; why: string };
 }
 
 export interface SecurityResult {
@@ -350,6 +358,8 @@ export const STUCK_CAUSES = ['product', 'test', 'specification', 'environment', 
 export type StuckCause = (typeof STUCK_CAUSES)[number];
 export interface Diagnosis {
   cause: StuckCause;
+  /** A second model saw it differently; this is what it said. */
+  disputed?: string;
   /** For the owner, in plain words. */
   explanation: string;
   /** For developers: what was observed. */
@@ -625,6 +635,10 @@ export interface Settings {
   agentVoice: Voice;
   /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
   codexSandboxNetwork?: boolean;
+  /** Developers start on the cheapest model set for their tool and move to stronger ones only when an attempt fails. Needs the three tiers to be filled in for that tool. */
+  modelCascade?: boolean;
+  /** Judgments that stop the project for the owner are asked of a second model first. */
+  secondOpinions?: boolean;
   /** When a ticket may be drafted before the tickets it depends on are merged: never, once they have passed their checks, or as soon as they start being built. */
   draftTiming?: DraftTiming;
   /** After a project is published as a pull request: may the harness act on failed checks and the owner's comments by itself? `observe` only records what it would do. */

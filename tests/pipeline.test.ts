@@ -235,12 +235,12 @@ describe('pipeline with simulated agents', () => {
     const t = p.tickets.find((x) => x.id === p.gate!.ticketId)!;
     expect(t.diagnosis).toMatchObject({ cause: 'test' });
     expect(p.lessons!.map((l) => l.text)).toEqual(['Compare pictures only when both were taken under the same conditions.']);
-    expect(p.runs.filter((r) => r.task === 'diagnose')).toHaveLength(1);
+    expect(p.runs.filter((r) => r.task === 'diagnose').map((r) => [r.role, r.label ?? ''])).toEqual([['advisor', ''], ['reviewer', 'second opinion']]); // a second model agreed before the owner was asked
     // The owner agrees; the QA engineer rewrites. If it gets stuck again, it is not diagnosed a second time, and the finding is in the message.
     await decideGate(p.id, 'approve', '');
     await whenSettled(p.id);
     p = reload(p.id);
-    expect(p.runs.filter((r) => r.task === 'diagnose')).toHaveLength(1);
+    expect(p.runs.filter((r) => r.task === 'diagnose')).toHaveLength(2); // not diagnosed again
     expect(p.runs.filter((r) => r.task === 'acceptance' && r.ticketId === t.id)).toHaveLength(2);
     if (p.status === 'failed') expect(p.error).toMatch(/An independent check of the stuck ticket found \(kind of cause: test\)/);
   });

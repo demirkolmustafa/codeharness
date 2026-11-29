@@ -65,6 +65,8 @@ const SettingsBody = z.object({
   codexSandboxNetwork: z.boolean().default(false),
   prReaction: z.enum(PR_REACTIONS).default('observe'),
   draftTiming: z.enum(DRAFT_TIMINGS).default('early'),
+  modelCascade: z.boolean().default(true),
+  secondOpinions: z.boolean().default(true),
   passThroughEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,60}$/)).max(40).default([]),
   agentVoice: z.enum(VOICES).default('ultracave'),
   // Only the installed tools have tiers, so this must not demand an entry for every tool.

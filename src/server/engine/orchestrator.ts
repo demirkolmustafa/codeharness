@@ -10,13 +10,13 @@ import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts
 import type { Attempt, Autonomy, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
 import { AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
-import { getSettings } from '../agents/registry.ts';
+import { chainFor, getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, screensDir, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
 import { captureScreens, failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
 import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
-import { ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
+import { vendorOf, ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
 
 // ---------- output contracts the agents must satisfy ----------
@@ -75,6 +75,7 @@ const ticketsSchema = (exampleIds: string[]) =>
             examples: z.array(z.string()).default([]),
             allowedPaths: z.array(SafePath).min(1).max(30),
             sensitive: z.boolean().default(false),
+            hard: z.boolean().default(false),
             discipline: z.enum(DISCIPLINES).default('backend'),
           }),
         )
@@ -740,6 +741,8 @@ const ESCALATION_EFFECT: Record<Escalation['kind'], string> = {
 const OPEN_FILE = '.harness/tmp/open.json';
 type Stage = 'discover' | 'spec' | 'ideas';
 
+const CompareSchema = z.object({ choice: z.enum(['A', 'B']).catch('A'), why: z.string().max(1200).default(''), forOwner: z.string().max(400).default('') });
+const SeveritySchema = z.object({ ratings: z.array(z.object({ n: z.number().int().min(1).max(50), severity: z.enum(['critical', 'high', 'medium', 'low']), why: z.string().max(500).default('') })).max(20).default([]) });
 const ReadinessSchema = z.object({ verdict: z.enum(['ready', 'not_ready']), summary: z.string().max(1200).default(''), findings: z.array(z.object({ severity: z.enum(['blocker', 'major', 'minor']), title: z.string().min(1).max(300), detail: z.string().max(1200).optional(), fix: z.string().max(600).optional() })).max(20).default([]) });
 const Id = z.string().min(1).max(60).regex(/^[a-z0-9][a-z0-9-]*$/);
 const ArchMapSchema = z.object({
@@ -1513,8 +1516,36 @@ async function retrospective(project: Project): Promise<void> {
   }
 }
 
+/**
+ * A hard ticket was built twice. Check both builds; keep the one that passes, or,
+ * when both do, the one the reviewer judges better. The loser is simply not used.
+ */
+async function chooseBuild(project: Project, ticket: Ticket, dir: string, rival: string, madeA: string, vars: Record<string, string>): Promise<void> {
+  const [rivalSha, ...rest] = rival.split(' ');
+  const madeB = rest.join(' ');
+  try {
+    const a = await verifyAt(project, dir);
+    const b = await verifyCommit(project.workspace, rivalSha!, verifyDir(project.id));
+    const take = async () => { await runProcess('git', ['reset', '--hard', rivalSha!], { cwd: dir, timeoutMs: 60_000 }); };
+    if (b.ok && !a.ok) {
+      await take();
+      ticket.rival = { chosen: 'only B', why: 'Only the second builder\'s version passed the checks.', a: madeA, b: madeB };
+    } else if (a.ok && !b.ok) {
+      ticket.rival = { chosen: 'only A', why: 'Only the first builder\'s version passed the checks.', a: madeA, b: madeB };
+    } else if (a.ok && b.ok) {
+      const verdict = await runAgentForJson(project, { role: 'reviewer', task: 'compare', ticket, cwd: dir, outputFile: `.harness/tmp/compare-${ticket.id}.json`, vars: { ...vars, rivalSha: rivalSha! } }, CompareSchema);
+      if (verdict.choice === 'B') await take();
+      ticket.rival = { chosen: verdict.choice, why: verdict.forOwner || verdict.why, a: madeA, b: madeB };
+    }
+    // Neither passed: the first builder's version stays and is repaired in the ordinary way.
+  } catch {
+    // The comparison is a way to get a better build. Without it the first builder's version stands.
+  }
+  persist(project);
+}
+
 /** Have an independent agent find out what kind of problem is stopping a ticket. Returns nothing if it could not be asked. */
-async function diagnose(project: Project, ticket: Ticket, dir: string, vars: Record<string, string>, problem: string): Promise<z.infer<typeof DiagnosisSchema> | undefined> {
+async function diagnose(project: Project, ticket: Ticket, dir: string, vars: Record<string, string>, problem: string, role: 'advisor' | 'reviewer' = 'advisor'): Promise<z.infer<typeof DiagnosisSchema> | undefined> {
   const failing = (ticket.checks ?? []).filter((c) => !c.ok);
   const history = [
     stuckReport(ticket),
@@ -1522,7 +1553,7 @@ async function diagnose(project: Project, ticket: Ticket, dir: string, vars: Rec
     problem ? `What the developer was last told:\n${problem.slice(0, 1500)}` : '',
   ].filter(Boolean).join('\n\n');
   try {
-    return await runAgentForJson(project, { role: 'advisor', task: 'diagnose', ticket, cwd: dir, outputFile: `.harness/tmp/diagnosis-${ticket.id}.json`, vars: { ...vars, history } }, DiagnosisSchema);
+    return await runAgentForJson(project, { role, task: 'diagnose', ticket, cwd: dir, label: role === 'advisor' ? undefined : 'second opinion', outputFile: `.harness/tmp/diagnosis-${ticket.id}${role === 'advisor' ? '' : '-2'}.json`, vars: { ...vars, history } }, DiagnosisSchema);
   } catch {
     return undefined; // the diagnosis is a help, never a new way to fail
   }
@@ -1623,7 +1654,28 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       tries++;
       ticket.attempts++;
       if (problem) await writeHandoff(project, ticket, dir, problem);
-      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : 'implement', ticket, cwd: dir, label: drafting ? 'draft' : undefined, vars: { ...vars, problem: problem ?? '' } });
+      // The first attempt goes to the cheapest model the owner set for the tool, the next to the middle one, later ones to the strongest.
+      const tier = ticket.attempts <= 1 ? 'fast' : ticket.attempts === 2 ? 'balanced' : 'strong';
+      // A ticket the planner marked as hard is built twice the first time, by different models, and the better build is kept.
+      const duel = !drafting && ticket.hard && ticket.attempts === 1 && !problem && ticket.kind !== 'refactor' && chainFor(ticket.discipline, project.demo, getSettings()).length > 1;
+      const rivalDir = workDir(project.id, `rival-${ticket.id}`);
+      const startRival = async (): Promise<string | undefined> => {
+        try {
+          const from = await shaOf(dir, 'HEAD');
+          await checkoutClean(dir, from, rivalDir);
+          const r = await runAgent(project, { role: ticket.discipline, task: 'implement', ticket, cwd: rivalDir, label: 'second builder', preferFallback: true, tier, vars: { ...vars, problem: '' } });
+          readEscalation(rivalDir); // only the first builder may stop to ask
+          await commitAll(rivalDir, `${ticket.id}: ${ticket.title} (second builder)`);
+          const sha = await shaOf(rivalDir, 'HEAD');
+          return sha === from ? undefined : `${sha} ${r.agent}${r.model ? ` ${r.model}` : ''}`;
+        } catch {
+          return undefined; // one builder is enough to carry on
+        }
+      };
+      const together = getSettings().parallelAgents > 1;
+      const rivalRun = duel && together ? startRival() : undefined;
+      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : 'implement', ticket, cwd: dir, label: drafting ? 'draft' : undefined, tier, vars: { ...vars, problem: problem ?? '' } });
+      const rival = duel ? await (rivalRun ?? startRival()) : undefined;
 
       const escalation = readEscalation(dir);
       if (escalation) {
@@ -1633,6 +1685,8 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: escalationGate(project, ticket, escalation) };
       }
       await commitAll(dir, `${ticket.id}: ${ticket.title}`);
+      if (rival) await chooseBuild(project, ticket, dir, rival, `${run.agent}${run.model ? ` ${run.model}` : ''}`, vars);
+      if (duel) await removeClean(dir, rivalDir).catch(() => undefined);
       if (run.reverted?.length) outOfBounds = `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.`;
     }
     checkExisting = false;
@@ -1666,7 +1720,13 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         const wantSecond = ticket.sensitive && !reviewed;
         const secondRun = wantSecond && getSettings().parallelAgents > 1 ? startSecond() : undefined;
         secondRun?.catch(() => undefined); // its failure is dealt with where it is awaited
-        if (!reviewed) ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, cwd: dir, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
+        // The work is not checked by the company whose model made it, where the owner has given the reviewer another to use.
+        const builder = [...project.runs].reverse().find((r) => r.ticketId === ticket.id && r.status === 'ok' && ['implement', 'fix', 'refactor'].includes(r.task));
+        const madeBy = builder ? vendorOf({ agent: builder.agent, model: builder.model ?? '' }) : undefined;
+        if (!reviewed) ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, cwd: dir, avoidVendor: madeBy, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
+        const reviewRun = [...project.runs].reverse().find((r) => r.ticketId === ticket.id && r.task === 'review' && r.role === 'reviewer');
+        ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('This ticket was built and reviewed by'));
+        if (!project.demo && madeBy && reviewRun && vendorOf({ agent: reviewRun.agent, model: reviewRun.model ?? '' }) === madeBy) ticket.warnings.push('This ticket was built and reviewed by models from the same company, so they may share blind spots. Give the Code reviewer role, or its fallback, a tool from another company under Agents & settings.');
         if (!ticket.review) throw new Error('The review is missing.');
         const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');
         if (ticket.review.verdict === 'changes' && serious.length > 0) {
@@ -1706,7 +1766,11 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
     if (drafting) throw new Error(`The draft of ${ticket.id} did not pass yet.`);
     const found = ticket.diagnosis ? undefined : await diagnose(project, ticket, dir, vars, problem ?? '');
     if (found) {
-      ticket.diagnosis = { cause: found.cause, explanation: found.explanation, evidence: found.evidence, suggestion: found.suggestion, at: new Date().toISOString() };
+      // Blaming the test or the specification sends a question to the owner. A second model is asked first; if it sees it differently, the developer gets both views instead.
+      const second = (found.cause === 'test' || found.cause === 'specification') && getSettings().secondOpinions !== false ? await diagnose(project, ticket, dir, vars, problem ?? '', 'reviewer') : undefined;
+      const disputed = second && second.cause !== found.cause ? `A second model judged the cause to be the ${second.cause}: ${second.explanation}` : undefined;
+      if (disputed) Object.assign(found, { cause: 'product' as const, suggestion: `${found.suggestion}\n\nA second, independent agent disagreed with that diagnosis. ${disputed} Its suggestion: ${second!.suggestion}\n\nCheck both views against the evidence before changing anything.` });
+      ticket.diagnosis = { cause: found.cause, explanation: found.explanation, evidence: found.evidence, suggestion: found.suggestion, disputed, at: new Date().toISOString() };
       addLesson(project, found.lesson, `what stopped ticket ${ticket.id}`);
       ticket.lastFailure = undefined;
       persist(project);
@@ -2069,6 +2133,17 @@ async function securityStage(project: Project): Promise<void> {
     throw err;
   }
   const findings: SecurityFinding[] = [...scan.findings, ...audit.findings.map((f) => ({ ...f, source: 'agent' as const })), ...pentest.findings.map((f) => ({ ...f, source: 'pentest' as const }))];
+  const grave = findings.filter((f) => f.severity === 'critical' || f.severity === 'high').slice(0, 12);
+  if (grave.length > 0 && getSettings().secondOpinions !== false) {
+    try {
+      const list = grave.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}${f.file ? ` (${f.file})` : ''}${f.recommendation ? ` — suggested fix: ${f.recommendation}` : ''}`).join('\n');
+      const out = await runAgentForJson(project, { role: 'reviewer', task: 'severity_check', label: 'second opinion', outputFile: '.harness/tmp/severity.json', vars: { findings: list } }, SeveritySchema);
+      for (const r of out.ratings) if (grave[r.n - 1]) grave[r.n - 1]!.second = { severity: r.severity, why: r.why };
+    } catch {
+      // The first rating stands on its own.
+    }
+  }
+  // The verdict follows the first rating: a disagreement is shown to the owner, it never waves a finding through.
   const failing = findings.some((f) => f.severity === 'critical' || f.severity === 'high');
   project.security = { verdict: failing ? 'fail' : 'pass', summary: `**Audit:** ${audit.summary}\n\n**Penetration test:** ${pentest.summary}\n\n${scan.notes.join(' ')}`, findings };
   await commitAll(ws, 'docs: security audit and penetration test reports');
@@ -2085,6 +2160,7 @@ async function securityStage(project: Project): Promise<void> {
     ['What happened', ['Scanners looked for leaked passwords and unsafe building blocks.', 'A security auditor read the code, and a penetration tester attacked a running copy of the product.', findings.length === 0 ? 'They found nothing.' : `They reported ${plural(findings.length, 'finding')}: ${(['critical', 'high', 'medium', 'low'] as const).map((sev) => [sev, findings.filter((f) => f.severity === sev).length] as const).filter(([, n]) => n > 0).map(([sev, n]) => `${n} ${sev}`).join(', ')}.`]],
     ['What the auditor says', sentences(audit.summary).slice(0, 4)],
     ['What the penetration tester says', sentences(pentest.summary).slice(0, 4)],
+    ['Where a second model disagrees', grave.filter((f) => f.second && f.second.severity !== f.severity).map((f) => `**${f.title}** was rated ${f.severity}. A second model rates it ${f.second!.severity}: ${f.second!.why}`)],
     ['Worth knowing', scan.notes],
     ['Ready for real use?', project.readiness ? [sentences(project.readiness.summary)[0] ?? '', project.readiness.findings.length === 0 ? 'Nothing was found that would hurt real users on a bad day.' : `${plural(project.readiness.findings.length, 'point')} to consider: ${(['blocker', 'major', 'minor'] as const).map((sev) => [sev, project.readiness!.findings.filter((f) => f.severity === sev).length] as const).filter(([, n]) => n > 0).map(([sev, n]) => `${n} ${sev}`).join(', ')}.`, ...project.readiness.findings.filter((f) => f.severity === 'blocker').slice(0, 4).map((f) => `**${f.title}**${f.fix ? ` What to do: ${f.fix}` : ''}`)] : []],
     ['What to do', failing || notReady ? [notReady && !failing ? 'The product is safe as far as the audit can tell, but something would stop or hurt real users.' : '', failing ? 'A critical or high finding is a weakness an attacker could plausibly use against your users or their data.' : '', 'Choose "Request changes" and say what must be fixed. This is the usual choice.', 'Or approve, to accept it as it is.'] : failing ? ['A critical or high finding is a weakness an attacker could plausibly use against your users or their data.', 'Choose "Request changes" to have the findings fixed. This is the usual choice.', 'Or approve, to accept the risk as it is.'] : ['Approve to go on to the documentation.']],

@@ -356,7 +356,7 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
       {gate.stage === 'security' && project.security && project.security.findings.length > 0 && (
         <ul className="findings">
           {project.security.findings.map((f, i) => (
-            <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> <span className="muted small">{f.source === 'pentest' ? 'penetration test' : f.source === 'scanner' ? 'scanner' : 'audit'}</span> {f.title} {f.file && <code>{f.file}</code>} {f.recommendation && <span className="muted">— {f.recommendation}</span>}</li>
+            <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> <span className="muted small">{f.source === 'pentest' ? 'penetration test' : f.source === 'scanner' ? 'scanner' : 'audit'}</span> {f.title} {f.file && <code>{f.file}</code>} {f.recommendation && <span className="muted">— {f.recommendation}</span>}{f.second && f.second.severity !== f.severity && <span className="small"> <span className={`pill sev-${f.second.severity}`}>a second model says {f.second.severity}</span> {f.second.why}</span>}</li>
           ))}
         </ul>
       )}
@@ -440,7 +440,7 @@ function Tickets({ tickets, examples, runs, asking }: { tickets: Ticket[]; examp
               <h4>{TICKET_LABEL[col]} <span className="muted">{tickets.filter((t) => t.status === col).length}</span></h4>
               {tickets.filter((t) => t.status === col).map((t) => (
                 <button key={t.id} type="button" className={`ticket ${openId === t.id ? 'open' : ''}`} aria-expanded={openId === t.id} onClick={() => setOpenId(openId === t.id ? undefined : t.id)}>
-                  <strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}
+                  <strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}{t.hard && <span className="pill off" title="Marked as hard by the planner: built twice by different models, and the better build is kept.">built twice</span>}
                   {t.draft && t.status !== 'done' && !t.draft.merged && <span className="pill draft" title={t.draft.note ?? `Started before ${t.draft.on.join(', ')} was merged, on top of its checked work. Nothing of it reaches the main version before its turn.`}>{t.status === 'in_progress' ? `being drafted ahead of ${t.draft.on.join(', ')}` : t.draft.ready ? 'draft ready' : t.draft.early ? 'early draft, not checked yet' : t.draft.on.length ? 'draft started' : 'not drafted'}</span>}
                   {t.testsAhead && <span className="pill draft" title="A spare agent wrote this ticket's acceptance tests while other tickets were being built.">tests written ahead</span>}
                   {asking.includes(t.id) && <span className="pill sev-medium">has a question for you</span>}
@@ -471,11 +471,17 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
     <div className="ticket-detail">
       <Md>{readable(ticket.description)}</Md>
       {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
+      {ticket.rival && (
+        <p className="muted small">
+          <strong>Built twice, by {ticket.rival.a} and {ticket.rival.b}.</strong> Kept: the {ticket.rival.chosen.endsWith('A') ? 'first' : 'second'} build. {ticket.rival.why}
+        </p>
+      )}
       {ticket.diagnosis && (
         <div className="banner warn">
           <strong>When this ticket got stuck, an independent agent examined why ({ticket.diagnosis.cause === 'unknown' ? 'cause not established' : `cause: the ${ticket.diagnosis.cause}`}).</strong>
           <p>{ticket.diagnosis.explanation}</p>
           {ticket.diagnosis.suggestion && <p className="small">Suggested next step: {ticket.diagnosis.suggestion}</p>}
+          {ticket.diagnosis.disputed && <p className="small"><strong>Two models disagreed about this.</strong> {ticket.diagnosis.disputed}</p>}
         </div>
       )}
       {mine.length > 0 && (
