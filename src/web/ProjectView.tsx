@@ -72,6 +72,7 @@ export function ProjectView({ id }: { id: string }) {
               <textarea rows={2} value={retryNote} onChange={(e) => setRetryNote(e.target.value)} placeholder="For example: the test is right, fix the product. Or: stop changing the test file." />
             </label>
             <button className="btn primary" onClick={() => act(() => api.retry(id, retryNote).then(() => setRetryNote('')))}>{retryNote.trim() ? 'Retry with this note' : 'Retry from here'}</button>
+            {project.tickets.some((t) => t.status === 'blocked' && t.examples.length > 0) && <button className="btn" title="Use this when the test itself looks wrong or unreliable. The QA engineer, not the developer, checks and corrects the test; the specification is not changed. What you typed above is passed on as the reason." onClick={() => act(() => api.retry(id, retryNote, true).then(() => setRetryNote('')))}>The test looks wrong: have the QA engineer check it</button>}
             <button className="btn" onClick={() => askAdvisor('The team is blocked. Help me understand why, what my options are, and what you recommend.')}>Ask the advisor about this</button>
           </div>
         )}

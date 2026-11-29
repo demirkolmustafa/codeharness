@@ -59,7 +59,7 @@ export const api = {
   actOnAdvice: (id: string, messageId: string, option: number) => call<Project>('POST', `/api/projects/${id}/advisor/act`, { messageId, option }),
   explainGate: (id: string) => call<Project>('POST', `/api/projects/${id}/gate/explain`, {}),
   gate: (id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => call<Project>('POST', `/api/projects/${id}/gate`, { decision, feedback, selected, choices }),
-  retry: (id: string, note = '') => call<Project>('POST', `/api/projects/${id}/retry`, { note }),
+  retry: (id: string, note = '', rewriteTests = false) => call<Project>('POST', `/api/projects/${id}/retry`, { note, rewriteTests }),
   artifact: (id: string, path: string) => call<{ path: string; content: string }>('GET', `/api/projects/${id}/artifact?path=${encodeURIComponent(path)}`),
   runLog: (id: string, runId: string) => call<{ log: string }>('GET', `/api/projects/${id}/runs/${runId}/log`),
 };

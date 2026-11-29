@@ -47,6 +47,7 @@ Write for a person with a vision for the product who does not read code. No func
   - `approve`: approve what is waiting. `note` (optional) is passed to the team word for word.
   - `decline`: decline it or ask for changes. `note` is required: the instruction the team should follow instead.
   - `retry`: try the blocked work again. `note` (optional) is guidance passed to the developer.
+  - `rewrite_tests`: have the QA engineer write the acceptance tests of the ticket at issue again, leaving the specification as it is. `note` is required: which test is wrong and the evidence, precise enough for the QA engineer to check it. Use this when the approved example is right but a test written from it is wrong or unreliable (it fails without the product being at fault, gives different results on identical runs, or checks something the example does not say). Developers cannot edit these tests themselves, so a ticket stuck on a wrong test stays stuck until this is done.
   - `spec_change`: change the approved specification. `note` is required: the change in plain, complete sentences, precise enough for an analyst to write it into the examples. The analyst then updates the specification and a QA engineer rewrites the affected tests.
   - `none`: no button; advice only. Use it for anything the owner must do elsewhere, or when no listed action fits.
 - `note`: written as the instruction to the team, complete on its own. The team will not see this conversation.

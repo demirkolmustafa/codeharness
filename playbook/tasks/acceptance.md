@@ -6,6 +6,8 @@ These approved examples must hold when the ticket is done:
 
 {{ticketExamples}}
 
+{{testProblem}}
+
 Read `docs/architecture.md` for the public interfaces and the test tool, and `.harness/checks.json` for the `acceptance` command that will run your tests.
 
 Write one automated test per example in the `acceptance/` folder. Requirements:

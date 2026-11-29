@@ -162,6 +162,12 @@ export const mockAdapter: AgentAdapter = {
           write(cwd, '.harness/tmp/escalation.json', json({ kind: 'question', reason: 'I need to know how the greeting should end.', questions: [{ question: 'Which punctuation mark ends the greeting?', why: 'It is shown to every person greeted.', example: '!' }, { question: 'Which language is the greeting in?' }] }));
           break;
         }
+        if (has('badtest') && ctx.ticket?.id === 'T1' && !happened('badtest')) {
+          // A developer who finds the QA engineer's test at fault reports it instead of editing it.
+          mark('badtest');
+          write(cwd, '.harness/tmp/escalation.json', json({ kind: 'test_wrong', reason: 'The test for E1 fails even with the product switched off.', proposal: 'Compare the greeting text, not the whole screen.' }));
+          break;
+        }
         if (has('morefiles') && ctx.ticket?.id === 'T1') {
           // A developer who needs a file outside the ticket's paths asks for it, and uses it once allowed.
           if (!ctx.ticket.allowedPaths.includes('shared/')) {

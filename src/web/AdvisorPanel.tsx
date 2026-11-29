@@ -5,7 +5,7 @@ import type { AdviceAction, Project } from '../shared/types.ts';
 import { readable } from '../shared/readable.ts';
 import { api } from './api.ts';
 
-const BUTTON: Record<AdviceAction, string> = { approve: 'Approve with this', decline: 'Send this back to the team', retry: 'Retry with this guidance', spec_change: 'Change the specification like this', none: '' };
+const BUTTON: Record<AdviceAction, string> = { approve: 'Approve with this', decline: 'Send this back to the team', retry: 'Retry with this guidance', rewrite_tests: 'Have the QA engineer rewrite the tests', spec_change: 'Change the specification like this', none: '' };
 
 const STARTERS = ['Where does my project stand, and is anything at risk?', 'What should I be paying attention to right now?', 'Is the plan still the best way to reach what I described?'];
 

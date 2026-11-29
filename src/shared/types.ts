@@ -106,7 +106,7 @@ export interface Example {
 /** A request from an agent for a decision only the product owner may take. */
 export interface Escalation {
   /** `question`: the agent needs information only the product owner has, not permission. */
-  kind: 'spec_change' | 'new_dependency' | 'new_service' | 'blocked' | 'question';
+  kind: 'spec_change' | 'new_dependency' | 'new_service' | 'blocked' | 'question' | 'test_wrong';
   reason: string;
   proposal: string;
   /** What exactly the owner should supply, one item per answer box. */
@@ -280,6 +280,8 @@ export interface Ticket {
   status: TicketStatus;
   attempts: number;
   acceptanceWritten?: boolean;
+  /** Why this ticket's acceptance tests have to be written again, for the QA engineer who will do it. */
+  testProblem?: string;
   /** The commit that holds this ticket's acceptance tests and nothing of its implementation: where an eval of it starts. */
   testsSha?: string;
   warnings?: string[];
@@ -320,7 +322,7 @@ export interface Gate {
   simple?: { explanation: string; terms: { term: string; meaning: string }[] };
 }
 
-export const ADVICE_ACTIONS = ['approve', 'decline', 'retry', 'spec_change', 'none'] as const;
+export const ADVICE_ACTIONS = ['approve', 'decline', 'retry', 'rewrite_tests', 'spec_change', 'none'] as const;
 export type AdviceAction = (typeof ADVICE_ACTIONS)[number];
 
 /** One choice the advisor lays out. Pressing its button carries out `action`; nothing happens before that. */

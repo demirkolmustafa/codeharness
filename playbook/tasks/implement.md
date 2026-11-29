@@ -24,7 +24,7 @@ Work test-first with your own unit tests, in small steps.
 {"kind":"spec_change","reason":"what is wrong or impossible","proposal":"what you suggest instead","paths":["a/file/you/need.ts"]}
 ```
 
-`kind` is one of: `spec_change` (an example or acceptance test is wrong, contradictory or impossible), `new_dependency` (you need a package the architecture does not list), `new_service` (you need an external or paid service), `blocked` (anything else only the product owner can decide), `question` (you need information only the product owner has; see below).
+`kind` is one of: `spec_change` (an approved example is wrong, contradictory or impossible), `test_wrong` (the example is right but an acceptance test written from it is wrong or unreliable; see below), `new_dependency` (you need a package the architecture does not list), `new_service` (you need an external or paid service), `blocked` (anything else only the product owner can decide), `question` (you need information only the product owner has; see below).
 
 `paths` is optional: list the exact files or folders outside your permitted paths that you need to change, and say why in `reason`. If the product owner approves, you will be allowed to change them. Ask only for what the ticket truly cannot be done without.
 
@@ -42,3 +42,5 @@ Rules for anything the product owner reads here (`reason`, `proposal`, `question
 - One question per item, never two joined by "and". Say where they can find the answer if that is not obvious, and give an example.
 - Never ask for a password, an API key or any other secret.
 - Before asking, read the ticket above for answers the product owner has already given. Never ask for the same thing twice.
+
+**If an acceptance test itself is wrong, use `kind: "test_wrong"`.** You may not edit the QA engineer's tests, and you must not keep trying to. Raise it instead when you have evidence that the test fails for a reason that is not the product: it fails with your code switched off, it gives different results on identical runs, it checks something the example does not say, or it depends on timing or on the machine. In `reason` name the test and give the evidence you saw. In `proposal` say what the test should check to match its example. If the product owner agrees, the QA engineer rewrites the test; you do not.

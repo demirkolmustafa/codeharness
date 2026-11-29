@@ -5,7 +5,7 @@ import { STAGE_INFO } from '../../shared/pipeline.ts';
 import { readRunLog, workDir } from '../core/store.ts';
 import { failureLines } from './checks.ts';
 import { checkoutClean, removeClean, shaOf } from './git.ts';
-import { branchOf, decideGate, isAdvising, isLive, mustLoad, retry, setAdvising } from './orchestrator.ts';
+import { branchOf, decideGate, isAdvising, isLive, mustLoad, requestTestRewrite, retry, setAdvising } from './orchestrator.ts';
 import { persist, runAgentForJson } from './runner.ts';
 
 // The owner's advisor: an independent, read-only agent that can be asked about
@@ -42,7 +42,9 @@ export function availableActions(p: Project): AdviceAction[] {
   // A request for information needs the owner's own answer; a list of choices needs their own ticks.
   if (p.status === 'awaiting_approval' && p.gate && !choosing && p.gate.escalation?.kind !== 'question') actions.push('approve', 'decline');
   if (p.status === 'failed') actions.push('retry');
-  if (p.stage === 'build' && p.spec && ((p.status === 'awaiting_approval' && p.gate?.ticketId) || (p.status === 'failed' && p.tickets.some((t) => t.status === 'blocked')))) actions.push('spec_change');
+  const ticketAtIssue = p.stage === 'build' && p.spec && ((p.status === 'awaiting_approval' && p.gate?.ticketId) || (p.status === 'failed' && p.tickets.some((t) => t.status === 'blocked')));
+  if (ticketAtIssue && (focusTicket(p)?.examples.length ?? 0) > 0) actions.push('rewrite_tests');
+  if (ticketAtIssue) actions.push('spec_change');
   return [...actions, 'none'];
 }
 
@@ -87,6 +89,7 @@ export function situation(p: Project): string {
     approve: 'approve what is waiting, with an optional note',
     decline: 'decline it or ask for changes, with an instruction',
     retry: 'have the team try the blocked work again, with optional guidance',
+    rewrite_tests: `have the QA engineer write the acceptance tests of ticket ${t?.id ?? 'unknown'} again; the specification stays as it is`,
     spec_change: `change the specification (it is frozen at version ${p.spec?.version ?? 1}); the affected ticket is ${t?.id ?? 'unknown'}`,
     none: 'advice only, no button',
   };
@@ -132,7 +135,7 @@ export function askAdvisor(id: string, text: string): Project {
         from: 'advisor',
         text: `${out.reply}${moved ? '\n\n*The project moved on while I was reading, so the buttons below may no longer apply. Ask me again for current options.*' : ''}`,
         // An action that is not possible in this state, or that lacks the instruction it needs, is shown as advice without a button.
-        options: out.options.map((o) => ({ ...o, action: moved || !can.has(o.action) || ((o.action === 'decline' || o.action === 'spec_change') && !o.note?.trim()) ? 'none' : o.action })),
+        options: out.options.map((o) => ({ ...o, action: moved || !can.has(o.action) || ((o.action === 'decline' || o.action === 'spec_change' || o.action === 'rewrite_tests') && !o.note?.trim()) ? 'none' : o.action })),
         stateKey: stateKey(now),
       });
       persist(now);
@@ -167,6 +170,19 @@ export async function actOnAdvice(id: string, messageId: string, index: number):
     persist(p);
   };
 
+  if (option.action === 'rewrite_tests') {
+    if (project.status === 'awaiting_approval' && project.gate?.ticketId) {
+      // The same path as a developer's own report that a test is wrong, once the owner has agreed.
+      project.gate.escalation = { kind: 'test_wrong', reason: note, proposal: '' };
+      record(project);
+      return decideGate(id, 'approve', '');
+    }
+    const stuck = project.tickets.find((t) => t.status === 'blocked')!;
+    requestTestRewrite(stuck, note);
+    stuck.feedback = 'The acceptance tests of this ticket were found to be wrong or unreliable, and the QA engineer has written them again. Read them before you continue, and make them pass.';
+    record(project);
+    return retry(id);
+  }
   if (option.action === 'spec_change') {
     const proposal = `Proposed by the owner's advisor and approved by the owner:\n\n${note}`;
     const told = `The product owner changed the specification. The change: ${note}\n\nThe specification and the acceptance tests have been updated; read them again before you continue.`;

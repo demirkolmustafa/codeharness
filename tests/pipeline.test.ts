@@ -210,6 +210,22 @@ describe('pipeline with simulated agents', () => {
     expect(reload(p.id).gate?.simple).toBeUndefined(); // the next approval starts without one
   });
 
+  it('a wrong acceptance test is rewritten by the QA engineer on the owner\'s say-so, never by the developer', async () => {
+    let p = await start('autonomous', '[demo:badtest]');
+    p = await answer(p.id);
+    expect(p.gate?.escalation?.kind).toBe('test_wrong');
+    expect(p.gate?.title).toMatch(/says an acceptance test is wrong/);
+    expect(p.gate?.summary).toMatch(/The QA engineer, not the developer, writes this ticket's tests again/);
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done');
+    expect(p.spec?.version).toBe(1); // the specification was not touched
+    expect(p.runs.filter((r) => r.task === 'acceptance' && r.ticketId === 'T1').map((r) => r.role)).toEqual(['tester', 'tester']);
+    expect(p.tickets.find((t) => t.id === 'T1')!.testProblem).toBeUndefined();
+  });
+
   it('hard stop: a declined request sends the developer back without changing the spec', async () => {
     let p = await start('autonomous', '[demo:escalate]');
     p = await answer(p.id);

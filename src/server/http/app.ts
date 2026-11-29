@@ -298,7 +298,10 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     return decideGate(req.params.id, body.decision, body.feedback, body.selected, body.choices);
   });
 
-  app.post<{ Params: { id: string } }>('/api/projects/:id/retry', async (req) => retry(req.params.id, z.object({ note: z.string().max(4000).default('') }).parse(req.body ?? {}).note));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/retry', async (req) => {
+    const body = z.object({ note: z.string().max(4000).default(''), rewriteTests: z.boolean().default(false) }).parse(req.body ?? {});
+    return retry(req.params.id, body.note, body.rewriteTests);
+  });
 
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/projects/:id/artifact', async (req, reply) => {
     const project = loadProject(req.params.id);

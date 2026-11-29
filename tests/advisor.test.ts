@@ -76,7 +76,7 @@ describe('the advisor', () => {
     let p = await atFirstApproval();
     p = await approveUntil(p.id, /^Ticket T1/);
     expect(p.gate!.title).toMatch(/^Ticket T1/);
-    expect(availableActions(p)).toEqual(['approve', 'decline', 'spec_change', 'none']);
+    expect(availableActions(p)).toEqual(['approve', 'decline', 'rewrite_tests', 'spec_change', 'none']);
     expect(situation(p)).toMatch(/Ticket T1 in detail[\s\S]*branch `ticket\/t1`/);
     askAdvisor(p.id, 'The examples seem to miss something.');
     await whenAdvised(p.id);

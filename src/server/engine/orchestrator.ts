@@ -120,7 +120,7 @@ const IdeasSchema = z.object({
 });
 
 const EscalationSchema = z.object({
-  kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked', 'question']),
+  kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked', 'question', 'test_wrong']),
   questions: z.array(z.object({ question: z.string().min(1).max(600), why: z.string().max(600).optional(), example: z.string().max(300).optional() })).max(6).default([]),
   reason: z.string().min(1).max(4000),
   proposal: z.string().max(4000).default(''),
@@ -328,6 +328,12 @@ const ExplanationSchema = z.object({
   explanation: z.string().min(1).max(4000),
   terms: z.array(z.object({ term: z.string().min(1).max(80), meaning: z.string().min(1).max(400) })).max(8).default([]),
 });
+/** Have the QA engineer write a ticket's acceptance tests again. Developers never edit those tests themselves. */
+export function requestTestRewrite(ticket: Ticket, problem: string): void {
+  ticket.acceptanceWritten = false;
+  ticket.testProblem = problem.trim().slice(0, 6000);
+}
+
 const explaining = new Set<string>();
 
 // While the advisor is reading a project that the team is not working on, the
@@ -409,11 +415,13 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
     // Whatever the owner says is kept for every later developer, not only the one who asked.
     if (answer) (project.ownerAnswers ??= []).push({ ticketId: ticket.id, asked: esc.reason, answer });
     if (decision === 'approve') {
+      if (esc.kind === 'test_wrong') requestTestRewrite(ticket, `${esc.reason}${esc.proposal ? `\n\n${esc.proposal}` : ''}${answer ? `\n\nThe product owner adds: ${answer}` : ''}`);
       if (esc.kind === 'spec_change') project.pendingAmendment = { ticketId: ticket.id, proposal: `${esc.reason}\n\n${esc.proposal}` };
       // Approving a request for more files has to actually grant them, or the developer's next attempt is undone again.
       const granted = (esc.paths ?? []).filter((p) => !ticket.allowedPaths.includes(p) && !SPEC_FILES.includes(p) && !(project.protectedTests ?? []).includes(p));
       ticket.allowedPaths.push(...granted);
-      if (esc.kind === 'question') ticket.feedback = `You asked the product owner: "${esc.reason}". Their answer, in their own words:\n${answer}\n\nUse exactly what they gave you. Do not ask for it again.`;
+      if (esc.kind === 'test_wrong') ticket.feedback = 'You reported that an acceptance test was wrong. The product owner agreed, and the QA engineer has written this ticket\'s tests again. Read them before you continue, and make them pass.';
+      else if (esc.kind === 'question') ticket.feedback = `You asked the product owner: "${esc.reason}". Their answer, in their own words:\n${answer}\n\nUse exactly what they gave you. Do not ask for it again.`;
       else ticket.feedback = `You raised this with the product owner: "${esc.reason}". They APPROVED it${esc.kind === 'spec_change' ? ' and the specification and acceptance tests have been updated; read them again' : ''}. Proposal that was approved: ${esc.proposal}${answer ? `\n\nThe product owner's answer, in their own words:\n${answer}` : ''}${granted.length ? `\n\nYou may now also change: ${granted.join(', ')}.` : ''}`;
     } else {
       if (!feedback.trim()) throw new Error('Please say why, so the team knows how to proceed.');
@@ -470,12 +478,17 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
 }
 
 /** `note`: what the owner wants the team to know before it tries again. It goes to the developer of every ticket that was stuck. */
-export function retry(id: string, note = ''): Project {
+export function retry(id: string, note = '', rewriteTests = false): Project {
   notWhileAdvising(id);
   const project = mustLoad(id);
   if (project.status !== 'failed') throw new Error('Only a failed project can be retried.');
   for (const t of project.tickets) {
-    if (t.status === 'blocked' && note.trim()) {
+    if (t.status === 'blocked' && rewriteTests && t.examples.length > 0) {
+      // The owner judges that the test, not the product, is at fault: the QA engineer writes it again.
+      const said = (t.checks ?? []).filter((c) => !c.ok).flatMap((c) => failureLines(c.output));
+      requestTestRewrite(t, `${note.trim() || 'The product owner asked for these tests to be looked at again, because the developer could not make them pass.'}${said.length ? `\n\nWhen the developer was stuck, the failing check said:\n${said.map((l) => `- ${l}`).join('\n')}` : ''}`);
+      t.feedback = 'The acceptance tests of this ticket were looked at again by the QA engineer. Read them before you continue, and make them pass.';
+    } else if (t.status === 'blocked' && note.trim()) {
       const said = (t.checks ?? []).filter((c) => !c.ok).flatMap((c) => failureLines(c.output));
       t.feedback = `Your earlier attempts at this ticket got stuck. The product owner looked at it and says:\n\n${note.trim()}${said.length ? `\n\nWhen you were stuck, the failing check said:\n${said.map((l) => `- ${l}`).join('\n')}\n\nRun the checks yourself to see the full output.` : ''}`;
     }
@@ -673,6 +686,7 @@ const ESCALATION_TITLE: Record<Escalation['kind'], string> = {
   new_service: 'wants to use an external service',
   blocked: 'needs a decision',
   question: 'needs information from you',
+  test_wrong: 'says an acceptance test is wrong',
 };
 
 const ESCALATION_EFFECT: Record<Escalation['kind'], string> = {
@@ -681,6 +695,7 @@ const ESCALATION_EFFECT: Record<Escalation['kind'], string> = {
   new_service: 'The developer may use the service. Check first what it costs and what data is sent to it.',
   blocked: 'The developer proceeds as proposed.',
   question: 'Your answer is passed to the developer.',
+  test_wrong: 'The QA engineer, not the developer, writes this ticket\'s tests again with the developer\'s findings in hand. The specification stays exactly as it is.',
 };
 
 // ---------- assumptions are questions that have not been asked yet ----------
@@ -793,6 +808,7 @@ async function askNextRound(project: Project, stage: Stage, task: 'questions' | 
 const ticketVars = (t: Ticket, examples: Example[], answers: Project['ownerAnswers'] = []) => ({
   ticketId: t.id,
   ticketTitle: t.title,
+  testProblem: t.testProblem ? `## These tests were written before and have to be corrected\n\nA test for this ticket already exists and was found to be wrong or unreliable. What was reported:\n\n${t.testProblem}\n\nRead the existing test files for these examples and the report above. Check the report yourself; do not take it on trust. Then correct the existing files so that each test fails only when the product really does not do what its example says, and passes reliably when it does. Do not weaken a test to make it pass: the example decides what is right. If the report is mistaken and the test is correct, leave the test as it is and say so in your final message.` : '',
   ticketDescription: t.description + (answers.length ? `\n\n**What the product owner has already told the team during the build. These answers are binding; do not ask for them again:**\n${answers.map((a) => `- (asked on ${a.ticketId}: ${a.asked.replace(/\s+/g, ' ').slice(0, 300)})\n  Answer: ${a.answer.replace(/\n/g, '\n  ')}`).join('\n')}` : ''),
   ticketAcceptance: t.acceptance.map((a) => `- ${a}`).join('\n') || '- (see the examples)',
   ticketExamples: examplesText(examples.filter((e) => t.examples.includes(e.id))) || '- (this ticket has no examples of its own)',
@@ -1180,6 +1196,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       ticket.warnings.push('Acceptance tests passed before any code was written. They may not really test the behaviour; look at them before trusting this ticket.');
     }
     ticket.acceptanceWritten = true;
+    ticket.testProblem = undefined;
     ticket.testsSha = await shaOf(dir, 'HEAD');
     persist(project);
   }
