@@ -3,7 +3,7 @@ import { ProviderKeys } from './ProviderKeys.tsx';
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
 import { ROLE_ADVICE, recommendSetup } from '../shared/recommend.ts';
-import { AGENTS, ROLES, TIERS, VOICES, type AgentId, type Meta, type RoleAssignment, type Settings, type Tier, type TierModels, type Voice } from '../shared/types.ts';
+import { PR_REACTIONS, AGENTS, ROLES, TIERS, VOICES, type AgentId, type Meta, type RoleAssignment, type Settings, type Tier, type TierModels, type Voice } from '../shared/types.ts';
 import { AgentBadge } from './AgentBadge.tsx';
 import { api } from './api.ts';
 
@@ -240,6 +240,21 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           </label>
         ))}
         <p className="muted small">The compressed styles follow the approach of the open-source Caveman project. The rules are in <code>playbook/style/</code> and can be edited.</p>
+      </section>
+
+      <section className="card">
+        <h3>After a project is published as a pull request</h3>
+        <p className="muted">This is the one place where the harness may start work that nobody asked for at that moment: when a check fails on GitHub, or when you leave a comment on the pull request.</p>
+        {PR_REACTIONS.map((m) => (
+          <label key={m} className={`choice ${(settings.prReaction ?? 'observe') === m ? 'selected' : ''}`}>
+            <input type="radio" name="prReaction" checked={(settings.prReaction ?? 'observe') === m} onChange={() => edit((d) => { d.prReaction = m; })} />
+            <span>
+              <strong>{m === 'off' ? 'Do not look' : m === 'observe' ? 'Look, and tell me what it would do' : 'Look, and fix by itself'}</strong>
+              <small>{m === 'off' ? 'The pull request is only looked at when you press the button.' : m === 'observe' ? 'It writes down what it would fix and waits for you to say so. Start here.' : 'A developer fixes it, the project\'s own checks run, and a passing fix is pushed without asking. This spends your agents\' allowance on its own.'}</small>
+            </span>
+          </label>
+        ))}
+        <p className="muted small">It only ever acts on failed checks and on comments from your own GitHub account, never on other people's.</p>
       </section>
 
       <TelegramSettings />

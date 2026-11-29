@@ -1,3 +1,4 @@
+import { PublishPanel } from './PublishPanel.tsx';
 import { readable } from '../shared/readable.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -78,6 +79,7 @@ export function ProjectView({ id }: { id: string }) {
           </button>
         ))}
       </div>
+      {project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
       {tab === 'progress' && <ProgressView project={project} />}
       {tab === 'documents' && <Documents id={id} docs={docs} />}
       {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}

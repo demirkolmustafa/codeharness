@@ -53,6 +53,7 @@ export function describe(project: Project, allowApprove: boolean): Described | u
     return { key: `answers:${project.stage}:${open.map((q) => q.id).join(',')}`, mode: 'view', text: `${head}\nThe team has ${open.length} question(s) for you.\n\nOpen the harness on your computer to answer them.` };
   }
   if (project.status === 'failed') return { key: `failed:${project.stage}:${project.error ?? ''}`.slice(0, 300), mode: 'view', text: `${head}\nThe team stopped with a problem.\n\n${clip(project.error ?? 'No details were recorded.', 1200)}\n\nOpen the harness to look at it and retry.` };
+  if (project.status === 'done' && project.publish?.proposal) return { key: `pr:${project.publish.proposal.key}`.slice(0, 300), mode: 'view', text: `${head}\nThe pull request needs attention.\n\nThe harness would fix this now: ${project.publish.proposal.summary}.\n\nOpen the harness to say yes or to leave it.` };
   if (project.status === 'done') return { key: 'done', mode: 'view', text: `${head}\nFinished. Everything is in the main version in the project folder.` };
   return undefined;
 }

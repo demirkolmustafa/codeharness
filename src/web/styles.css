@@ -362,3 +362,4 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
 .home-working { margin-top: .7rem; }
 .nav-item.needs .nav-name { font-weight: 700; }
 @media (max-width: 760px) { .home-row { grid-template-columns: 1fr; gap: .2rem; } }
+.pre-wrap { white-space: pre-wrap; }

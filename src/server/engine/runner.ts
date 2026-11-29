@@ -67,6 +67,7 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'ux_test':
       return { allow: [] }; // testers report; they never change the product
     case 'verify_fix':
+    case 'pr_fix':
       return { deny: ['.harness/', ...contract] };
     case 'architecture':
       return { deny: contract };

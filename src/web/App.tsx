@@ -77,16 +77,16 @@ export function App() {
   );
 }
 
-const needsOwner = (p: ProjectSummary) => p.status === 'awaiting_approval' || p.status === 'awaiting_answers' || p.status === 'failed';
+const needsOwner = (p: ProjectSummary) => p.status === 'awaiting_approval' || p.status === 'awaiting_answers' || p.status === 'failed' || (p.status === 'done' && !!p.publish?.proposal);
 const waitingFor = (p: ProjectSummary) =>
-  p.status === 'awaiting_approval' ? (p.gate?.title ?? 'An approval') : p.status === 'awaiting_answers' ? `${p.questions.filter((q) => q.answer === undefined).length} question(s) from the team` : 'Stopped with a problem';
+  p.status === 'awaiting_approval' ? (p.gate?.title ?? 'An approval') : p.status === 'awaiting_answers' ? `${p.questions.filter((q) => q.answer === undefined).length} question(s) from the team` : p.status === 'done' ? 'The pull request needs attention' : 'Stopped with a problem';
 
 function Home({ meta, projects }: { meta?: Meta; projects: ProjectSummary[] }) {
   const real = meta?.agents.filter((a) => a.id !== 'mock' && a.available) ?? [];
   const hasProjects = projects.length > 0;
   const waiting = projects.filter(needsOwner);
   const working = projects.filter((p) => p.status === 'running' || p.status === 'idle');
-  const quiet = projects.filter((p) => p.status === 'done');
+  const quiet = projects.filter((p) => p.status === 'done' && !needsOwner(p));
   return (
     <div className="page narrow">
       {hasProjects && (

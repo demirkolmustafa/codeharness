@@ -1,3 +1,4 @@
+import { startPullRequestWatcher } from './engine/publish.ts';
 import { startNotifier } from './notify/notifier.ts';
 import { listProjects } from './core/store.ts';
 import { recoverInterrupted } from './engine/orchestrator.ts';
@@ -14,6 +15,7 @@ const app = await buildApp({ port });
 // authentication in front of it.
 await app.listen({ host: '127.0.0.1', port });
 startNotifier();
+startPullRequestWatcher();
 console.log(`\n  CodeHarness is running.  Open  http://localhost:${port}\n`);
 
 // Agents run in their own process groups, so stopping the harness does not stop

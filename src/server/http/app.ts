@@ -1,3 +1,4 @@
+import { checkPullRequest, dismissProposal, fixPullRequest, publishProject } from '../engine/publish.ts';
 import { connectTelegram, disconnectTelegram, notifyStatus, sendTest, setAllowApprove } from '../notify/notifier.ts';
 import { PROVIDER_IDS } from '../../shared/providers.ts';
 import { providerStatuses, removeProvider, setProvider, testProvider } from '../agents/providers.ts';
@@ -7,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AGENTS, AUTONOMY_LEVELS, IDEA_DECISIONS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
+import { AGENTS, AUTONOMY_LEVELS, IDEA_DECISIONS, PR_REACTIONS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
 import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
 import { updateTool } from '../agents/catalog.ts';
@@ -56,6 +57,7 @@ const SettingsBody = z.object({
   parallelAgents: z.number().int().min(1).max(8).default(1),
   shieldCredentials: z.boolean().default(true),
   codexSandboxNetwork: z.boolean().default(false),
+  prReaction: z.enum(PR_REACTIONS).default('observe'),
   passThroughEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,60}$/)).max(40).default([]),
   agentVoice: z.enum(VOICES).default('ultracave'),
   // Only the installed tools have tiers, so this must not demand an entry for every tool.
@@ -182,6 +184,12 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     void detectAgents(getSettings(), true);
     return { ...result, providers: providerStatuses() };
   });
+
+  // Publishing a finished project as a pull request, and looking after it.
+  app.post<{ Params: { id: string } }>('/api/projects/:id/publish', async (req) => publishProject(req.params.id, z.object({ repo: z.string().max(200).default('') }).parse(req.body).repo));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/publish/check', async (req) => checkPullRequest(req.params.id));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/publish/fix', async (req) => fixPullRequest(req.params.id));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/publish/dismiss', async (req) => dismissProposal(req.params.id));
 
   // Telegram: where the harness tells the owner that a project needs them.
   app.get('/api/notify', async () => notifyStatus());

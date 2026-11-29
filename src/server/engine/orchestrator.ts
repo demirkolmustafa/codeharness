@@ -474,7 +474,7 @@ export function setAutonomy(id: string, autonomy: Autonomy): Project {
   return project;
 }
 
-function mustLoad(id: string): Project {
+export function mustLoad(id: string): Project {
   const project = isValidId(id) ? (live.get(id) ?? loadProject(id)) : undefined;
   if (!project) throw new Error('Project not found.');
   return project;
@@ -866,11 +866,11 @@ async function ideasStage(project: Project): Promise<void> {
 // ---------- verification of exact commits ----------
 
 /** Run the project's checks on a clean copy of one commit. */
-const verify = (project: Project, ref = 'HEAD', only?: Parameters<typeof verifyCommit>[3]): Promise<Verified> => verifyCommit(project.workspace, ref, verifyDir(project.id), only);
+export const verify = (project: Project, ref = 'HEAD', only?: Parameters<typeof verifyCommit>[3]): Promise<Verified> => verifyCommit(project.workspace, ref, verifyDir(project.id), only);
 
 const exampleEvidence = (v: Verified, ids: string[]) => parseExampleResults(v.results.find((r) => r.name === 'acceptance')?.output ?? '', ids);
 
-function rememberVerified(project: Project, tree: string): void {
+export function rememberVerified(project: Project, tree: string): void {
   const p = (project.progress ??= {});
   p.verifiedTrees = [...new Set([...(p.verifiedTrees ?? []), tree])].slice(-30);
 }
@@ -1489,7 +1489,7 @@ async function verifyStage(project: Project): Promise<void> {
 }
 
 /** Where owner feedback after testing is sent when it names no area: the discipline with the most tickets. */
-function dominantDiscipline(project: Project): Discipline {
+export function dominantDiscipline(project: Project): Discipline {
   const count = (d: Discipline) => project.tickets.filter((t) => t.discipline === d).length;
   return [...DISCIPLINES].sort((a, b) => count(b) - count(a))[0]!;
 }

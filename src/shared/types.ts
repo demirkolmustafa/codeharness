@@ -63,7 +63,8 @@ export type TaskId =
   | 'security_fix'
   | 'docs_write'
   | 'docs_check'
-  | 'explain';
+  | 'explain'
+  | 'pr_fix';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -317,6 +318,32 @@ export interface Gate {
   simple?: { explanation: string; terms: { term: string; meaning: string }[] };
 }
 
+export const PR_REACTIONS = ['off', 'observe', 'auto'] as const;
+export type PrReaction = (typeof PR_REACTIONS)[number];
+
+export interface Publish {
+  /** owner/name on github.com */
+  repo: string;
+  branch: string;
+  base: string;
+  prNumber?: number;
+  prUrl?: string;
+  pushedSha?: string;
+  checkedAt?: string;
+  state?: 'open' | 'merged' | 'closed';
+  /** GitHub's own summary of the reviews, where it gives one. */
+  decision?: string;
+  checks?: { name: string; state: 'passed' | 'failed' | 'running'; url?: string }[];
+  /** Comments and reviews on the pull request. Only the owner's own are ever acted on. */
+  comments?: { key: string; author: string; body: string; at: string; mine: boolean }[];
+  /** Failures and comments that were already dealt with or declined. */
+  handled?: string[];
+  /** What the harness would do now, waiting for the owner unless it is allowed to act alone. */
+  proposal?: { key: string; summary: string; problem: string };
+  /** What the harness did, or would have done, on its own initiative. */
+  log?: { at: string; mode: 'observed' | 'done' | 'failed'; text: string }[];
+}
+
 export interface Run {
   id: string;
   role: RoleId;
@@ -359,6 +386,8 @@ export interface Project {
   /** Set when the specification is approved. Later changes need the product owner. */
   spec?: { version: number; hash: string };
   pendingAmendment?: { ticketId: string; proposal: string };
+  /** The pull request this project was published as, and what happened to it since. */
+  publish?: Publish;
   /** What the product owner told a developer during the build. Given to every developer afterwards, so nobody has to ask twice. */
   ownerAnswers?: { ticketId: string; asked: string; answer: string }[];
   tickets: Ticket[];
@@ -464,6 +493,8 @@ export interface Settings {
   agentVoice: Voice;
   /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
   codexSandboxNetwork?: boolean;
+  /** After a project is published as a pull request: may the harness act on failed checks and the owner's comments by itself? `observe` only records what it would do. */
+  prReaction?: PrReaction;
   /** Withhold unrelated credentials (cloud, source hosting, SSH agent, databases) from agents and test commands. */
   shieldCredentials: boolean;
   /** Names of environment variables to pass through even when shielding is on. */

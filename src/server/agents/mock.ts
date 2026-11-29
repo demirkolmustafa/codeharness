@@ -241,6 +241,9 @@ export const mockAdapter: AgentAdapter = {
         }
         write(cwd, out, json({ applicable: true, summary: 'Both flows in the design work as written.', exercised: 'Ran both flows from docs/ux.md.', findings: [] }));
         break;
+      case 'pr_fix':
+        write(cwd, 'src/pr-fix.js', `export const FIXED = ${Date.now()};\n`);
+        break;
       case 'verify_fix':
         write(cwd, 'src/usability-fix.js', 'export const HINT = "Example: greet Ada";\n');
         break;
