@@ -33,6 +33,22 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
   const days = Object.entries(account.daily ?? {}).sort().slice(-14);
   const peak = Math.max(1, ...days.map(([, d]) => d.seconds));
 
+  async function useReset() {
+    const full = windows.some(([, w]) => w.utilization >= 0.5);
+    if (!window.confirm(`Use one of this account's ${account.resetCredits} limit reset(s) now?\n\nThis cannot be undone.${full ? '' : '\n\nThis account has used less than half of its allowance, so a reset would gain little.'}`)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const r = await api.useReset(account.key);
+      setMessage(`${r.message}${r.stillLimited ? ' The account is still at a limit.' : ''}`);
+      onChanged();
+    } catch (err) {
+      setMessage((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function check(afterReset = false) {
     setBusy(true);
     setMessage('');
@@ -58,7 +74,7 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
       {(account.plan || account.resetCredits !== undefined) && (
         <p className="muted small">
           {account.plan && <>Plan: {account.plan}. </>}
-          {account.resetCredits !== undefined && <>{account.resetCredits === 0 ? 'No limit resets available.' : `${account.resetCredits} limit reset(s) available. The harness never spends one; use it in the Codex app, then press "I used a reset".`}</>}
+          {account.resetCredits !== undefined && <>{account.resetCredits === 0 ? 'No limit resets available.' : `${account.resetCredits} limit reset(s) available. One is spent only when you press "Use a reset".`}</>}
         </p>
       )}
       {windows.map(([name, w]) => (
@@ -89,6 +105,7 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
 
       <div className="actions">
         <button className="btn small" disabled={busy || !!resting} onClick={() => check()} title="Sends one tiny request to read the current limits. Uses a little of this account's allowance.">{busy ? 'Checking…' : 'Check now'}</button>
+        {account.agent === 'codex' && (account.resetCredits ?? 0) > 0 && <button className={`btn small ${resting ? 'primary' : ''}`} disabled={busy} onClick={useReset} title="Spends one of this account's limit resets. This cannot be undone.">Use a reset ({account.resetCredits} left)</button>}
         {resting && <button className="btn small primary" disabled={busy} onClick={() => check(true)} title="Sends one tiny request to confirm the limit is gone. If it is not, the account stays resting.">I used a reset: check again</button>}
         {resting && <button className="btn small" onClick={() => api.clearLimit(account.key).then(onChanged)} title="Skips the check and lets projects try this account straight away.">Use again now</button>}
         <span className="muted small">{message || (account.checkedAt ? `limits read ${new Date(account.checkedAt).toLocaleString()}` : '')}</span>

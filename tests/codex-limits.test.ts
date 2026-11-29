@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseCodexLimits, readCodexLimits } from '../src/server/agents/codexLimits.ts';
+import { parseCodexLimits, readCodexLimits, useCodexReset } from '../src/server/agents/codexLimits.ts';
 
 describe("Codex's usage limits", () => {
   it('reads both windows, the plan and the reset credits from the answer the tool documents', () => {
@@ -43,8 +43,22 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
     const ok = await readCodexLimits(fake(`{ result: { rateLimits: { primary: { usedPercent: 5, windowDurationMins: 300 } } } }`), process.env);
     expect(ok.limits?.windows).toEqual({ five_hour: { utilization: 0.05, resetsAt: undefined } });
     const none = await readCodexLimits(fake(`{ error: { code: -32600, message: 'codex account authentication required to read rate limits' } }`), process.env);
-    expect(none).toEqual({ error: 'This Codex account is not signed in with a ChatGPT plan, so it has no usage window to report.' });
+    expect(none).toEqual({ error: 'This Codex account is not signed in with a ChatGPT plan, so it has no usage window and no limit resets.' });
     expect((await readCodexLimits(path.join(dir, 'missing'), process.env)).error).toMatch(/could not be started/);
+
+    // Using a reset: the documented request, with the key that makes a repeat count once.
+    const reset = path.join(dir, 'codex-reset.cjs');
+    fs.writeFileSync(reset, `#!/usr/bin/env node
+require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l);
+  if (m.method === 'initialize') console.log(JSON.stringify({ id: m.id, result: {} }));
+  if (m.method === 'account/rateLimitResetCredit/consume') console.log(JSON.stringify(m.params.idempotencyKey === 'k1' && Object.keys(m.params).length === 1 ? { id: m.id, result: { outcome: process.env.OUTCOME } } : { id: m.id, error: { message: 'bad params' } }));
+});
+`, { mode: 0o755 });
+    expect(await useCodexReset(reset, { ...process.env, OUTCOME: 'reset' }, 'k1')).toEqual({ outcome: 'reset' });
+    expect(await useCodexReset(reset, { ...process.env, OUTCOME: 'noCredit' }, 'k1')).toEqual({ outcome: 'noCredit' });
+    expect((await useCodexReset(reset, { ...process.env, OUTCOME: 'surprise' }, 'k1')).error).toMatch(/Check in the Codex app/);
+    expect((await useCodexReset(reset, process.env, 'other')).error).toBe('Codex could not use a reset: bad params');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -64,6 +64,21 @@ export function recordRun(a: RoleAssignment, seconds: number, usage?: Usage, lim
   emit({ type: 'accounts' });
 }
 
+/** Store limits that were read without a run (a check, or after a reset). */
+export function recordLimits(a: RoleAssignment, limit: LimitInfo): void {
+  const all = loadAccounts();
+  const acc = entry(all, a);
+  acc.utilization = limit.utilization;
+  acc.window = limit.window;
+  acc.resetsAt = limit.resetsAt?.toISOString();
+  acc.windows = Object.fromEntries(Object.entries(limit.windows ?? {}).map(([name, w]) => [name, { utilization: w.utilization, resetsAt: w.resetsAt?.toISOString(), status: w.status }]));
+  acc.checkedAt = new Date().toISOString();
+  if (limit.plan) acc.plan = limit.plan;
+  if (limit.resetCredits !== undefined) acc.resetCredits = limit.resetCredits;
+  saveAccounts(all);
+  emit({ type: 'accounts' });
+}
+
 export function markLimited(a: RoleAssignment, until: Date): void {
   const all = loadAccounts();
   const acc = entry(all, a);

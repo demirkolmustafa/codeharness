@@ -44,13 +44,15 @@ export function parseCodexLimits(result: unknown): CodexLimits | undefined {
   };
 }
 
-/** Ask the Codex tool for this account's limits. Resolves to a reason in words when it cannot say. */
-export function readCodexLimits(command: string, env: NodeJS.ProcessEnv, timeoutMs = 20_000): Promise<{ limits?: CodexLimits; error?: string }> {
+type Answer = { result?: unknown; error?: string };
+
+/** One request to the Codex tool's app server: start it, say hello, ask, stop it. */
+function codexRequest(command: string, env: NodeJS.ProcessEnv, method: string, params: unknown, timeoutMs: number): Promise<Answer> {
   return new Promise((resolve) => {
     let done = false;
     let buffer = '';
     const child = spawn(command, ['app-server'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
-    const finish = (out: { limits?: CodexLimits; error?: string }) => {
+    const finish = (out: Answer) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -77,14 +79,36 @@ export function readCodexLimits(command: string, env: NodeJS.ProcessEnv, timeout
         if (msg.id === 1) {
           if (msg.error) return finish({ error: `Codex refused the connection: ${String(msg.error.message ?? '')}` });
           send({ method: 'initialized' });
-          send({ id: 2, method: 'account/rateLimits/read' });
+          send(params === undefined ? { id: 2, method } : { id: 2, method, params });
         } else if (msg.id === 2) {
-          if (msg.error) return finish({ error: /authentication required/i.test(String(msg.error.message)) ? 'This Codex account is not signed in with a ChatGPT plan, so it has no usage window to report.' : `Codex could not report its limits: ${String(msg.error.message ?? '')}` });
-          const limits = parseCodexLimits(msg.result);
-          return finish(limits ? { limits } : { error: 'Codex answered in a form this version of the harness does not understand.' });
+          return finish(msg.error ? { error: String(msg.error.message ?? 'no reason given') } : { result: msg.result });
         }
       }
     });
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'codeharness', version: '0.1.0' } } });
   });
+}
+
+const NO_PLAN = 'This Codex account is not signed in with a ChatGPT plan, so it has no usage window and no limit resets.';
+
+/** Ask the Codex tool for this account's limits. Resolves to a reason in words when it cannot say. */
+export async function readCodexLimits(command: string, env: NodeJS.ProcessEnv, timeoutMs = 20_000): Promise<{ limits?: CodexLimits; error?: string }> {
+  const a = await codexRequest(command, env, 'account/rateLimits/read', undefined, timeoutMs);
+  if (a.error) return { error: /authentication required/i.test(a.error) ? NO_PLAN : /^Codex /.test(a.error) ? a.error : `Codex could not report its limits: ${a.error}` };
+  const limits = parseCodexLimits(a.result);
+  return limits ? { limits } : { error: 'Codex answered in a form this version of the harness does not understand.' };
+}
+
+export type ResetOutcome = 'reset' | 'nothingToReset' | 'noCredit' | 'alreadyRedeemed';
+
+/**
+ * Spend one of the account's limit resets (method `account/rateLimitResetCredit/consume`).
+ * This cannot be undone, so it only ever happens when the owner presses the button.
+ * The same key sent twice counts once, so a repeated click cannot spend two.
+ */
+export async function useCodexReset(command: string, env: NodeJS.ProcessEnv, idempotencyKey: string, timeoutMs = 30_000): Promise<{ outcome?: ResetOutcome; error?: string }> {
+  const a = await codexRequest(command, env, 'account/rateLimitResetCredit/consume', { idempotencyKey }, timeoutMs);
+  if (a.error) return { error: /authentication required/i.test(a.error) ? NO_PLAN : /^Codex /.test(a.error) ? a.error : `Codex could not use a reset: ${a.error}` };
+  const outcome = (a.result as { outcome?: unknown } | undefined)?.outcome;
+  return outcome === 'reset' || outcome === 'nothingToReset' || outcome === 'noCredit' || outcome === 'alreadyRedeemed' ? { outcome } : { error: 'Codex answered in a form this version of the harness does not understand. Check in the Codex app whether a reset was used.' };
 }

@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import { readCodexLimits, useCodexReset } from '../agents/codexLimits.ts';
+import { agentEnv } from '../agents/env.ts';
 import { checkPullRequest, dismissProposal, fixPullRequest, publishProject } from '../engine/publish.ts';
 import { connectTelegram, disconnectTelegram, notifyStatus, sendTest, setAllowApprove } from '../notify/notifier.ts';
 import { PROVIDER_IDS } from '../../shared/providers.ts';
@@ -10,7 +13,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AGENTS, AUTONOMY_LEVELS, IDEA_DECISIONS, PR_REACTIONS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
-import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordRun } from '../agents/accounts.ts';
+import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordLimits, recordRun } from '../agents/accounts.ts';
 import { updateTool } from '../agents/catalog.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
@@ -110,6 +113,38 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   app.post<{ Params: { key: string } }>('/api/accounts/:key/clear-limit', async (req) => {
     clearLimit(req.params.key);
     return { ok: true };
+  });
+
+  // Spend one of a Codex account's limit resets. It cannot be undone, so it happens only on the owner's click.
+  const resetting = new Set<string>();
+  const unanswered = new Map<string, string>();
+  app.post<{ Params: { key: string } }>('/api/accounts/:key/use-reset', async (req) => {
+    const settings = getSettings();
+    const [agent, profileId = 'default'] = req.params.key.split(':');
+    if (agent !== 'codex') throw new Error('Only Codex lets a tool use a limit reset. For other services, use the reset in their own app.');
+    const profile = settings.profiles.find((p) => p.id === profileId && p.agent === 'codex');
+    if (profileId !== 'default' && !profile) throw new Error('Unknown account.');
+    if (resetting.has(req.params.key)) throw new Error('A reset is already being used for this account.');
+    // Each click gets its own key. If Codex's answer is lost, the next click sends the same key again, and Codex counts the two as one.
+    const idempotencyKey = unanswered.get(req.params.key) ?? `codeharness-${crypto.randomUUID()}`;
+    unanswered.set(req.params.key, idempotencyKey);
+    resetting.add(req.params.key);
+    try {
+      const assignment = { agent: 'codex' as const, model: '', profile: profileId === 'default' ? '' : profileId };
+      const env = { ...agentEnv('codex', process.env, settings.shieldCredentials, settings.passThroughEnv).env, ...profile?.env };
+      const command = settings.agents.codex.command || 'codex';
+      const used = await useCodexReset(command, env, idempotencyKey);
+      if (used.error) throw new Error(used.error);
+      unanswered.delete(req.params.key);
+      // What matters is what the account says afterwards, not what the reset reported.
+      const after = await readCodexLimits(command, env);
+      if (after.limits) recordLimits(assignment, after.limits);
+      if (used.outcome === 'reset' && !after.limits?.limited) clearLimit(req.params.key);
+      const message = { reset: 'A reset was used. The limits were read again.', nothingToReset: 'Codex says there is nothing to reset, so no reset was spent.', noCredit: 'This account has no reset available.', alreadyRedeemed: 'This reset had already been used a moment ago. The limits were read again.' }[used.outcome!];
+      return { outcome: used.outcome, message, stillLimited: !!after.limits?.limited };
+    } finally {
+      resetting.delete(req.params.key);
+    }
   });
 
   // Ask an account for its current limits by sending the smallest possible
