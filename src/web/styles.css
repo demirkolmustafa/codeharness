@@ -589,3 +589,21 @@ details.tech { margin: 0 .2rem .4rem; } details.tech > summary { cursor: pointer
 .week-bars { display: flex; gap: 3px; align-items: end; height: 70px; }
 .week-bars .bar { width: 14px; border-radius: 3px 3px 0 0; }
 .bar.rescue { background: var(--bad); } .bar.planned { background: var(--line); }
+
+.request-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .6rem; margin: .7rem 0; }
+.request.active { border: 1px solid var(--accent); border-radius: 10px; padding: .6rem .8rem; margin: .5rem 0; }
+.request.active p { margin: .3rem 0 0; }
+.request-list { list-style: none; margin: .5rem 0; padding: 0; display: grid; gap: .4rem; }
+.request-list .request { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; border: 1px solid var(--line); border-radius: 8px; padding: .45rem .7rem; }
+.request-actions { display: flex; gap: .7rem; white-space: nowrap; }
+.versions { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .55rem; }
+.versions li { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .6rem; align-items: baseline; }
+.version-n { font-weight: 700; } .request-what { display: block; margin-top: .15rem; }
+.proofs { display: grid; gap: .6rem; margin: .5rem 0; }
+.proof { display: grid; grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1fr) auto minmax(0, 1fr); gap: .5rem; align-items: stretch; }
+@media (max-width: 900px) { .proof { grid-template-columns: minmax(0, 1fr); } .proof-arrow { transform: rotate(90deg); justify-self: center; } }
+.proof-step { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .7rem; display: grid; gap: .2rem; align-content: start; font-size: .9rem; }
+.proof.passed .proof-step { border-color: var(--ok); } .proof.failed .proof-step { border-color: var(--bad); }
+.proof-k { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.proof-step code { overflow-wrap: anywhere; font-size: .78rem; }
+.proof-arrow { align-self: center; font-size: 1.3rem; color: var(--muted); }

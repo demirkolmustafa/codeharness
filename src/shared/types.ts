@@ -79,6 +79,10 @@ export type TaskId =
   | 'severity_check'
   | 'threat_model'
   | 'premortem'
+  | 'change_triage'
+  | 'change_spec'
+  | 'change_design'
+  | 'change_plan'
   | 'acceptance_repair'
   | 'review_standards'
   | 'research'
@@ -106,7 +110,9 @@ export interface Question {
   answer?: string;
   /** Which round of the interview this was asked in, and at which stage. */
   round: number;
-  stage: 'discover' | 'spec' | 'ideas' | 'build';
+  stage: 'discover' | 'spec' | 'ideas' | 'build' | 'change';
+  /** The request this question belongs to, when it was asked about a change to a finished product. */
+  request?: string;
 }
 
 /** One key example of required behaviour. The set of examples is the contract for "done". */
@@ -348,6 +354,8 @@ export interface Ticket {
   screens?: string[];
   /** For sensitive tickets: the verdict of a second, independent reviewer. Both must pass. */
   secondReview?: Review;
+  /** The request this ticket was planned for, if it was not part of the first version. */
+  request?: string;
   /** What the standards reviewer said about how the change is written. */
   standards?: StandardsReview;
   checks?: CheckResult[];
@@ -385,6 +393,8 @@ export interface Gate {
   /** Why this stop happened regardless of the autonomy level. */
   reasons?: string[];
   escalation?: Escalation;
+  /** Set when this approval is about how a request changes the specification, before any ticket for it is planned. */
+  change?: string;
   /** The same message rewritten in simpler words, when the owner asked for that. */
   simple?: { explanation: string; terms: { term: string; meaning: string }[] };
 }
@@ -542,6 +552,30 @@ export interface Run {
   diary?: DiaryLine[];
 }
 
+export const REQUEST_KINDS = ['fault', 'new'] as const;
+/** Something the owner asks of a product that is already built: a fault to put right, or something new. */
+export interface ChangeRequest {
+  id: string;
+  kind: (typeof REQUEST_KINDS)[number];
+  text: string;
+  addedAt: string;
+  status: 'waiting' | 'active' | 'done';
+  /** Where an active request is before building starts. Once its tickets are planned, the ordinary stages take over. */
+  phase?: 'triage' | 'questions' | 'specify' | 'design' | 'plan';
+  size?: 'small' | 'large';
+  /** One plain sentence: what will be different for a user. */
+  summary?: string;
+  /** The examples as they were before this request, to show what it changed. */
+  before?: Example[];
+  examples?: { added: string[]; changed: string[]; removed: string[] };
+  tickets?: string[];
+  feedback?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  /** The version of the product this request produced. */
+  version?: number;
+}
+
 export const STEP_IN_KINDS = ['approval', 'questions', 'asked', 'stopped', 'blocked'] as const;
 /** One stretch of time in which the project could not go on without its owner. */
 export interface Wait {
@@ -617,6 +651,10 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  /** What the owner has asked for since the first version, in the order it will be built. */
+  requests?: ChangeRequest[];
+  /** The version of the product: 1 when first finished, one more with each request built. */
+  version?: number;
   /** Acceptance tests the QA engineer brought back in line with their examples after a late repair changed the product. Shown to the owner. */
   testRepairs?: { at: string; summary: string; changed: { test: string; example?: string; why: string }[] }[];
   /** What the owner said when asking for another try while no ticket was stuck. Given to whoever repairs the checks. */

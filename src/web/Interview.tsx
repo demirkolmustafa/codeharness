@@ -34,6 +34,7 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
   const atSpec = pending[0]?.stage === 'spec';
   const atIdeas = pending[0]?.stage === 'ideas';
   const atBuild = pending[0]?.stage === 'build';
+  const atChange = pending[0]?.stage === 'change';
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => Object.fromEntries(pending.map((q) => [q.id, startDraft(q)])));
   const [showMissing, setShowMissing] = useState(false);
   const set = (id: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id]!, ...patch } }));
@@ -52,7 +53,7 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
   return (
     <form className="interview" onSubmit={(e) => { e.preventDefault(); send(false); }}>
       <header className="iv-head">
-        <h3>{atBuild ? 'Before building starts: what only you can tell the team' : atIdeas ? 'About the ideas you chose to build now' : atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'}</h3>
+        <h3>{atChange ? `About your request ${pending[0]?.request ?? ''}` : atBuild ? 'Before building starts: what only you can tell the team' : atIdeas ? 'About the ideas you chose to build now' : atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'}</h3>
         <p>
           {atBuild
             ? 'The developers read every ticket and listed what they will need from you. Answering now lets the build run without stopping to ask. Do not type passwords or API keys.'

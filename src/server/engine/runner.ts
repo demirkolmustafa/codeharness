@@ -72,6 +72,7 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
       return { allow: ['docs/brief.md', 'docs/glossary.md'] };
     case 'spec':
     case 'spec_amend':
+    case 'change_spec':
       return { allow: ['docs/spec.md', 'docs/examples.json', 'docs/glossary.md'] };
     case 'acceptance':
     case 'acceptance_repair':
@@ -101,6 +102,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'compare':
     case 'severity_check':
     case 'premortem':
+    case 'change_triage':
+    case 'change_plan':
     case 'review_standards':
     case 'interface_design':
     case 'arch_map':
@@ -113,6 +116,7 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'pr_fix':
       return { deny: ['.harness/', ...contract] };
     case 'architecture':
+    case 'change_design':
       return { deny: contract };
     case 'arch_review':
       return { allow: [] }; // the review proposes; it changes nothing

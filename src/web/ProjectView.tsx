@@ -1,3 +1,5 @@
+import { ProofCard } from './Proof.tsx';
+import { RequestsCard } from './Requests.tsx';
 import { Journey, Scorecard, TeamBoard } from './Glance.tsx';
 import { GlossaryContext, Md, parseGlossary } from './Md.tsx';
 import { ArchitectureView } from './ArchitectureView.tsx';
@@ -123,6 +125,7 @@ export function ProjectView({ id }: { id: string }) {
           <p className="small">Developers have been told, so they do not mistake this for a fault in the product. They work without seeing those results first, which can cost extra attempts.</p>
         </details>
       )}
+      {(project.status === 'done' || tab === 'progress' || (project.requests ?? []).some((r) => r.status === 'active')) && <RequestsCard project={project} onChanged={load} />}
       {project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
       {tab === 'progress' && <Scorecard project={project} />}
       {tab === 'progress' && <ProgressView project={project} />}
@@ -539,19 +542,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           {ticket.diagnosis.disputed && <p className="small"><strong>Two models disagreed about this.</strong> {ticket.diagnosis.disputed}</p>}
         </div>
       )}
-      {mine.length > 0 && (
-        <ul>
-          {mine.map((e) => {
-            const ev = ticket.exampleResults?.[e.id];
-            return (
-              <li key={e.id}>
-                <strong>{e.id}</strong> {e.title}: given {e.given}, when {e.when}, then {e.then}.{' '}
-                {ev && <span className={`pill ${ev.state === 'passed' ? 'ok' : ev.state === 'failed' ? 'bad' : 'off'}`} title={ev.line ?? 'No line in the acceptance test output named this example.'}>{ev.state === 'passed' ? 'test passed' : ev.state === 'failed' ? 'test failed' : 'no test line seen'}</span>}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <ProofCard ticket={ticket} examples={examples} />
       {ticket.allowedPaths.length > 0 && <div className="paths muted small"><span>May change:</span>{ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</div>}
       {ticket.dependsOn.length > 0 && <p className="muted small">Depends on: {ticket.dependsOn.join(', ')}</p>}
       {ticket.checks && (

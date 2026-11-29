@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Attempt, Autonomy, DesignOption, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, StandardsReview, TestFinding, Ticket } from '../../shared/types.ts';
+import type { Attempt, Autonomy, ChangeRequest, DesignOption, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, StandardsReview, TestFinding, Ticket } from '../../shared/types.ts';
 import { AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { chainFor, getSettings } from '../agents/registry.ts';
@@ -463,6 +463,13 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
     }
     ticket.status = 'todo';
     project.status = 'idle';
+  } else if (gate.change) {
+    const asked = project.requests?.find((r) => r.id === gate.change);
+    if (decision !== 'approve') {
+      if (!feedback.trim()) throw new Error('Please say what should be different.');
+      if (asked) Object.assign(asked, { feedback, phase: 'specify' });
+    }
+    project.status = 'idle';
   } else if (decision === 'approve') {
     if (ticket) {
       await mergeTicket(project, ticket);
@@ -500,7 +507,7 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
   if (project.status !== 'awaiting_answers') throw new Error('This project is not waiting for answers.');
   for (const q of project.questions) if (q.answer === undefined) q.answer = (answers[q.id] ?? '').trim() || '(no answer given; decide sensibly and state the assumption)';
   // The product owner may end the interview; the agent then states what it assumed instead of asking.
-  if (finish && project.stage !== 'build') {
+  if (finish && project.stage !== 'build' && !activeRequest(project)) {
     const stage: Stage = project.stage === 'spec' ? 'spec' : project.stage === 'ideas' ? 'ideas' : 'discover';
     project.clarify[DONE[stage]] = true;
     project.clarify[STOPPED[stage]] = true;
@@ -561,6 +568,8 @@ const feedbackBlock = (text?: string) =>
 async function step(project: Project): Promise<void> {
   const ws = project.workspace;
   assertSpecIntact(project);
+  const request = activeRequest(project);
+  if (request?.phase && project.stage === 'plan') return requestStep(project, request);
   switch (project.stage) {
     case 'discover': {
       await checkoutMain(ws);
@@ -707,6 +716,10 @@ async function step(project: Project): Promise<void> {
       await commitAll(ws, 'docs: delivery record');
       await retrospective(project);
       project.status = 'done';
+      // A finished request becomes a version of the product, and the next one in the list starts.
+      if (request) Object.assign(request, { status: 'done', phase: undefined, before: undefined, finishedAt: new Date().toISOString(), version: (project.version ?? 1) + 1 });
+      if (request) project.version = request.version;
+      startNextRequest(project);
       return;
   }
 }
@@ -730,7 +743,7 @@ async function amendSpec(project: Project): Promise<void> {
   const ws = project.workspace;
   const { ticketId, proposal } = project.pendingAmendment!;
   await checkoutMain(ws);
-  const out = await runAgentForJson(project, { role: 'analyst', task: 'spec_amend', outputFile: 'docs/examples.json', vars: { proposal } }, ExamplesSchema);
+  const out = await runAgentForJson(project, { role: 'analyst', task: 'spec_amend', outputFile: 'docs/examples.json', vars: { proposal, current: JSON.stringify({ examples: project.examples, outcomes: (project.outcomes ?? []).map(({ statement, measure, examples }) => ({ statement, measure, examples })) }, null, 2) } }, ExamplesSchema);
   const version = (project.spec?.version ?? 1) + 1;
   project.examples = out.examples;
   if (out.outcomes.length > 0 || !project.outcomes) project.outcomes = out.outcomes.map((x, i) => ({ ...x, id: `O${i + 1}`, examples: x.examples.filter((e) => out.examples.some((k) => k.id === e)) }));
@@ -2001,6 +2014,176 @@ function chooseRefactors(project: Project, ids: string[]): void {
     });
   }
   r.decided = true;
+}
+
+// ---------- requests on a finished product ----------
+
+const TriageSchema = z.object({ size: z.enum(['small', 'large']).catch('large'), summary: z.string().max(600).default(''), questions: QuestionsSchema.shape.questions.default([]) });
+
+const activeRequest = (project: Project) => project.requests?.find((r) => r.status === 'active');
+
+/** If the product is finished and a request is waiting, begin it. Returns true if one was started. */
+function startNextRequest(project: Project): boolean {
+  if (project.status !== 'done' || activeRequest(project)) return false;
+  const next = project.requests?.find((r) => r.status === 'waiting');
+  if (!next) return false;
+  Object.assign(next, { status: 'active', phase: 'triage', startedAt: new Date().toISOString() });
+  project.stage = 'plan';
+  project.status = 'idle';
+  return true;
+}
+
+/** The owner asks for something of a product that exists. It joins the list; if nothing is being built, work on it begins. */
+export function addRequest(id: string, kind: ChangeRequest['kind'], text: string): Project {
+  const project = mustLoad(id);
+  if (!project.spec) throw new Error('A request can be added once the specification is approved. Until then, say what you want in the interview or when you approve a stage.');
+  const said = text.trim();
+  if (said.length < 10) throw new Error('Please describe what you want in a sentence or two.');
+  const n = Math.max(0, ...(project.requests ?? []).map((r) => Number(r.id.slice(1)) || 0)) + 1;
+  (project.requests ??= []).push({ id: `C${n}`, kind, text: said.slice(0, 6000), addedAt: new Date().toISOString(), status: 'waiting' });
+  const started = startNextRequest(project);
+  persist(project);
+  if (started) kick(id);
+  return project;
+}
+
+/** Take a request that has not been started out of the list, or move it up or down. */
+export function editRequest(id: string, requestId: string, action: 'remove' | 'up' | 'down'): Project {
+  const project = mustLoad(id);
+  const list = project.requests ?? [];
+  const at = list.findIndex((r) => r.id === requestId);
+  if (at < 0 || list[at]!.status !== 'waiting') throw new Error('Only a request that has not been started can be changed.');
+  if (action === 'remove') list.splice(at, 1);
+  else {
+    const waiting = list.map((r, i) => (r.status === 'waiting' ? i : -1)).filter((i) => i >= 0);
+    const other = waiting[waiting.indexOf(at) + (action === 'up' ? -1 : 1)];
+    if (other !== undefined) [list[at], list[other]] = [list[other]!, list[at]!];
+  }
+  persist(project);
+  return project;
+}
+
+const ticketNumber = (id: string) => Number(/^T(\d+)$/.exec(id)?.[1] ?? 0);
+
+/**
+ * A request for a finished product, before any ticket for it exists. It is
+ * sized up, written into the specification as new or changed examples (which
+ * the owner approves, as with the first version), fitted into the design if it
+ * is large, and cut into tickets. From there the ordinary stages take over:
+ * building, testing, security and documentation all run again.
+ */
+async function requestStep(project: Project, request: ChangeRequest): Promise<void> {
+  const ws = project.workspace;
+  await checkoutMain(ws);
+  const about = `Request ${request.id}, which the product owner describes as ${request.kind === 'fault' ? 'something that is wrong' : 'something new'}. In their words:\n\n> ${request.text.replace(/\n/g, '\n> ')}`;
+  const asked = project.questions.filter((q) => q.request === request.id);
+  const answers = asked.length ? `The product owner's answers to your questions about it. These are final:\n\n${asked.map((q) => `- ${q.question}\n  Answer: ${q.answer ?? '(not answered)'}`).join('\n')}` : '';
+
+  if (request.phase === 'triage') {
+    const out = await runAgentForJson(project, { role: 'analyst', task: 'change_triage', outputFile: '.harness/tmp/triage.json', vars: { request: about } }, TriageSchema);
+    Object.assign(request, { size: out.size, summary: out.summary });
+    // A small request goes ahead on what the owner wrote; only a large one may come back with questions.
+    const questions = out.size === 'large' ? out.questions.slice(0, 4) : [];
+    if (questions.length) {
+      project.questions.push(...questions.map((q, i) => ({ ...q, id: `${request.id}-q${i + 1}`, round: 1, stage: 'change' as const, request: request.id })));
+      request.phase = 'questions';
+      project.status = 'awaiting_answers';
+      return;
+    }
+    request.phase = 'specify';
+    return;
+  }
+
+  if (request.phase === 'questions') {
+    request.phase = 'specify'; // the answers are in
+    return;
+  }
+
+  if (request.phase === 'specify') {
+    request.before ??= project.examples;
+    const guidance = request.kind === 'fault'
+      ? 'The owner says something is wrong. First find out which it is:\n\n- **The product does not do what an approved example says.** The example stands. If no existing example pins down exactly what goes wrong, add one that does, with the values from the owner\'s description: its test will fail today and pass once the fault is repaired.\n- **The product does what the examples say, and that is what the owner finds wrong.** Then an example was wrong or incomplete: correct it, or add the missing one.'
+      : 'The owner wants something the product does not do today. Add the stories and examples that pin it down, following the owner\'s answers exactly. Change an existing example only where the new behaviour replaces the old.';
+    const out = await runAgentForJson(project, { role: 'analyst', task: 'change_spec', outputFile: 'docs/examples.json', vars: { request: about, answers, guidance, current: JSON.stringify({ examples: project.examples, outcomes: (project.outcomes ?? []).map(({ statement, measure, examples }) => ({ statement, measure, examples })) }, null, 2), feedback: request.feedback ? `You wrote this request into the specification once already. The product owner then said:\n\n> ${request.feedback.replace(/\n/g, '\n> ')}\n\nRevise accordingly.` : '' } }, ExamplesSchema);
+    const before = new Map(request.before.map((e) => [e.id, e]));
+    const same = (a: Example, b: Example) => a.title === b.title && a.given === b.given && a.when === b.when && a.then === b.then;
+    request.examples = {
+      added: out.examples.filter((e) => !before.has(e.id)).map((e) => e.id),
+      changed: out.examples.filter((e) => before.has(e.id) && !same(e, before.get(e.id)!)).map((e) => e.id),
+      removed: request.before.filter((e) => !out.examples.some((x) => x.id === e.id)).map((e) => e.id),
+    };
+    const version = (project.spec?.version ?? 1) + 1;
+    project.examples = out.examples;
+    if (out.outcomes.length > 0) project.outcomes = out.outcomes.map((x, i) => ({ ...x, id: `O${i + 1}`, examples: x.examples.filter((e) => out.examples.some((k) => k.id === e)) }));
+    writeExamplesDoc(ws, project.examples, version);
+    await commitAll(ws, `docs: specification version ${version} (request ${request.id})`);
+    project.spec = { version, hash: specHash(ws) };
+    request.feedback = undefined;
+    request.phase = request.size === 'large' ? 'design' : 'plan';
+    const { added, changed, removed } = request.examples;
+    const show = (e: Example) => `**${e.id} ${e.title}.** Given ${e.given}; when ${e.when}; then ${e.then}`;
+    const touched = added.length + changed.length + removed.length;
+    // What the product must do is the owner's to approve, exactly as for the first version.
+    if (touched > 0 && gateRequired(project.autonomy, 'ideas')) {
+      project.gate = { stage: 'plan', change: request.id, title: `Request ${request.id}: what will change in the specification`, summary: gateText(
+        ['What this is', [`You asked: "${request.text.replace(/\s+/g, ' ').slice(0, 300)}"`, request.summary ?? '', `The analyst judged this a ${request.size} request and wrote it into the specification. Nothing has been built yet.`]],
+        ['New examples', added.map((id) => show(project.examples.find((e) => e.id === id)!))],
+        ['Examples that change', changed.flatMap((id) => [show(project.examples.find((e) => e.id === id)!), `Before, ${id} read: given ${before.get(id)!.given}; when ${before.get(id)!.when}; then ${before.get(id)!.then}`])],
+        ['Examples that are removed', removed.map((id) => show(before.get(id)!))],
+        ['What to check', ['Do the new and changed examples say what you meant?', 'Every other example stays exactly as it was, and its test keeps standing.']],
+        ['What your approval does', [request.size === 'large' ? 'The architect fits it into the design, then it is cut into tickets and built.' : 'It is cut into tickets and built.', 'Testing, the security check and the documentation all run again afterwards.']],
+      ), artifacts: ['docs/spec.md', 'docs/spec-examples.md'] };
+      project.status = 'awaiting_approval';
+    }
+    return;
+  }
+
+  const affected = [...(request.examples?.added ?? []), ...(request.examples?.changed ?? [])];
+  const affectedText = examplesText(project.examples.filter((e) => affected.includes(e.id))) || '(This request changes no example. The product must do what the existing examples already say.)';
+
+  if (request.phase === 'design') {
+    await runAgent(project, { role: 'architect', task: 'change_design', vars: { request: about, examples: affectedText } });
+    loadChecks(ws); // still valid after the architect touched it
+    await commitAll(ws, `docs: design for request ${request.id}`);
+    request.phase = 'plan';
+    return;
+  }
+
+  // Planning. If the owner sent an earlier plan for this request back, that plan's tickets are replaced.
+  project.tickets = project.tickets.filter((t) => t.request !== request.id);
+  const taken = new Set(project.tickets.map((t) => t.id));
+  const nextId = `T${Math.max(0, ...project.tickets.map((t) => ticketNumber(t.id))) + 1}`;
+  const existing = project.tickets.map((t) => `- ${t.id} ${t.title} (${t.discipline}; ${t.allowedPaths.join(', ')})`).join('\n');
+  const schema = ticketsSchema(affected).superRefine((value, ctx) => {
+    const clash = value.tickets.map((t) => t.id).filter((tid) => taken.has(tid));
+    if (clash.length) ctx.addIssue({ code: 'custom', message: `These ticket ids are already in use: ${clash.join(', ')}. Number new tickets from ${nextId}.` });
+  });
+  const out = await runAgentForJson(project, { role: 'planner', task: 'change_plan', outputFile: '.harness/tmp/tickets.json', vars: { request: about, examples: affectedText, existing, nextId, feedback: feedbackBlock(project.feedback.plan) } }, schema);
+  const known = new Set([...taken, ...out.tickets.map((t) => t.id)]);
+  const { changed = [], removed = [] } = request.examples ?? {};
+  const fresh: Ticket[] = out.tickets.map((t, i) => {
+    const mine = t.examples.filter((e) => changed.includes(e));
+    const notes = [
+      mine.length ? `These examples existed before and their meaning has changed: ${mine.join(', ')}. Find the existing tests for them and bring those in line with the new wording; do not add a second test for the same example.` : '',
+      i === 0 && removed.length ? `These examples were removed from the specification: ${removed.join(', ')}. Delete their acceptance tests.` : '',
+    ].filter(Boolean).join('\n\n');
+    return { ...t, dependsOn: t.dependsOn.filter((d) => known.has(d) && d !== t.id), sensitive: t.sensitive || looksSensitive(t), status: 'todo', attempts: 0, request: request.id, testProblem: notes || undefined };
+  });
+  // An example whose meaning changed now belongs to the ticket that rebuilds it.
+  for (const t of project.tickets) t.examples = t.examples.filter((e) => !changed.includes(e) && !removed.includes(e));
+  project.tickets.push(...fresh);
+  request.tickets = fresh.map((t) => t.id);
+  // What was measured on the earlier version says nothing about the next one.
+  Object.assign(project, { verification: undefined, security: undefined, readiness: undefined, documentation: undefined, retrospective: undefined, premortem: undefined });
+  if (project.progress) Object.assign(project.progress, { testing: undefined, readiness: undefined });
+  const list = fresh.map((t) => `- **${t.id}** ${t.title} — examples ${t.examples.join(', ') || 'none'}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}${t.sensitive ? ' — **sensitive**' : ''} — ${t.discipline}`).join('\n');
+  request.phase = undefined; // from here the ordinary stages carry the request
+  finishStage(project, 'plan', { title: `Request ${request.id}: the plan`, summary: `${gateText(
+    ['What this is', [`Your request was cut into ${plural(fresh.length, 'ticket')}.`, request.summary ?? '', fresh.some((t) => t.sensitive) && 'A ticket marked sensitive (login, permissions, payments or personal data) always stops for your approval.']],
+    ['What your approval does', ['The team builds these tickets. The rest of the product stays as it is.', 'Then testing, the security check and the documentation run again on the whole product.']],
+  )}\n\n### The tickets\n\n${list}`, artifacts: [] });
+  // Sent back with "request changes": the next pass plans again.
+  if (project.stage === 'plan') request.phase = 'plan';
 }
 
 /**

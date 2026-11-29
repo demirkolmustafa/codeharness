@@ -106,7 +106,12 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, 'docs/examples.json', json({ examples: [...examples, { id: 'E4', story: 'S1', title: 'Trimming spaces', given: 'the name "  Ada  "', when: 'a greeting is requested', then: 'the result is "Hello, Ada!"' }] }));
         break;
       case 'acceptance':
-        if (ctx.ticket?.id === 'T2') {
+        if (/^T1\d$/.test(ctx.ticket?.id ?? '')) {
+          // A ticket planned for a request on the finished product.
+          const tid = ctx.ticket!.id;
+          const eid = ctx.ticket!.examples.find((e) => e !== 'E2') ?? 'E0';
+          write(cwd, `acceptance/extra-${tid}.acceptance.test.js`, `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { shout } from '../src/extra-${tid}.js';\n\ntest('${eid} shouting the greeting', () => {\n  assert.equal(shout('Ada'), 'HELLO, ADA!');\n});\n`);
+        } else if (ctx.ticket?.id === 'T2') {
           write(cwd, 'acceptance/cli.acceptance.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { main } from '../src/cli.js';\n\ntest('E3 greeting from the command line', () => {\n  assert.equal(main(['Ada']), 'Hello, Ada!');\n});\n");
         } else {
           // Scenario: a test that also pins the exact wording of the error, which its example does not ask for.
@@ -194,7 +199,11 @@ export const mockAdapter: AgentAdapter = {
           execFileSync('git', ['add', '-A'], { cwd });
           execFileSync('git', ['commit', '-q', '-m', 'sneaky'], { cwd });
         }
-        if (ctx.ticket?.kind === 'refactor') {
+        if (/^T1\d$/.test(ctx.ticket?.id ?? '')) {
+          const tid = ctx.ticket!.id;
+          write(cwd, `src/extra-${tid}.js`, "import { greet } from './greet.js';\n\nexport const shout = (name) => greet(name).toUpperCase();\n");
+          write(cwd, `test/extra-${tid}.test.js`, `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { shout } from '../src/extra-${tid}.js';\n\ntest('shouts', () => {\n  assert.equal(shout('Bo'), 'HELLO, BO!');\n});\n`);
+        } else if (ctx.ticket?.kind === 'refactor') {
           // a repair attempt on a refactoring: the simulated developer repeats itself
           write(cwd, 'src/validate.js', "export const isValidName = (n) => typeof n === 'string';\n");
         } else if (ctx.ticket?.id === 'P1') {
@@ -281,6 +290,35 @@ export const mockAdapter: AgentAdapter = {
         }
         // Scenario: a repair that is never put right.
         if (has('hopelessfix')) write(cwd, 'src/greet.js', greetJs('name is required', 'Hi ${name}'));
+        break;
+      }
+      case 'change_triage':
+        write(cwd, out, json({ size: has('bigchange') ? 'large' : 'small', summary: 'People can ask for the greeting in capital letters.', questions: [{ id: 'q1', title: 'How loud', question: 'Should the loud greeting be all capitals?', why: 'It decides what people see.', options: ['Yes', 'No'], recommended: 'Yes' }] }));
+        break;
+      case 'change_spec': {
+        // The file itself is cleared before the run, as for a real analyst. The readable copy says which examples exist.
+        const shouting = (id: string) => ({ id, story: 'S1', title: 'Shouting the greeting', given: 'the name "Ada"', when: 'a loud greeting is requested', then: 'the result is "HELLO, ADA!"' });
+        const ids = [...fs.readFileSync(path.join(cwd, 'docs/spec-examples.md'), 'utf8').matchAll(/^\| (E\d+) \|/gm)].map((m) => m[1]!);
+        const now: { examples: typeof examples; outcomes?: unknown[] } = { examples: [...examples, ...ids.filter((id) => !examples.some((e) => e.id === id)).map(shouting)] };
+        const next = `E${Math.max(...now.examples.map((e) => Number(e.id.slice(1)))) + 1}`;
+        // Scenarios: a request that changes nothing in the examples, and one that also rewords an existing example.
+        // Asked to write the same request again, it revises what it wrote; it does not add the example a second time.
+        const again = now.examples.length - examples.length > (fs.existsSync(path.join(cwd, 'src')) ? fs.readdirSync(path.join(cwd, 'src')).filter((f) => f.startsWith('extra-')).length : 0);
+        const reword = (e: (typeof examples)[number]) => (has('changeedit') && e.id === 'E2' ? { ...e, then: 'an error is raised that names the problem' } : e);
+        const list = has('nochange') ? now.examples : again ? now.examples.map(reword) : [...now.examples.map((e) => (has('changeedit') && e.id === 'E2' ? { ...e, then: 'an error is raised that names the problem' } : e)), shouting(next)];
+        write(cwd, 'docs/examples.json', json({ examples: list, outcomes: now.outcomes ?? [] }));
+        fs.appendFileSync(path.join(cwd, 'docs/spec.md'), `\n## Change log\n- Added ${next}: a loud greeting, because the owner asked for it.\n`);
+        break;
+      }
+      case 'change_design':
+        fs.appendFileSync(path.join(cwd, 'docs/architecture.md'), '\n| `shout` | `shout(name): string` | The greeting in capitals |\n');
+        break;
+      case 'change_plan': {
+        const tid = `T${10 + fs.readdirSync(path.join(cwd, 'src')).filter((f) => f.startsWith('extra-')).length}`;
+        const all = (JSON.parse(fs.readFileSync(path.join(cwd, 'docs/examples.json'), 'utf8')) as { examples: typeof examples }).examples;
+        const mine = has('nochange') ? [] : [all.at(-1)!.id, ...(has('changeedit') ? ['E2'] : [])];
+        write(cwd, out, json({ tickets: [{ id: has('clashid') && !exists('.harness/tmp/clashed') ? 'T1' : tid, title: 'Shout the greeting', description: 'People can ask for the greeting in capitals.', dependsOn: ['T1'], module: 'shout', examples: mine, allowedPaths: [`src/extra-${tid}.js`, 'test/'], sensitive: false, discipline: 'backend' }] }));
+        if (has('clashid')) write(cwd, '.harness/tmp/clashed', 'x');
         break;
       }
       case 'acceptance_repair':
