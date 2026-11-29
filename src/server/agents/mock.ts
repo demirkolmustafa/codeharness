@@ -275,6 +275,10 @@ export const mockAdapter: AgentAdapter = {
         ] }));
         break;
       }
+      case 'readiness':
+        write(cwd, 'docs/readiness-report.md', has('notready') ? '# Ready for real use?\n\n**Not ready.** A failed start leaves no message.\n' : '# Ready for real use?\n\n**Ready.** A small tool with nothing to lose.\n');
+        write(cwd, out, json(has('notready') && !exists('src/hardening.js') ? { verdict: 'not_ready', summary: 'One thing would stop real users.', findings: [{ severity: 'blocker', title: 'A wrong name ends the tool with no message', detail: 'Nothing is printed.', fix: 'Print what was wrong.' }] } : { verdict: 'ready', summary: 'Nothing here would hurt a user on a bad day.', findings: [{ severity: 'minor', title: 'No version number is shown', fix: 'Add one later.' }] }));
+        break;
       case 'diagnose':
         write(cwd, out, json(has('diagnose-test')
           ? { cause: 'test', explanation: 'The test compares two pictures taken at different moments, so it fails even when the product is right.', evidence: 'The comparison fails on the main version too.', suggestion: 'Take both pictures in the same tab after the same wait.', lesson: 'Compare pictures only when both were taken under the same conditions.' }

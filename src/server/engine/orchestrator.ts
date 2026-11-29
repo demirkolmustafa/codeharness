@@ -727,6 +727,7 @@ const ESCALATION_EFFECT: Record<Escalation['kind'], string> = {
 const OPEN_FILE = '.harness/tmp/open.json';
 type Stage = 'discover' | 'spec' | 'ideas';
 
+const ReadinessSchema = z.object({ verdict: z.enum(['ready', 'not_ready']), summary: z.string().max(1200).default(''), findings: z.array(z.object({ severity: z.enum(['blocker', 'major', 'minor']), title: z.string().min(1).max(300), detail: z.string().max(1200).optional(), fix: z.string().max(600).optional() })).max(20).default([]) });
 const DiagnosisSchema = z.object({ cause: z.enum(STUCK_CAUSES), explanation: z.string().min(1).max(2000), evidence: z.string().max(4000).default(''), suggestion: z.string().max(3000).default(''), lesson: z.string().max(400).default('') });
 const EnvCheckSchema = z.object({ summary: z.string().max(600).default(''), problems: z.array(z.object({ command: z.string().max(300), reason: z.string().max(600), kind: z.string().max(40).default('other') })).max(10).default([]) });
 const DONE = { discover: 'discoverDone', spec: 'specDone', ideas: 'ideasDone' } as const;
@@ -1115,6 +1116,7 @@ export function ticketGateSummary(ticket: Ticket, sha: string): string {
       checks.length ? `All ${checks.length} automatic checks passed on a clean copy of the code (${checks.map((c) => c.name).join(', ')}).` : 'The automatic checks passed on a clean copy of the code.',
       ...(ticket.examples.length ? [`${proven} of the ${ticket.examples.length} approved example(s) for this ticket are proven by a passing test.`] : []),
       `A second agent, which did not write the code, reviewed it and ${review?.verdict === 'approve' ? 'approved it' : 'asked for changes that were then made'}.`,
+      ticket.secondReview ? 'Because this ticket touches a sensitive area, another independent reviewer checked it as well, and also passed it.' : '',
       ...(own?.checked ?? []).map((c) => `Confirmed by the reviewer: ${c}`),
     ])}`,
   );
@@ -1368,9 +1370,20 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
           signature = failureSignature(['review', ...serious.map((f) => `${f.file ?? ''} ${f.summary}`).sort()]);
           Object.assign(attempt, { outcome: 'review_changes', error: `The reviewer asked for changes: ${serious.map((f) => f.summary).join('; ').slice(0, 300)}` });
         } else {
-          accepted = v;
-          (ticket.attemptLog ??= []).push(attempt);
-          break;
+          // A sensitive ticket (login, permissions, payments, personal data) needs two reviewers to agree. The second
+          // is the security auditor's role, which the owner can put on a different model, so the two do not share blind spots.
+          const second = ticket.sensitive ? await runAgentForJson(project, { role: 'security', task: 'review', label: 'second review', ticket, cwd: dir, outputFile: `.harness/tmp/review2-${ticket.id}.json`, vars }, ReviewSchema) : undefined;
+          ticket.secondReview = second;
+          const objections = second?.verdict === 'changes' ? second.findings.filter((f) => f.severity !== 'minor') : [];
+          if (objections.length > 0) {
+            problem = `The first reviewer approved, but a second, independent reviewer requested changes. Both must agree on a sensitive ticket:\n\n${objections.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n')}`;
+            signature = failureSignature(['review2', ...objections.map((f) => `${f.file ?? ''} ${f.summary}`).sort()]);
+            Object.assign(attempt, { outcome: 'review_changes', error: `The second reviewer asked for changes: ${objections.map((f) => f.summary).join('; ').slice(0, 300)}` });
+          } else {
+            accepted = v;
+            (ticket.attemptLog ??= []).push(attempt);
+            break;
+          }
         }
       }
     }
@@ -1718,6 +1731,16 @@ async function securityStage(project: Project): Promise<void> {
   const failing = findings.some((f) => f.severity === 'critical' || f.severity === 'high');
   project.security = { verdict: failing ? 'fail' : 'pass', summary: `**Audit:** ${audit.summary}\n\n**Penetration test:** ${pentest.summary}\n\n${scan.notes.join(' ')}`, findings };
   await commitAll(ws, 'docs: security audit and penetration test reports');
+  // Safe is not the same as ready: would it survive an ordinary bad day with real users?
+  try {
+    const ready = await runAgentForJson(project, { role: 'devops', task: 'readiness', outputFile: '.harness/tmp/readiness.json', vars: {} }, ReadinessSchema);
+    const blockers = ready.findings.filter((f) => f.severity === 'blocker').length;
+    project.readiness = { verdict: blockers > 0 ? 'not_ready' : 'ready', summary: ready.summary, findings: ready.findings };
+    await commitAll(ws, 'docs: readiness report');
+  } catch {
+    project.readiness = undefined; // the audit is advice; failing to produce it must not stop the project
+  }
+  const notReady = project.readiness?.verdict === 'not_ready';
   delete project.feedback.security;
 
   const gate = { title: `Security report: ${failing ? 'FAIL' : 'PASS'}`, summary: gateText(
@@ -1725,11 +1748,12 @@ async function securityStage(project: Project): Promise<void> {
     ['What the auditor says', sentences(audit.summary).slice(0, 4)],
     ['What the penetration tester says', sentences(pentest.summary).slice(0, 4)],
     ['Worth knowing', scan.notes],
-    ['What to do', failing ? ['A critical or high finding is a weakness an attacker could plausibly use against your users or their data.', 'Choose "Request changes" to have the findings fixed. This is the usual choice.', 'Or approve, to accept the risk as it is.'] : ['Approve to go on to the documentation.']],
-  ), artifacts: existing(ws, ['docs/security-report.md', 'docs/pentest-report.md']) };
-  if (failing) {
+    ['Ready for real use?', project.readiness ? [sentences(project.readiness.summary)[0] ?? '', project.readiness.findings.length === 0 ? 'Nothing was found that would hurt real users on a bad day.' : `${plural(project.readiness.findings.length, 'point')} to consider: ${(['blocker', 'major', 'minor'] as const).map((sev) => [sev, project.readiness!.findings.filter((f) => f.severity === sev).length] as const).filter(([, n]) => n > 0).map(([sev, n]) => `${n} ${sev}`).join(', ')}.`, ...project.readiness.findings.filter((f) => f.severity === 'blocker').slice(0, 4).map((f) => `**${f.title}**${f.fix ? ` What to do: ${f.fix}` : ''}`)] : []],
+    ['What to do', failing || notReady ? [notReady && !failing ? 'The product is safe as far as the audit can tell, but something would stop or hurt real users.' : '', failing ? 'A critical or high finding is a weakness an attacker could plausibly use against your users or their data.' : '', 'Choose "Request changes" and say what must be fixed. This is the usual choice.', 'Or approve, to accept it as it is.'] : failing ? ['A critical or high finding is a weakness an attacker could plausibly use against your users or their data.', 'Choose "Request changes" to have the findings fixed. This is the usual choice.', 'Or approve, to accept the risk as it is.'] : ['Approve to go on to the documentation.']],
+  ), artifacts: existing(ws, ['docs/security-report.md', 'docs/pentest-report.md', 'docs/readiness-report.md']) };
+  if (failing || notReady) {
     // Hard stop: a serious finding is never waved through automatically.
-    project.gate = { stage: 'security', ...gate, reasons: ['The security audit or penetration test found a critical or high severity problem.'] };
+    project.gate = { stage: 'security', ...gate, reasons: [failing ? 'The security audit or penetration test found a critical or high severity problem.' : '', notReady ? 'The readiness check found something that would stop or hurt real users.' : ''].filter(Boolean) };
     project.status = 'awaiting_approval';
   } else {
     finishStage(project, 'security', gate);

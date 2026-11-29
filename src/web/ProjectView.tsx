@@ -330,6 +330,16 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
           ))}
         </ul>
       )}
+      {gate.stage === 'security' && project.readiness && project.readiness.findings.length > 0 && (
+        <>
+          <h4>Ready for real use?</h4>
+          <ul className="findings">
+            {project.readiness.findings.map((f, i) => (
+              <li key={i}><span className={`pill ${f.severity === 'blocker' ? 'bad' : f.severity === 'major' ? 'sev-medium' : 'off'}`}>{f.severity}</span> {f.title} {f.fix && <span className="muted">— {f.fix}</span>}</li>
+            ))}
+          </ul>
+        </>
+      )}
       {gate.artifacts.map((path) => <ArtifactView key={path} id={project.id} path={path} />)}
       {asking && (
         <label className="field">
@@ -459,6 +469,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           <p><span className={`pill ${ticket.review.verdict === 'approve' ? 'ok' : 'bad'}`}>review: {ticket.review.verdict}</span></p>
           <Markdown remarkPlugins={[remarkGfm]}>{readable(ticket.review.summary)}</Markdown>
           {ticket.review.findings.length > 0 && <ul className="findings">{ticket.review.findings.map((f, i) => <li key={i}><span className={`pill sev-${f.severity}`}>{f.severity}</span> {f.file && <code>{f.file}</code>} {f.summary}</li>)}</ul>}
+          {ticket.secondReview && <p><span className={`pill ${ticket.secondReview.verdict === 'approve' ? 'ok' : 'bad'}`}>second review: {ticket.secondReview.verdict}</span> {ticket.secondReview.summary}</p>}
         </div>
       )}
       {(ticket.checks?.length || ticket.attemptLog?.length) ? (

@@ -104,7 +104,7 @@ export const ROLE_INFO: Record<RoleId, { title: string; plain: string; group: st
   reviewer: { title: 'Code reviewer', group: 'Build', plain: 'Reviews each change with fresh eyes. Best on a different model than the developers.' },
   persona_tester: { title: 'Persona tester', group: 'Test', plain: 'Uses the finished product as different kinds of people would. Plays each persona in the playbook in turn.' },
   ux_tester: { title: 'UX tester', group: 'Test', plain: 'Checks the finished product against the UX design and usability and accessibility basics.' },
-  security: { title: 'Security auditor', group: 'Secure', plain: 'Reads the code, configuration and dependencies for weaknesses.' },
+  security: { title: 'Security auditor', group: 'Secure', plain: 'Reads the code, configuration and dependencies for weaknesses. Also acts as the second reviewer on sensitive tickets, so give it a different model from the code reviewer.' },
   writer: { title: 'Technical writer', group: 'Document', plain: 'Writes the user guide, the administrator guide and the developer guide from the finished product.' },
   advisor: { title: 'Advisor to the product owner', group: 'Advise', plain: 'Explains where the project stands, lays out your options and recommends one, in the chat next to each project. Give it your most capable model.' },
   pentester: { title: 'Penetration tester', group: 'Secure', plain: 'Attacks a running copy of the product on this computer to prove which weaknesses are real.' },

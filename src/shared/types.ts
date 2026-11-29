@@ -69,7 +69,8 @@ export type TaskId =
   | 'advise'
   | 'diagnose'
   | 'preflight'
-  | 'env_check';
+  | 'env_check'
+  | 'readiness';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -292,6 +293,8 @@ export interface Ticket {
   warnings?: string[];
   feedback?: string;
   review?: Review;
+  /** For sensitive tickets: the verdict of a second, independent reviewer. Both must pass. */
+  secondReview?: Review;
   checks?: CheckResult[];
   evidence?: TicketEvidence;
   exampleResults?: Record<string, ExampleEvidence>;
@@ -470,6 +473,8 @@ export interface Project {
     audit?: { tree: string; result: unknown };
   };
   security?: SecurityResult;
+  /** Would the product survive an ordinary bad day with real users? */
+  readiness?: { verdict: 'ready' | 'not_ready'; summary: string; findings: { severity: 'blocker' | 'major' | 'minor'; title: string; detail?: string; fix?: string }[] };
   gate?: Gate;
   /** Set while the project is paused waiting for an account's usage limit to reset. */
   waiting?: { until: string; reason: string };

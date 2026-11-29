@@ -261,6 +261,32 @@ describe('pipeline with simulated agents', () => {
     expect(p.runs.filter((r) => r.task === 'preflight' || r.task === 'env_check').map((r) => r.task)).toEqual(['preflight', 'env_check']); // each once
   });
 
+  it('a sensitive ticket is reviewed twice, and a product that is not ready for real use stops for the owner', async () => {
+    let p = await start('autonomous', '[demo:sensitive] [demo:notready]');
+    p = await answer(p.id);
+    expect(p.gate?.ticketId).toBe('T2'); // the sensitive ticket always stops
+    const reviews = p.runs.filter((r) => r.task === 'review');
+    expect(reviews.filter((r) => r.ticketId === 'T1').map((r) => r.role)).toEqual(['reviewer']);
+    expect(reviews.filter((r) => r.ticketId === 'T2').map((r) => [r.role, r.label])).toEqual([['reviewer', undefined], ['security', 'second review']]);
+    expect(p.tickets.find((t) => t.id === 'T2')!.secondReview?.verdict).toBe('approve');
+    expect(p.gate?.summary).toMatch(/another independent reviewer checked it as well/);
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.gate?.stage).toBe('security');
+    expect(p.security?.verdict).toBe('pass');
+    expect(p.readiness).toMatchObject({ verdict: 'not_ready' });
+    expect(p.gate?.reasons).toEqual(['The readiness check found something that would stop or hurt real users.']);
+    expect(p.gate?.summary).toMatch(/### Ready for real use\?[\s\S]*1 blocker[\s\S]*A wrong name ends the tool with no message/);
+    expect(p.gate?.artifacts).toContain('docs/readiness-report.md');
+    await decideGate(p.id, 'changes', 'Print what was wrong.');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.error).toBeUndefined();
+    expect(p.readiness?.verdict).toBe('ready');
+    expect(p.status).toBe('done');
+  });
+
   it('hard stop: a declined request sends the developer back without changing the spec', async () => {
     let p = await start('autonomous', '[demo:escalate]');
     p = await answer(p.id);

@@ -57,6 +57,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
       return { allow: ['docs/security-report.md'] };
     case 'pentest':
       return { allow: ['docs/pentest-report.md'] };
+    case 'readiness':
+      return { allow: ['docs/readiness-report.md'] };
     case 'ux_design':
       return { allow: ['docs/ux.md'] };
     case 'docs_write':
@@ -96,6 +98,8 @@ export interface AgentJob {
   outputFile?: string;
   /** Folder to work in, when this run has its own copy of the code. Defaults to the project workspace. */
   cwd?: string;
+  /** A few words shown next to the run, when the role alone does not say what it was for. */
+  label?: string;
   /** Extra environment variables for this run. */
   env?: Record<string, string>;
   /** Persona name, for persona test tasks. */
@@ -216,7 +220,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
     agent: assignment.agent,
     model: assignment.model || undefined,
     profile: profile?.label,
-    label: job.persona,
+    label: job.persona ?? job.label,
     ticketId: job.ticket?.id,
     startedAt: new Date().toISOString(),
     status: 'running',
