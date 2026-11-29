@@ -1,3 +1,5 @@
+import { PROVIDER_IDS } from '../../shared/providers.ts';
+import { providerEnv } from './providers.ts';
 import type { AgentId, ModelOption, TierModels } from '../../shared/types.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,9 +28,9 @@ interface CatalogSpec {
   suggestTiers(models: ModelOption[]): TierModels;
 }
 
-const run = async (command: string, args: string[], timeoutMs = 20_000) => {
+const run = async (command: string, args: string[], timeoutMs = 20_000, env?: Record<string, string>) => {
   try {
-    const res = await runProcess(command, args, { cwd: process.cwd(), timeoutMs, maxCapture: 5_000_000 });
+    const res = await runProcess(command, args, { cwd: process.cwd(), timeoutMs, maxCapture: 5_000_000, env: env ? { ...process.env, ...env } : undefined });
     return res.exitCode === 0 ? res.output : '';
   } catch {
     return '';
@@ -115,8 +117,11 @@ export const CATALOG: Record<CliId, CatalogSpec> = {
     helpArgs: ['run', '--help'],
     requiredFlags: ['--model', '--auto'],
     async models(command) {
-      const out = await run(command, ['models']);
-      return out.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/[\w.:-]+$/.test(l)).slice(0, 300).map((id) => ({ id }));
+      // With the owner's own keys present, OpenCode lists those providers' models too. Their models come first: they are the ones asked for.
+      const out = await run(command, ['models'], 60_000, providerEnv());
+      const ids = out.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/[\w.:/@-]+$/.test(l));
+      const own = (id: string) => (PROVIDER_IDS as readonly string[]).includes(id.split('/')[0]!);
+      return [...ids.filter(own), ...ids.filter((id) => !own(id))].slice(0, 2000).map((id) => ({ id }));
     },
     suggestTiers: () => NONE, // too many providers to guess; choose from the list
   },

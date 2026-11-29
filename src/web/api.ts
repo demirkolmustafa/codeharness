@@ -1,3 +1,4 @@
+import type { ProviderStatus } from '../shared/providers.ts';
 import type { Autonomy, IdeaDecision, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -32,6 +33,10 @@ export const api = {
   clearLimit: (key: string) => call<{ ok: boolean }>('POST', `/api/accounts/${encodeURIComponent(key)}/clear-limit`, {}),
   checkAccount: (key: string, afterReset = false) => call<{ ok: boolean; reported: boolean; model: string; output: string }>('POST', `/api/accounts/${encodeURIComponent(key)}/check`, { afterReset }),
   updateAgent: (id: string) => call<{ ok: boolean; output: string; version?: string; newerVersion: string | null }>('POST', `/api/agents/${id}/update`, {}),
+  providers: () => call<ProviderStatus[]>('GET', '/api/providers'),
+  setProvider: (id: string, body: { key?: string; baseUrl?: string }) => call<ProviderStatus[]>('PUT', `/api/providers/${id}`, body),
+  removeProvider: (id: string) => call<ProviderStatus[]>('POST', `/api/providers/${id}/remove`, {}),
+  testProvider: (id: string) => call<{ ok: boolean; message: string; providers: ProviderStatus[] }>('POST', `/api/providers/${id}/test`, {}),
   evals: () => call<{ cases: EvalCaseView[]; job: { caseId: string; done: number; total: number } | null }>('GET', '/api/evals'),
   runEval: (id: string, repeats: number) => call<unknown>('POST', `/api/evals/${encodeURIComponent(id)}/run`, { repeats }),
   projects: () => call<ProjectSummary[]>('GET', '/api/projects'),

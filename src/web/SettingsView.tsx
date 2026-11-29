@@ -1,3 +1,4 @@
+import { ProviderKeys } from './ProviderKeys.tsx';
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
 import { ROLE_ADVICE, recommendSetup } from '../shared/recommend.ts';
@@ -239,6 +240,8 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
         ))}
         <p className="muted small">The compressed styles follow the approach of the open-source Caveman project. The rules are in <code>playbook/style/</code> and can be edited.</p>
       </section>
+
+      <ProviderKeys opencodeInstalled={!!meta.agents.find((a) => a.id === 'opencode')?.available} onChanged={onSaved} />
 
       <section className="card">
         <h3>What agents can reach</h3>

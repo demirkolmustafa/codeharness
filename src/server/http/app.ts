@@ -1,3 +1,5 @@
+import { PROVIDER_IDS } from '../../shared/providers.ts';
+import { providerStatuses, removeProvider, setProvider, testProvider } from '../agents/providers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -158,6 +160,26 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const result = await updateTool(id, settings.agents[id].command);
     const status = (await detectAgents(settings, true)).find((a) => a.id === id);
     return { ...result, version: status?.version, newerVersion: status?.newerVersion ?? null };
+  });
+
+  // The owner's own API keys. The browser can set, test and remove a key; it is never given one back.
+  app.get('/api/providers', async () => providerStatuses());
+  app.put<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
+    const id = z.enum(PROVIDER_IDS).parse(req.params.id);
+    const body = z.object({ key: z.string().max(500).optional(), baseUrl: z.string().max(300).optional() }).parse(req.body);
+    setProvider(id, body);
+    void detectAgents(getSettings(), true);
+    return providerStatuses();
+  });
+  app.post<{ Params: { id: string } }>('/api/providers/:id/remove', async (req) => {
+    removeProvider(z.enum(PROVIDER_IDS).parse(req.params.id));
+    void detectAgents(getSettings(), true);
+    return providerStatuses();
+  });
+  app.post<{ Params: { id: string } }>('/api/providers/:id/test', async (req) => {
+    const result = await testProvider(z.enum(PROVIDER_IDS).parse(req.params.id));
+    void detectAgents(getSettings(), true);
+    return { ...result, providers: providerStatuses() };
   });
 
   app.get('/api/evals', async () => {

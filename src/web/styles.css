@@ -346,3 +346,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
 .ask .ask-q { display: block; font-weight: 600; }
 .ask small { display: block; margin: .15rem 0 .3rem; }
 .ask input, .ask textarea { width: 100%; }
+.provider { border-top: 1px solid var(--line); padding: .9rem 0 .4rem; }
+.provider-head { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.provider .field { display: block; margin: .5rem 0; } .provider .field input { width: 100%; }
+.ok-text { color: var(--ok); } .bad-text { color: var(--bad); }

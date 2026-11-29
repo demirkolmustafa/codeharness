@@ -1,3 +1,4 @@
+import { providerEnv } from '../agents/providers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
@@ -224,7 +225,8 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
       task: job.task,
       model: assignment.model,
       timeoutMs: settings.runTimeoutMinutes * 60_000,
-      env: { ...profile?.env, ...job.env },
+      // The owner's own provider keys go to OpenCode only; an account's own variables win over them.
+      env: { ...(assignment.agent === 'opencode' ? providerEnv() : {}), ...profile?.env, ...job.env },
       baseEnv: shielded.env,
       onStart: (pid, command) => {
         Object.assign(run, { pid, command });
