@@ -50,6 +50,8 @@ export function recordRun(a: RoleAssignment, seconds: number, usage?: Usage, lim
     acc.windows = Object.fromEntries(Object.entries(limit.windows).map(([name, w]) => [name, { utilization: w.utilization, resetsAt: w.resetsAt?.toISOString(), status: w.status }]));
     acc.checkedAt = new Date().toISOString();
   }
+  if (limit?.plan) acc.plan = limit.plan;
+  if (limit?.resetCredits !== undefined) acc.resetCredits = limit.resetCredits;
   const day = new Date().toISOString().slice(0, 10);
   const daily = (acc.daily ??= {});
   const d = (daily[day] ??= { runs: 0, seconds: 0, tokens: 0, costUsd: 0 });

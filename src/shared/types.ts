@@ -432,6 +432,10 @@ export interface AccountState {
   windows?: Record<string, UsageWindow>;
   /** When limit data was last received from the tool. */
   checkedAt?: string;
+  /** The subscription plan, where the tool reports it. */
+  plan?: string;
+  /** Limit resets this account could spend, where the tool reports them. The harness never spends one. */
+  resetCredits?: number;
   /** Consumption per calendar day (YYYY-MM-DD), most recent 30 days. */
   daily?: Record<string, { runs: number; seconds: number; tokens: number; costUsd: number }>;
   /** Display name: the profile label, or "Default sign-in". */

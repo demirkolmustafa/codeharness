@@ -38,7 +38,7 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
     setMessage('');
     try {
       const r = await api.checkAccount(account.key, afterReset);
-      setMessage(!r.ok ? (r.output || 'The tool reported an error with no details.') : `${r.reported ? 'Updated.' : 'The tool answered. It does not report its limits.'}${r.model ? ` Model: ${r.model}.` : ''}`);
+      setMessage(!r.ok ? (r.output || 'The tool reported an error with no details.') : `${r.reported ? 'Updated.' : account.agent === 'codex' ? 'Codex answered but gave no usage window. That happens when it is signed in with an API key instead of a ChatGPT plan.' : 'The tool answered. It does not report its limits.'}${r.model ? ` Model: ${r.model}.` : ''}`);
       onChanged();
     } catch (err) {
       setMessage((err as Error).message);
@@ -54,7 +54,13 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
         {resting ? <span className="pill bad">Limit reached</span> : windows.some(([, w]) => w.utilization >= threshold && (!w.resetsAt || new Date(w.resetsAt).getTime() > now)) ? <span className="pill sev-medium" title="Another interchangeable account will be used first, if there is one.">Near its limit</span> : account.runs === 0 && windows.length === 0 ? <span className="pill off">No data yet</span> : <span className="pill ok">Available</span>}
       </div>
 
-      {windows.length === 0 && <p className="muted small">This tool has not reported a usage window{account.agent === 'claude' ? ' yet. Press "Check now" or run a project.' : '. Only Claude Code reports one at present.'}</p>}
+      {windows.length === 0 && <p className="muted small">This tool has not reported a usage window{account.agent === 'claude' || account.agent === 'codex' ? ' yet. Press "Check now" or run a project.' : '. Only Claude Code and Codex report one at present.'}</p>}
+      {(account.plan || account.resetCredits !== undefined) && (
+        <p className="muted small">
+          {account.plan && <>Plan: {account.plan}. </>}
+          {account.resetCredits !== undefined && <>{account.resetCredits === 0 ? 'No limit resets available.' : `${account.resetCredits} limit reset(s) available. The harness never spends one; use it in the Codex app, then press "I used a reset".`}</>}
+        </p>
+      )}
       {windows.map(([name, w]) => (
         <div key={name} className="window">
           <div className="window-top"><span>{windowName(name)}</span><span className={`pct ${level(w.utilization)}`}>{Math.round(w.utilization * 100)}%</span></div>

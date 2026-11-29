@@ -1,3 +1,4 @@
+import { readCodexLimits } from './codexLimits.ts';
 import type { AgentConfig, AgentId, AgentStatus } from '../../shared/types.ts';
 import type { AgentAdapter, AgentRunRequest, AgentRunResult, LimitInfo } from './adapter.ts';
 import type { Usage } from '../../shared/types.ts';
@@ -173,7 +174,10 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
         onOutput: parser ? (chunk) => { const text = parser.feed(chunk); if (text) req.onOutput(text); } : req.onOutput,
       });
       if (parser) { const rest = parser.feed('\n'); if (rest) req.onOutput(rest); }
-      return { exitCode: res.exitCode, timedOut: res.timedOut, usage: parser?.usage, limit: parser?.limit };
+      // Codex does not put its limits in its output; it is asked for them separately. This uses none of the allowance.
+      let limit = parser?.limit;
+      if (id === 'codex' && !res.timedOut) limit = (await readCodexLimits(command, { ...(req.baseEnv ?? process.env), ...req.env })).limits ?? limit;
+      return { exitCode: res.exitCode, timedOut: res.timedOut, usage: parser?.usage, limit };
     },
   };
 }
