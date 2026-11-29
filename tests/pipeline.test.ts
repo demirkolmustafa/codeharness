@@ -161,6 +161,23 @@ describe('pipeline with simulated agents', () => {
     expect(p.runs.some((r) => r.ticketId === 'T1' && (r.reverted ?? []).includes('shared/helper.js'))).toBe(false);
   });
 
+  it('a developer can ask the owner for information: the answer is required, passed on and kept for later tickets', async () => {
+    let p = await start('autonomous', '[demo:ask]');
+    p = await answer(p.id);
+    expect(p.gate?.escalation?.kind).toBe('question');
+    expect(p.gate?.title).toMatch(/needs information from you/);
+    expect(p.gate?.escalation?.questions).toHaveLength(2);
+    expect(p.gate?.summary).not.toMatch(/Approve to allow/);
+    await expect(decideGate(p.id, 'approve', '  ')).rejects.toThrow(/answer/);
+    await decideGate(p.id, 'approve', 'Which punctuation mark ends the greeting?\n!');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done');
+    expect(p.ownerAnswers).toEqual([{ ticketId: 'T1', asked: 'I need to know how the greeting should end.', answer: 'Which punctuation mark ends the greeting?\n!' }]);
+    expect(p.runs.filter((r) => r.ticketId === 'T1' && ['implement', 'fix'].includes(r.task)).length).toBe(2); // asked once, then built
+  });
+
   it('hard stop: a declined request sends the developer back without changing the spec', async () => {
     let p = await start('autonomous', '[demo:escalate]');
     p = await answer(p.id);

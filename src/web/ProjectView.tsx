@@ -48,7 +48,7 @@ export function ProjectView({ id }: { id: string }) {
 
       <section className={`card now ${project.status}`}>
         <div className="now-head">
-          <span className={`pill status ${project.status}`}>{STATUS_LABEL[project.status]}</span>
+          <span className={`pill status ${project.status}`}>{project.status === 'awaiting_approval' && project.gate?.escalation ? (project.gate.escalation.kind === 'question' ? 'Needs your answer' : 'Needs your decision') : STATUS_LABEL[project.status]}</span>
           <span className="muted">{STAGE_INFO[project.stage].plain}</span>
         </div>
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
@@ -171,6 +171,14 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
   const toggle = (cid: string) => setPicked((p) => (p.includes(cid) ? p.filter((x) => x !== cid) : [...p, cid]));
   const [feedback, setFeedback] = useState('');
   const [asking, setAsking] = useState(false);
+  const esc = gate.escalation;
+  const questions = esc?.questions ?? [];
+  // A request for information: every request of that kind, and older ones that only say so in words, get somewhere to type.
+  const wantsInfo = esc?.kind === 'question' || questions.length > 0;
+  const [answers, setAnswers] = useState<string[]>([]);
+  const [note, setNote] = useState('');
+  const answerText = [...questions.map((q, i) => (answers[i]?.trim() ? `${q.question}\n${answers[i]!.trim()}` : '')), note.trim()].filter(Boolean).join('\n\n');
+  const unanswered = questions.filter((_, i) => !answers[i]?.trim()).length;
   const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
   return (
     <div>
@@ -183,8 +191,31 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
       )}
       <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
       {gate.stage === 'plan' && <PlanView tickets={project.tickets} />}
-      {ticket && <StepStrip ticket={ticket} runs={project.runs} asking={!!gate.escalation} />}
-      {ticket && <TicketDetail ticket={ticket} examples={project.examples} />}
+      {esc && !asking && (
+        <div className="ask">
+          {questions.map((q, i) => (
+            <label key={i} className="field">
+              <span className="ask-q">{q.question}</span>
+              {q.why && <small className="muted">Why it matters: {q.why}</small>}
+              <input value={answers[i] ?? ''} placeholder={q.example ? `For example: ${q.example}` : ''} onChange={(e) => setAnswers((a) => { const next = [...a]; next[i] = e.target.value; return next; })} />
+            </label>
+          ))}
+          <label className="field">
+            <span className={questions.length ? '' : 'ask-q'}>{questions.length ? 'Anything else the developer should know (optional)' : wantsInfo ? 'Your answer' : 'A note or the information the developer asked for (optional)'}</span>
+            <textarea rows={questions.length ? 2 : 3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={questions.length ? '' : 'Type what the developer needs here. It is passed on word for word, and kept for every later ticket.'} />
+          </label>
+          <p className="muted small">Never type a password or an API key here: answers are saved in the project's records.</p>
+        </div>
+      )}
+      {ticket && esc && (
+        <details className="evidence">
+          <summary>Technical details of this ticket</summary>
+          <StepStrip ticket={ticket} runs={project.runs} asking />
+          <TicketDetail ticket={ticket} examples={project.examples} />
+        </details>
+      )}
+      {ticket && !esc && <StepStrip ticket={ticket} runs={project.runs} />}
+      {ticket && !esc && <TicketDetail ticket={ticket} examples={project.examples} />}
       {gate.stage === 'verify' && project.verification && (
         <div>
           <table className="table">
@@ -258,15 +289,15 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
       {gate.artifacts.map((path) => <ArtifactView key={path} id={project.id} path={path} />)}
       {asking && (
         <label className="field">
-          <span>{gate.escalation ? 'How should the team proceed instead?' : 'What should change?'}</span>
+          <span>{wantsInfo ? 'Say what you do know, or how the team should proceed without it' : gate.escalation ? 'How should the team proceed instead?' : 'What should change?'}</span>
           <textarea rows={3} autoFocus value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder={gate.escalation ? 'For example: keep the specification as it is and handle that case with an error.' : 'Describe it in plain words. The team will redo this step with your feedback.'} />
         </label>
       )}
       <div className="actions">
         {sorting && <button className="btn primary" disabled={unsorted > 0} onClick={() => onDecide('approve', '', undefined, fate)}>{unsorted > 0 ? `${unsorted} still to decide` : 'Confirm these decisions'}</button>}
-        {!sorting && !asking && <button className="btn primary" onClick={() => onDecide('approve', '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : gate.escalation ? 'Approve the request' : 'Approve and continue'}</button>}
-        {!sorting && !asking && <button className="btn" onClick={() => setAsking(true)}>{choosing ? 'Ask for a different review' : gate.escalation ? 'Decline' : 'Request changes'}</button>}
-        {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>{gate.escalation ? 'Decline with this answer' : 'Send feedback'}</button>}
+        {!sorting && !asking && <button className="btn primary" disabled={wantsInfo && (unanswered > 0 || !answerText)} onClick={() => onDecide('approve', esc ? answerText : '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : wantsInfo ? (unanswered > 0 ? `${unanswered} still to answer` : 'Send my answer') : esc ? (note.trim() ? 'Approve and send this note' : 'Approve the request') : 'Approve and continue'}</button>}
+        {!sorting && !asking && <button className="btn" onClick={() => setAsking(true)}>{choosing ? 'Ask for a different review' : wantsInfo ? 'I cannot answer this' : esc ? 'Decline' : 'Request changes'}</button>}
+        {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>{wantsInfo ? 'Send this instead' : gate.escalation ? 'Decline with this answer' : 'Send feedback'}</button>}
         {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
       </div>
     </div>

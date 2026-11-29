@@ -16,7 +16,7 @@ export interface AgentRunRequest {
   onStart?: (pid: number, command: string) => void;
   onOutput: (chunk: string) => void;
   /** Structured context. Real agents read the prompt file; the mock agent uses this. */
-  ctx: { projectName: string; idea: string; ticket?: Ticket; outputFile?: string; round?: number; persona?: string };
+  ctx: { projectName: string; idea: string; ticket?: Ticket; answers?: string[]; outputFile?: string; round?: number; persona?: string };
 }
 
 export interface LimitInfo {

@@ -158,6 +158,10 @@ export const mockAdapter: AgentAdapter = {
           write(cwd, '.harness/tmp/escalation.json', json({ kind: 'spec_change', reason: 'The examples do not say what happens to spaces around a name.', proposal: 'Add an example: surrounding spaces are trimmed.' }));
           break;
         }
+        if (has('ask') && ctx.ticket?.id === 'T1' && !ctx.answers?.length) {
+          write(cwd, '.harness/tmp/escalation.json', json({ kind: 'question', reason: 'I need to know how the greeting should end.', questions: [{ question: 'Which punctuation mark ends the greeting?', why: 'It is shown to every person greeted.', example: '!' }, { question: 'Which language is the greeting in?' }] }));
+          break;
+        }
         if (has('morefiles') && ctx.ticket?.id === 'T1') {
           // A developer who needs a file outside the ticket's paths asks for it, and uses it once allowed.
           if (!ctx.ticket.allowedPaths.includes('shared/')) {

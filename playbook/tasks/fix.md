@@ -28,6 +28,21 @@ If you cannot finish within these limits, stop and ask by writing `.harness/tmp/
 {"kind":"spec_change","reason":"what is wrong or impossible","proposal":"what you suggest instead","paths":["a/file/you/need.ts"]}
 ```
 
-`kind` is one of `spec_change`, `new_dependency`, `new_service`, `blocked`.
+`kind` is one of `spec_change`, `new_dependency`, `new_service`, `blocked`, or `question` (you need information only the product owner has; see below).
 
 `paths` is optional: list the exact files or folders outside your permitted paths that you need to change, and say why in `reason`. If the product owner approves, you will be allowed to change them. Ask only for what the ticket truly cannot be done without.
+
+**If what you need is information, not permission, use `kind: "question"`.** Examples: an account name, a model name, a price, a web address, a choice between two wordings. The product owner sees one answer box per item in `questions` and types the value in. Write it like this:
+
+```json
+{"kind":"question","reason":"One or two plain sentences: what you need and what it is for, in terms of the product.","questions":[{"question":"One thing to supply, asked as a short question.","why":"What happens in the product because of it.","example":"what a good answer looks like"}]}
+```
+
+Rules for anything the product owner reads here (`reason`, `proposal`, `questions`):
+
+- The product owner is not a programmer and has not read the code. Write for a person who knows the product, not how it is built.
+- Short sentences, one idea each. Say first what you need from them, then why.
+- No function names, file paths, variable names or internal terms. Say "the model the product sends text to", not `MODEL_ID`. Where an exact term is unavoidable, explain it in a few words.
+- One question per item, never two joined by "and". Say where they can find the answer if that is not obvious, and give an example.
+- Never ask for a password, an API key or any other secret.
+- Before asking, read the ticket above for answers the product owner has already given. Never ask for the same thing twice.

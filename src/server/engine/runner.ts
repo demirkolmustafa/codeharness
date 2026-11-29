@@ -231,7 +231,7 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
         persist(project);
       },
       onOutput: log,
-      ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, outputFile: job.outputFile, round: job.round, persona: job.persona },
+      ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, answers: (project.ownerAnswers ?? []).map((a) => a.answer), outputFile: job.outputFile, round: job.round, persona: job.persona },
     });
     run.usage = result.usage;
     recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);

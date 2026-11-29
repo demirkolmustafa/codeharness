@@ -101,9 +101,12 @@ export interface Example {
 
 /** A request from an agent for a decision only the product owner may take. */
 export interface Escalation {
-  kind: 'spec_change' | 'new_dependency' | 'new_service' | 'blocked';
+  /** `question`: the agent needs information only the product owner has, not permission. */
+  kind: 'spec_change' | 'new_dependency' | 'new_service' | 'blocked' | 'question';
   reason: string;
   proposal: string;
+  /** What exactly the owner should supply, one item per answer box. */
+  questions?: { question: string; why?: string; example?: string }[];
   /** Files or folders the agent asks to be allowed to change. Granted only if the owner approves. */
   paths?: string[];
 }
@@ -351,6 +354,8 @@ export interface Project {
   /** Set when the specification is approved. Later changes need the product owner. */
   spec?: { version: number; hash: string };
   pendingAmendment?: { ticketId: string; proposal: string };
+  /** What the product owner told a developer during the build. Given to every developer afterwards, so nobody has to ask twice. */
+  ownerAnswers?: { ticketId: string; asked: string; answer: string }[];
   tickets: Ticket[];
   integration?: CheckResult[];
   ideas?: Ideas;

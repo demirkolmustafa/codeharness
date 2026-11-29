@@ -119,7 +119,8 @@ const IdeasSchema = z.object({
 });
 
 const EscalationSchema = z.object({
-  kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked']),
+  kind: z.enum(['spec_change', 'new_dependency', 'new_service', 'blocked', 'question']),
+  questions: z.array(z.object({ question: z.string().min(1).max(600), why: z.string().max(600).optional(), example: z.string().max(300).optional() })).max(6).default([]),
   reason: z.string().min(1).max(4000),
   proposal: z.string().max(4000).default(''),
   // Anything that is not a plain path inside the project is dropped, not trusted.
@@ -344,15 +345,20 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
     project.status = 'idle';
   } else if (gate.escalation && ticket) {
     const esc = gate.escalation;
+    const answer = feedback.trim();
+    if (decision === 'approve' && (esc.kind === 'question' || esc.questions?.length) && !answer) throw new Error('Please fill in an answer first. If you do not know, choose "I cannot answer this" and say so.');
+    // Whatever the owner says is kept for every later developer, not only the one who asked.
+    if (answer) (project.ownerAnswers ??= []).push({ ticketId: ticket.id, asked: esc.reason, answer });
     if (decision === 'approve') {
       if (esc.kind === 'spec_change') project.pendingAmendment = { ticketId: ticket.id, proposal: `${esc.reason}\n\n${esc.proposal}` };
       // Approving a request for more files has to actually grant them, or the developer's next attempt is undone again.
       const granted = (esc.paths ?? []).filter((p) => !ticket.allowedPaths.includes(p) && !SPEC_FILES.includes(p) && !(project.protectedTests ?? []).includes(p));
       ticket.allowedPaths.push(...granted);
-      ticket.feedback = `You raised this with the product owner: "${esc.reason}". They APPROVED it${esc.kind === 'spec_change' ? ' and the specification and acceptance tests have been updated; read them again' : ''}. Proposal that was approved: ${esc.proposal}${granted.length ? `\n\nYou may now also change: ${granted.join(', ')}.` : ''}`;
+      if (esc.kind === 'question') ticket.feedback = `You asked the product owner: "${esc.reason}". Their answer, in their own words:\n${answer}\n\nUse exactly what they gave you. Do not ask for it again.`;
+      else ticket.feedback = `You raised this with the product owner: "${esc.reason}". They APPROVED it${esc.kind === 'spec_change' ? ' and the specification and acceptance tests have been updated; read them again' : ''}. Proposal that was approved: ${esc.proposal}${answer ? `\n\nThe product owner's answer, in their own words:\n${answer}` : ''}${granted.length ? `\n\nYou may now also change: ${granted.join(', ')}.` : ''}`;
     } else {
       if (!feedback.trim()) throw new Error('Please say why, so the team knows how to proceed.');
-      ticket.feedback = `You raised this with the product owner: "${esc.reason}". They DECLINED it. Their answer: ${feedback}\n\nComplete the ticket within the existing specification and dependencies.`;
+      ticket.feedback = `You raised this with the product owner: "${esc.reason}". ${esc.kind === 'question' ? 'They could not answer' : 'They DECLINED it'}. Their answer: ${feedback}\n\nComplete the ticket within the existing specification and dependencies.`;
     }
     ticket.status = 'todo';
     project.status = 'idle';
@@ -586,6 +592,7 @@ const ESCALATION_TITLE: Record<Escalation['kind'], string> = {
   new_dependency: 'wants to add a dependency',
   new_service: 'wants to use an external service',
   blocked: 'needs a decision',
+  question: 'needs information from you',
 };
 
 // ---------- assumptions are questions that have not been asked yet ----------
@@ -695,10 +702,10 @@ async function askNextRound(project: Project, stage: Stage, task: 'questions' | 
   return true;
 }
 
-const ticketVars = (t: Ticket, examples: Example[]) => ({
+const ticketVars = (t: Ticket, examples: Example[], answers: Project['ownerAnswers'] = []) => ({
   ticketId: t.id,
   ticketTitle: t.title,
-  ticketDescription: t.description,
+  ticketDescription: t.description + (answers.length ? `\n\n**What the product owner has already told the team during the build. These answers are binding; do not ask for them again:**\n${answers.map((a) => `- (asked on ${a.ticketId}: ${a.asked.replace(/\s+/g, ' ').slice(0, 300)})\n  Answer: ${a.answer.replace(/\n/g, '\n  ')}`).join('\n')}` : ''),
   ticketAcceptance: t.acceptance.map((a) => `- ${a}`).join('\n') || '- (see the examples)',
   ticketExamples: examplesText(examples.filter((e) => t.examples.includes(e.id))) || '- (this ticket has no examples of its own)',
   ticketPaths: t.allowedPaths.map((p) => `- \`${p}\``).join('\n'),
@@ -1016,7 +1023,7 @@ function stuckReport(ticket: Ticket): string {
  */
 async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSha: string): Promise<TicketOutcome> {
   const max = getSettings().maxFixAttempts;
-  const vars = ticketVars(ticket, project.examples);
+  const vars = ticketVars(ticket, project.examples, project.ownerAnswers);
 
   // Acceptance tests come first and from a different agent than the developer,
   // so "done" is defined by someone who does not have to make it pass.
@@ -1061,7 +1068,9 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         // Never offer the contract itself for approval this way: the specification and the QA engineer's tests change only through a specification change.
         escalation.paths = (escalation.paths ?? []).filter((p) => !SPEC_FILES.some((f) => p === f || p.startsWith(f) || f.startsWith(p)) && !(project.protectedTests ?? []).some((f) => p === f || f.startsWith(p)));
         await commitAll(dir, `${ticket.id}: work in progress`);
-        return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: { stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}${escalation.paths?.length ? `\n\n**Approving also lets the developer change:** ${escalation.paths.map((p) => `\`${p}\``).join(', ')}` : ''}\n\nApprove to allow it, or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation } };
+        return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: { stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: escalation.kind === 'question'
+          ? `${escalation.reason}${escalation.proposal ? `\n\n${escalation.proposal}` : ''}`
+          : `**Why:** ${escalation.reason}\n\n**Proposal:** ${escalation.proposal || '(none given)'}${escalation.paths?.length ? `\n\n**Approving also lets the developer change:** ${escalation.paths.map((p) => `\`${p}\``).join(', ')}` : ''}\n\nApprove to allow it (you can add a note), or decline and say how the team should proceed instead.`, artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation } };
       }
       await commitAll(dir, `${ticket.id}: ${ticket.title}`);
       if (run.reverted?.length) outOfBounds = `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.`;
