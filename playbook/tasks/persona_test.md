@@ -12,6 +12,8 @@ The product is in the current directory. `docs/brief.md` says what it is for; tr
 
 {{include:browser}}
 
+{{include:diary}}
+
 Write your report as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json

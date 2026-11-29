@@ -9,6 +9,8 @@ For each of `README.md`, `docs/user-guide.md`, `docs/admin-guide.md` and `docs/d
 3. Check that nothing important a reader of that kind needs is missing, and that no example contains a real secret.
 4. Stop anything you started.
 
+{{include:diary}}
+
 Write your report as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json

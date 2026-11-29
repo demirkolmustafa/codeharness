@@ -22,7 +22,7 @@ import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
 import { screensDir, HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
-import { agentsRunning } from '../engine/runner.ts';
+import { agentsRunning, diaryOf } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
 import { createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 import { checkingNow } from '../engine/checks.ts';
@@ -356,6 +356,11 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   app.get<{ Params: { id: string; runId: string } }>('/api/projects/:id/runs/:runId/log', async (req, reply) => {
     if (!isValidId(req.params.id) || !isValidId(req.params.runId)) return reply.code(404).send({ error: 'Not found' });
     return { log: readRunLog(req.params.id, req.params.runId).slice(-200_000) };
+  });
+
+  app.get<{ Params: { id: string; runId: string } }>('/api/projects/:id/runs/:runId/diary', async (req, reply) => {
+    if (!isValidId(req.params.id) || !isValidId(req.params.runId)) return reply.code(404).send({ error: 'Not found' });
+    return { diary: diaryOf(mustLoad(req.params.id), req.params.runId) };
   });
 
   // Live updates (Server-Sent Events).

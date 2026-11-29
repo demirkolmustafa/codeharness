@@ -8,7 +8,7 @@ import { PublishPanel } from './PublishPanel.tsx';
 import { readable } from '../shared/readable.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AUTONOMY_INFO, ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
-import { AUTONOMY_LEVELS, IDEA_DECISIONS, STAGES, type Autonomy, type Example, type IdeaDecision, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
+import { AUTONOMY_LEVELS, IDEA_DECISIONS, STAGES, type Autonomy, type DiaryLine, type Example, type IdeaDecision, type Project, type Run, type Ticket, type TicketStatus } from '../shared/types.ts';
 import { api, onServerEvent, type ProjectDetail } from './api.ts';
 import { STATUS_LABEL, TICKET_LABEL } from './labels.ts';
 import { Interview } from './Interview.tsx';
@@ -176,7 +176,8 @@ function Working({ project }: { project: Project }) {
           <span className="spinner" /> <strong>{ROLE_INFO[run.role].title}</strong> is working ({run.agent}{run.profile ? `, ${run.profile}` : ''}{run.model ? `, ${run.model}` : ''})
           {run.ticketId && <> on ticket <strong>{run.ticketId}</strong></>}. This can take several minutes.
         </p>
-        <LogView id={project.id} runId={run.id} live />
+        <Diary id={project.id} runId={run.id} live />
+        <details className="tech"><summary className="muted small">Technical output</summary><LogView id={project.id} runId={run.id} live /></details>
       </div>
     );
   }
@@ -216,6 +217,8 @@ function Checking({ id }: { id: string }) {
 /** One row per agent working right now: who, on what, for how long, and its latest line of output. */
 function AgentRun({ id, run }: { id: string; run: Run }) {
   const [last, setLast] = useState('');
+  const diary = useDiary(id, run.id, true);
+  const said = diary.at(-1);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000);
@@ -234,9 +237,10 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
         <span className="who">{ROLE_INFO[run.role].title}{run.label ? `: ${run.label}` : ''}</span>
         {run.ticketId && <span className="pill off">{run.ticketId}</span>}
         <span className="muted small">{run.agent}{run.profile ? ` · ${run.profile}` : ''}{run.model ? ` · ${run.model}` : ''} · {secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`}</span>
-        <span className="last">{last}</span>
+        {said ? <span className={`last plain ${said.kind}`}><strong>{DIARY_WORDS[said.kind]}</strong> {said.text}</span> : <span className="last">{last}</span>}
       </summary>
-      <LogView id={id} runId={run.id} live />
+      <DiaryList lines={diary} live />
+      <details className="tech" open={diary.length === 0}><summary className="muted small">Technical output</summary><LogView id={id} runId={run.id} live /></details>
     </details>
   );
 }
@@ -614,9 +618,38 @@ function FragmentRow({ run, id, open, toggle }: { run: Run; id: string; open: bo
         <td><span className={`pill ${run.status === 'ok' ? 'ok' : run.status === 'error' ? 'bad' : 'off'}`}>{run.status}</span> {run.note && <span className="muted small">{run.note}</span>}</td>
         <td><button className="btn small" onClick={toggle}>{open ? 'Hide log' : 'Log'}</button></td>
       </tr>
-      {open && <tr><td colSpan={8}><LogView id={id} runId={run.id} live={run.status === 'running'} /></td></tr>}
+      {open && <tr><td colSpan={8}><Diary id={id} runId={run.id} live={run.status === 'running'} /><LogView id={id} runId={run.id} live={run.status === 'running'} /></td></tr>}
     </>
   );
+}
+
+const DIARY_WORDS: Record<DiaryLine['kind'], string> = { try: 'Trying:', saw: 'Saw:', problem: 'Problem:' };
+
+/** What an agent wrote, in plain words, about what it is trying and seeing. Asked for again every few seconds while it works. */
+function useDiary(id: string, runId: string, live: boolean): DiaryLine[] {
+  const [lines, setLines] = useState<DiaryLine[]>([]);
+  useEffect(() => {
+    let on = true;
+    const ask = () => api.runDiary(id, runId).then((r) => { if (on) setLines(r.diary); }).catch(() => undefined);
+    ask();
+    const poll = live ? setInterval(ask, 4000) : undefined;
+    return () => { on = false; if (poll) clearInterval(poll); };
+  }, [id, runId, live]);
+  return lines;
+}
+
+function DiaryList({ lines, live }: { lines: DiaryLine[]; live: boolean }) {
+  if (lines.length === 0) return live ? <p className="muted small diary-empty">Nothing in its diary yet. Testers write here, in plain words, what they are trying and what they see; other agents do not keep one.</p> : null;
+  return (
+    <div className="diary">
+      <p className="muted small">In its own words: what it tried and what it saw{live ? ', newest last' : ''}.</p>
+      <ol>{lines.map((l, i) => <li key={i} className={l.kind}><strong>{DIARY_WORDS[l.kind]}</strong> {l.text}</li>)}</ol>
+    </div>
+  );
+}
+
+function Diary({ id, runId, live }: { id: string; runId: string; live: boolean }) {
+  return <DiaryList lines={useDiary(id, runId, live)} live={live} />;
 }
 
 function LogView({ id, runId, live }: { id: string; runId: string; live: boolean }) {

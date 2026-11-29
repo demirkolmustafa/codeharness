@@ -9,6 +9,8 @@ The product is in the current directory. Read `docs/ux.md` (the design it was bu
 
 {{include:browser}}
 
+{{include:diary}}
+
 Write your report as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json

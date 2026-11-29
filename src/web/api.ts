@@ -1,7 +1,7 @@
 import type { Guideline, GuidelineEntry } from '../shared/guidelines.ts';
 import type { NotifyStatus } from '../shared/notify.ts';
 import type { ProviderStatus } from '../shared/providers.ts';
-import type { Autonomy, IdeaDecision, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
+import type { Autonomy, DiaryLine, IdeaDecision, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -71,6 +71,7 @@ export const api = {
   saveGuideline: (kind: string, name: string, text: string) => call<Guideline>('PUT', `/api/guidelines/${kind}/${name}`, { text }),
   resetGuideline: (kind: string, name: string) => call<Guideline>('POST', `/api/guidelines/${kind}/${name}/reset`, {}),
   checking: (id: string) => call<{ checking: { name: string; step: number; of: number; startedAt: string } | null }>('GET', `/api/projects/${id}/checking`),
+  runDiary: (id: string, runId: string) => call<{ diary: DiaryLine[] }>('GET', `/api/projects/${id}/runs/${runId}/diary`),
   runLog: (id: string, runId: string) => call<{ log: string }>('GET', `/api/projects/${id}/runs/${runId}/log`),
 };
 

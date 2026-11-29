@@ -28,6 +28,8 @@ export const mockAdapter: AgentAdapter = {
       req.onOutput('Error: usage limit reached for this account.\n');
       return { exitCode: 1, timedOut: false };
     }
+    // A tester starts its diary as it starts work, so the page has something to show while it runs.
+    if (req.task === 'persona_test') write(cwd, '.harness/tmp/diary.md', `TRY: Asking for a greeting as ${ctx.persona}.\n`);
     await new Promise((r) => setTimeout(r, Number(process.env.CODEHARNESS_MOCK_DELAY_MS ?? 600)));
     // Test scenarios, switched on by markers in the project idea.
     const has = (flag: string) => ctx.idea.includes(`[demo:${flag}]`);
@@ -245,6 +247,8 @@ export const mockAdapter: AgentAdapter = {
         break;
       }
       case 'persona_test': {
+        // Testers say in plain words what they are doing, with some noise the harness must ignore.
+        write(cwd, '.harness/tmp/diary.md', `TRY: Asking for a greeting as ${ctx.persona}.\nsome stray line\n- SAW: It answered "Hello, Ada!" straight away.\nPROBLEM:   The message for a missing name gives no example.  \n`);
         // Scenarios: a problem one fix resolves, and a problem no fix resolves.
         const everyday = ctx.persona === 'Everyday user';
         const findings = [

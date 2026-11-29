@@ -538,6 +538,13 @@ export interface Run {
   /** Which account profile ran this, if not the default. */
   profile?: string;
   usage?: Usage;
+  /** What the agent said it was trying and what it saw, in plain words, as it went. */
+  diary?: DiaryLine[];
+}
+
+export interface DiaryLine {
+  kind: 'try' | 'saw' | 'problem';
+  text: string;
 }
 
 export interface Project {

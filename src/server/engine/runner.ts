@@ -3,7 +3,7 @@ import { providerEnv } from '../agents/providers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
-import type { Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
+import type { DiaryLine, Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
 import { accountKey, fullestWindow, isLimited, limitedUntil, clearGeneralLimit, looksLikeLimit, markLimited, nextReset, recordLimits, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
@@ -20,6 +20,27 @@ const newRunId = () => `r${Date.now().toString(36)}${(counter++ % 1296).toString
 export const SPEC_FILES = ['docs/spec.md', 'docs/examples.json', 'docs/spec-examples.md'];
 export const ACCEPTANCE_DIR = 'acceptance/';
 /** The only files the technical writer may write. */
+const DIARY_FILE = '.harness/tmp/diary.md';
+/** Where each agent that is working right now works, so its diary can be read while it runs. Kept in memory only. */
+const runDirs = new Map<string, string>();
+
+/** The plain-language lines an agent wrote about what it is trying and seeing. Anything else in the file is ignored. */
+export function readDiary(dir: string): DiaryLine[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(dir, DIARY_FILE), 'utf8');
+  } catch {
+    return [];
+  }
+  return text.split('\n').flatMap((line) => {
+    const m = /^\s*(?:[-*]\s*)?(TRY|SAW|PROBLEM)\s*:\s*(.+?)\s*$/i.exec(line);
+    return m ? [{ kind: m[1]!.toLowerCase() as DiaryLine['kind'], text: m[2]!.slice(0, 400) }] : [];
+  }).slice(-80);
+}
+
+/** The diary of a run: read from where the agent works while it runs, from the record afterwards. */
+export const diaryOf = (project: Project, runId: string): DiaryLine[] => (runDirs.has(runId) ? readDiary(runDirs.get(runId)!) : (project.runs.find((r) => r.id === runId)?.diary ?? []));
+
 export const GUIDE_FILES = ['README.md', 'docs/user-guide.md', 'docs/admin-guide.md', 'docs/developer-guide.md', 'AGENTS.md'];
 export const ESCALATION_FILE = '.harness/tmp/escalation.json';
 
@@ -276,6 +297,8 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
   const dir = job.cwd ?? project.workspace;
   const tmpDir = path.join(dir, '.harness', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
+  fs.rmSync(path.join(dir, DIARY_FILE), { force: true });
+  runDirs.set(run.id, dir);
   const promptFile = `.harness/tmp/prompt-${run.id}.md`;
   const vars = { projectName: project.name, idea: project.idea, outputFile: job.outputFile ?? '', ...job.vars };
   fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
@@ -351,6 +374,9 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
     throw err;
   } finally {
     inUse.set(key, Math.max(0, (inUse.get(key) ?? 1) - 1));
+    const diary = readDiary(dir);
+    if (diary.length) run.diary = diary;
+    runDirs.delete(run.id);
     run.endedAt = new Date().toISOString();
     journal(project.id, { id: run.id, phase: 'result', action: 'agent_run', status: run.status, note: run.note });
     persist(project);
