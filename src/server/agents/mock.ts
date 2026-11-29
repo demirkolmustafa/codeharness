@@ -269,6 +269,9 @@ export const mockAdapter: AgentAdapter = {
         ] }));
         break;
       }
+      case 'advise':
+        write(cwd, out, json({ reply: '**What is going on**\n\n- The team is waiting for you.\n\n**What I recommend**\n\n- Go on as proposed.', options: [{ title: 'Go on as proposed', explanation: 'The team continues.', recommended: true, action: 'approve', note: 'Proceed.' }, { title: 'Try again with guidance', explanation: 'The developer gets one more go.', action: 'retry', note: 'Fix the product, not the test.' }, { title: 'Change the specification', explanation: 'The analyst updates the examples and the tests are rewritten.', action: 'spec_change', note: 'Add an example: surrounding spaces are trimmed.' }, { title: 'Send it back', explanation: 'The team redoes the step.', action: 'decline', note: 'Make it simpler.' }] }));
+        break;
       case 'explain':
         write(cwd, out, json({ explanation: '**What is being asked of you:** to look at this step and say whether the team may go on.\n\n**If you agree,** the team continues. **If you do not,** you say what should change and the team redoes the step.', terms: [{ term: 'ticket', meaning: 'One small piece of the work.' }] }));
         break;

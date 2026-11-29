@@ -32,6 +32,7 @@ export const ROLE_ADVICE: Record<RoleId, RoleAdvice> = {
   ux_tester: { tier: 'balanced', prefer: ['gemini', 'claude', 'codex'], why: 'One run per test round; a third point of view.' },
   security: { tier: 'strong', prefer: ['claude', 'gemini', 'codex'], why: 'Missed weaknesses are costly. One run per project.' },
   writer: { tier: 'balanced', prefer: ['claude', 'gemini', 'codex'], why: 'Clear writing for three kinds of reader; accuracy is checked by a second agent following the guides.' },
+  advisor: { tier: 'strong', prefer: ['claude', 'codex', 'gemini'], why: 'Your own counsel on every hard decision. It runs only when you ask, so the best model costs little.' },
   pentester: { tier: 'strong', prefer: ['codex', 'gemini', 'claude'], why: 'Should be a different tool from the auditor, so the two do not miss the same thing.' },
 };
 

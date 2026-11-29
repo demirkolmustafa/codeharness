@@ -34,7 +34,7 @@ export function describe(project: Project, allowApprove: boolean): Described | u
   const head = `${project.name}${project.demo ? ' (demo)' : ''}`;
   if (project.status === 'awaiting_approval' && project.gate) {
     const g = project.gate;
-    const key = `approval:${g.stage}:${g.ticketId ?? ''}:${g.title}:${project.runs.filter((r) => r.task !== 'explain').length}`;
+    const key = `approval:${g.stage}:${g.ticketId ?? ''}:${g.title}:${project.runs.filter((r) => r.task !== 'explain' && r.task !== 'advise').length}`;
     const choosing = (g.stage === 'ideas' && project.ideas && !project.ideas.decided) || (g.stage === 'improve' && !g.ticketId && project.refactoring && !project.refactoring.decided);
     const mode: NoticeMode = g.escalation?.kind === 'question' ? 'answer' : g.escalation || g.reasons?.length || choosing || !allowApprove ? 'view' : 'approve';
     const tail =

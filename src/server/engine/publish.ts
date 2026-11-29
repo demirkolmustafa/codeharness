@@ -7,7 +7,7 @@ import { getSettings } from '../agents/registry.ts';
 import { listProjects } from '../core/store.ts';
 import { describeFailures } from './checks.ts';
 import { commitAll, shaOf, treeOf } from './git.ts';
-import { dominantDiscipline, mustLoad, rememberVerified, verify } from './orchestrator.ts';
+import { dominantDiscipline, isAdvising, mustLoad, rememberVerified, verify } from './orchestrator.ts';
 import { persist, runAgent } from './runner.ts';
 
 // The last step, and an optional one: put the finished project on GitHub as a
@@ -229,7 +229,7 @@ export async function watchPullRequests(): Promise<void> {
   const mode = getSettings().prReaction ?? 'observe';
   if (mode === 'off') return;
   for (const listed of listProjects()) {
-    if (listed.status !== 'done' || !listed.publish?.prNumber || listed.publish.state !== 'open' || busy.has(listed.id)) continue;
+    if (listed.status !== 'done' || !listed.publish?.prNumber || listed.publish.state !== 'open' || busy.has(listed.id) || isAdvising(listed.id)) continue;
     await exclusive(listed.id, async () => {
       const project = mustLoad(listed.id);
       const seen = project.publish?.proposal?.key;

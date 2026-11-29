@@ -106,6 +106,7 @@ export const ROLE_INFO: Record<RoleId, { title: string; plain: string; group: st
   ux_tester: { title: 'UX tester', group: 'Test', plain: 'Checks the finished product against the UX design and usability and accessibility basics.' },
   security: { title: 'Security auditor', group: 'Secure', plain: 'Reads the code, configuration and dependencies for weaknesses.' },
   writer: { title: 'Technical writer', group: 'Document', plain: 'Writes the user guide, the administrator guide and the developer guide from the finished product.' },
+  advisor: { title: 'Advisor to the product owner', group: 'Advise', plain: 'Explains where the project stands, lays out your options and recommends one, in the chat next to each project. Give it your most capable model.' },
   pentester: { title: 'Penetration tester', group: 'Secure', plain: 'Attacks a running copy of the product on this computer to prove which weaknesses are real.' },
 };
 

@@ -55,6 +55,8 @@ export const api = {
   publishCheck: (id: string) => call<Project>('POST', `/api/projects/${id}/publish/check`, {}),
   publishFix: (id: string) => call<Project>('POST', `/api/projects/${id}/publish/fix`, {}),
   publishDismiss: (id: string) => call<Project>('POST', `/api/projects/${id}/publish/dismiss`, {}),
+  askAdvisor: (id: string, message: string) => call<Project>('POST', `/api/projects/${id}/advisor`, { message }),
+  actOnAdvice: (id: string, messageId: string, option: number) => call<Project>('POST', `/api/projects/${id}/advisor/act`, { messageId, option }),
   explainGate: (id: string) => call<Project>('POST', `/api/projects/${id}/gate/explain`, {}),
   gate: (id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => call<Project>('POST', `/api/projects/${id}/gate`, { decision, feedback, selected, choices }),
   retry: (id: string, note = '') => call<Project>('POST', `/api/projects/${id}/retry`, { note }),

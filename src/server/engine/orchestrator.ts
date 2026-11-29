@@ -330,12 +330,27 @@ const ExplanationSchema = z.object({
 });
 const explaining = new Set<string>();
 
+// While the advisor is reading a project that the team is not working on, the
+// owner's own actions wait: the advisor holds a copy of the project's state and
+// would otherwise write over the decision when it finishes.
+const advising = new Set<string>();
+export function setAdvising(id: string, on: boolean): void {
+  if (on) advising.add(id);
+  else advising.delete(id);
+}
+export const isAdvising = (id: string) => advising.has(id);
+const notWhileAdvising = (id: string) => {
+  if (advising.has(id) && !live.has(id)) throw new Error('The advisor is still writing its answer. Wait for it, then decide.');
+};
+export const isLive = (id: string) => live.has(id);
+
 /**
  * The owner did not understand what they are being asked: have an agent say it
  * again in simpler words. Nothing about the decision changes; the simpler text
  * is shown next to the original.
  */
 export async function explainGate(id: string): Promise<Project> {
+  notWhileAdvising(id);
   const project = mustLoad(id);
   const gate = project.gate;
   if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
@@ -365,6 +380,7 @@ export async function explainGate(id: string): Promise<Project> {
 }
 
 export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>): Promise<Project> {
+  notWhileAdvising(id);
   const project = mustLoad(id);
   const gate = project.gate;
   if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
@@ -437,6 +453,7 @@ function presentQueuedGate(project: Project): boolean {
 }
 
 export function submitAnswers(id: string, answers: Record<string, string>, finish = false): Project {
+  notWhileAdvising(id);
   const project = mustLoad(id);
   if (project.status !== 'awaiting_answers') throw new Error('This project is not waiting for answers.');
   for (const q of project.questions) if (q.answer === undefined) q.answer = (answers[q.id] ?? '').trim() || '(no answer given; decide sensibly and state the assumption)';
@@ -454,6 +471,7 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
 
 /** `note`: what the owner wants the team to know before it tries again. It goes to the developer of every ticket that was stuck. */
 export function retry(id: string, note = ''): Project {
+  notWhileAdvising(id);
   const project = mustLoad(id);
   if (project.status !== 'failed') throw new Error('Only a failed project can be retried.');
   for (const t of project.tickets) {
@@ -473,6 +491,7 @@ export function retry(id: string, note = ''): Project {
 }
 
 export function setAutonomy(id: string, autonomy: Autonomy): Project {
+  notWhileAdvising(id);
   const project = mustLoad(id);
   project.autonomy = autonomy;
   persist(project);
@@ -900,7 +919,7 @@ export async function ensureBaseline(project: Project, ticket: Ticket): Promise<
 /** The last line of some output that says something, for a one-line summary of a failure. */
 const lastMeaningfulLine = (output: string) => output.split('\n').map((l) => l.trim()).filter((l) => l.length > 3 && !/^[#\-=\s]*$/.test(l)).slice(-1)[0]?.slice(0, 200) ?? '';
 
-const branchOf = (ticket: Ticket) => `ticket/${ticket.id.toLowerCase()}`;
+export const branchOf = (ticket: Ticket) => `ticket/${ticket.id.toLowerCase()}`;
 const ticketDir = (project: Project, ticket: Ticket) => workDir(project.id, `ticket-${ticket.id}`);
 
 /** Check the commit that is checked out in one working copy. */

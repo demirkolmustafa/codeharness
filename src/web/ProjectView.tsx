@@ -1,3 +1,4 @@
+import { AdvisorPanel } from './AdvisorPanel.tsx';
 import { PublishPanel } from './PublishPanel.tsx';
 import { readable } from '../shared/readable.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,6 +17,8 @@ export function ProjectView({ id }: { id: string }) {
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'progress' | 'documents' | 'tickets' | 'activity'>('progress');
   const [retryNote, setRetryNote] = useState('');
+  const [advisorOpen, setAdvisorOpen] = useState(() => { try { return localStorage.getItem('advisor') !== 'closed'; } catch { return true; } });
+  const showAdvisor = (open: boolean) => { setAdvisorOpen(open); try { localStorage.setItem('advisor', open ? 'open' : 'closed'); } catch { /* remembering it is a convenience only */ } };
 
   const load = useCallback(() => {
     api.project(id).then(setDetail).catch((e: Error) => setError(e.message));
@@ -31,8 +34,10 @@ export function ProjectView({ id }: { id: string }) {
   const { project, docs } = detail;
 
   const act = (fn: () => Promise<unknown>) => fn().then(load).catch((e: Error) => alert(e.message));
+  const askAdvisor = (question: string) => { showAdvisor(true); void act(() => api.askAdvisor(id, question)); };
 
   return (
+    <div className={`project-layout ${advisorOpen ? 'with-advisor' : ''}`}>
     <div className="page">
       <header className="project-head">
         <div>
@@ -56,7 +61,7 @@ export function ProjectView({ id }: { id: string }) {
         </div>
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
-        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.filter((r) => r.task !== 'explain').length}`} project={project} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
+        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.filter((r) => r.task !== 'explain' && r.task !== 'advise').length}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
         {project.status === 'failed' && (
           <div>
             <h3>The team is blocked</h3>
@@ -67,6 +72,7 @@ export function ProjectView({ id }: { id: string }) {
               <textarea rows={2} value={retryNote} onChange={(e) => setRetryNote(e.target.value)} placeholder="For example: the test is right, fix the product. Or: stop changing the test file." />
             </label>
             <button className="btn primary" onClick={() => act(() => api.retry(id, retryNote).then(() => setRetryNote('')))}>{retryNote.trim() ? 'Retry with this note' : 'Retry from here'}</button>
+            <button className="btn" onClick={() => askAdvisor('The team is blocked. Help me understand why, what my options are, and what you recommend.')}>Ask the advisor about this</button>
           </div>
         )}
         {project.status === 'done' && (
@@ -89,6 +95,8 @@ export function ProjectView({ id }: { id: string }) {
       {tab === 'documents' && <Documents id={id} docs={docs} />}
       {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
       {tab === 'activity' && <Activity id={id} runs={project.runs} />}
+    </div>
+    {advisorOpen ? <AdvisorPanel project={project} onChanged={load} onClose={() => showAdvisor(false)} /> : <button type="button" className="advisor-tab" onClick={() => showAdvisor(true)}>Advisor</button>}
     </div>
   );
 }
@@ -169,7 +177,7 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
   );
 }
 
-function GatePanel({ project, onDecide, onExplain }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => void; onExplain: () => void }) {
+function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => void; onExplain: () => void; onAsk: (question: string) => void }) {
   const gate = project.gate!;
   const explaining = project.runs.some((r) => r.task === 'explain' && r.status === 'running');
   const sorting = gate.stage === 'ideas' && project.ideas && !project.ideas.decided;
@@ -209,6 +217,7 @@ function GatePanel({ project, onDecide, onExplain }: { project: Project; onDecid
       <Markdown remarkPlugins={[remarkGfm]}>{readable(gate.summary)}</Markdown>
       <p className="explain-row">
         <button type="button" className="link" disabled={explaining} onClick={onExplain}>{explaining ? 'Writing a simpler explanation…' : gate.simple ? 'Explain it again' : 'Explain this more simply'}</button>
+        <button type="button" className="link" onClick={() => onAsk(`I am being asked to decide on "${gate.title}". Help me understand it, tell me my options and what you recommend.`)}>Ask the advisor about this</button>
       </p>
       {gate.stage === 'plan' && <PlanView tickets={project.tickets} />}
       {esc && !asking && (

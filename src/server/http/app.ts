@@ -1,3 +1,4 @@
+import { actOnAdvice, askAdvisor } from '../engine/advisor.ts';
 import crypto from 'node:crypto';
 import { readLimits } from '../agents/claudeUsage.ts';
 import { readCodexLimits, useCodexReset } from '../agents/codexLimits.ts';
@@ -238,6 +239,13 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const result = await testProvider(z.enum(PROVIDER_IDS).parse(req.params.id));
     void detectAgents(getSettings(), true);
     return { ...result, providers: providerStatuses() };
+  });
+
+  // The owner's advisor: ask it something, or carry out one of the options it laid out.
+  app.post<{ Params: { id: string } }>('/api/projects/:id/advisor', async (req) => askAdvisor(req.params.id, z.object({ message: z.string().max(6000) }).parse(req.body).message));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/advisor/act', async (req) => {
+    const body = z.object({ messageId: z.string().max(40), option: z.number().int().min(0).max(10) }).parse(req.body);
+    return actOnAdvice(req.params.id, body.messageId, body.option);
   });
 
   // Publishing a finished project as a pull request, and looking after it.

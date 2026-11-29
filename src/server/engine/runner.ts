@@ -63,6 +63,7 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
       return { allow: GUIDE_FILES };
     case 'docs_check':
     case 'explain':
+    case 'advise':
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product
     case 'persona_test':
     case 'ux_test':

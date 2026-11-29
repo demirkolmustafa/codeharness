@@ -19,6 +19,7 @@ export const ROLES = [
   'security',
   'pentester',
   'writer',
+  'advisor',
 ] as const;
 export type RoleId = (typeof ROLES)[number];
 
@@ -64,7 +65,8 @@ export type TaskId =
   | 'docs_write'
   | 'docs_check'
   | 'explain'
-  | 'pr_fix';
+  | 'pr_fix'
+  | 'advise';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -318,6 +320,33 @@ export interface Gate {
   simple?: { explanation: string; terms: { term: string; meaning: string }[] };
 }
 
+export const ADVICE_ACTIONS = ['approve', 'decline', 'retry', 'spec_change', 'none'] as const;
+export type AdviceAction = (typeof ADVICE_ACTIONS)[number];
+
+/** One choice the advisor lays out. Pressing its button carries out `action`; nothing happens before that. */
+export interface AdvisorOption {
+  title: string;
+  explanation: string;
+  recommended?: boolean;
+  action: AdviceAction;
+  /** The instruction passed to the team if the owner chooses this. */
+  note?: string;
+}
+
+export interface AdvisorMessage {
+  id: string;
+  from: 'owner' | 'advisor';
+  text: string;
+  at: string;
+  options?: AdvisorOption[];
+  /** The state of the project the options were written for. They cannot be used once it has moved on. */
+  stateKey?: string;
+  /** Which option the owner pressed. */
+  chosen?: number;
+  /** The advisor could not answer; `text` says why. */
+  failed?: boolean;
+}
+
 export const PR_REACTIONS = ['off', 'observe', 'auto'] as const;
 export type PrReaction = (typeof PR_REACTIONS)[number];
 
@@ -386,6 +415,8 @@ export interface Project {
   /** Set when the specification is approved. Later changes need the product owner. */
   spec?: { version: number; hash: string };
   pendingAmendment?: { ticketId: string; proposal: string };
+  /** The owner's conversation with their advisor about this project. */
+  advisor?: AdvisorMessage[];
   /** The pull request this project was published as, and what happened to it since. */
   publish?: Publish;
   /** What the product owner told a developer during the build. Given to every developer afterwards, so nobody has to ask twice. */
