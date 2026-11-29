@@ -64,6 +64,9 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'docs_check':
     case 'explain':
     case 'advise':
+    case 'diagnose':
+    case 'preflight':
+    case 'env_check':
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product
     case 'persona_test':
     case 'ux_test':

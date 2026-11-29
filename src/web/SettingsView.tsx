@@ -1,3 +1,4 @@
+import { GlobalLessons } from './Lessons.tsx';
 import { TelegramSettings } from './TelegramSettings.tsx';
 import { ProviderKeys } from './ProviderKeys.tsx';
 import { useState } from 'react';
@@ -256,6 +257,8 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
         ))}
         <p className="muted small">It only ever acts on failed checks and on comments from your own GitHub account, never on other people's.</p>
       </section>
+
+      <GlobalLessons />
 
       <TelegramSettings />
 

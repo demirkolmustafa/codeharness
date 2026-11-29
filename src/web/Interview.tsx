@@ -33,6 +33,7 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
   const round = pending[0]?.round ?? 1;
   const atSpec = pending[0]?.stage === 'spec';
   const atIdeas = pending[0]?.stage === 'ideas';
+  const atBuild = pending[0]?.stage === 'build';
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => Object.fromEntries(pending.map((q) => [q.id, startDraft(q)])));
   const [showMissing, setShowMissing] = useState(false);
   const set = (id: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id]!, ...patch } }));
@@ -51,9 +52,11 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
   return (
     <form className="interview" onSubmit={(e) => { e.preventDefault(); send(false); }}>
       <header className="iv-head">
-        <h3>{atIdeas ? 'About the ideas you chose to build now' : atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'}</h3>
+        <h3>{atBuild ? 'Before building starts: what only you can tell the team' : atIdeas ? 'About the ideas you chose to build now' : atSpec ? 'Decisions the specification needs from you' : 'The analyst has questions'}</h3>
         <p>
-          {atIdeas
+          {atBuild
+            ? 'The developers read every ticket and listed what they will need from you. Answering now lets the build run without stopping to ask. Do not type passwords or API keys.'
+            : atIdeas
             ? 'Each idea you chose opens a few decisions of its own. Your answers are written into the specification.'
             : atSpec
             ? 'Three agents looked at your brief from different angles and found points that could be read more than one way.'

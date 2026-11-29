@@ -275,6 +275,17 @@ export const mockAdapter: AgentAdapter = {
         ] }));
         break;
       }
+      case 'diagnose':
+        write(cwd, out, json(has('diagnose-test')
+          ? { cause: 'test', explanation: 'The test compares two pictures taken at different moments, so it fails even when the product is right.', evidence: 'The comparison fails on the main version too.', suggestion: 'Take both pictures in the same tab after the same wait.', lesson: 'Compare pictures only when both were taken under the same conditions.' }
+          : { cause: 'unknown', explanation: 'The cause could not be established.', evidence: '', suggestion: 'Look at the last run log.', lesson: '' }));
+        break;
+      case 'preflight':
+        write(cwd, out, json({ questions: has('preflight') ? [{ id: 'q1', title: 'Greeting language', question: 'Which language should the greeting be in?', why: 'Every person greeted sees it.', options: ['English', 'Turkish'], recommended: 'English' }] : [] }));
+        break;
+      case 'env_check':
+        write(cwd, out, json(has('sandboxed') ? { summary: 'The acceptance tests cannot start a browser here.', problems: [{ command: 'npm run acceptance', reason: 'This environment may not start a browser.', kind: 'sandbox' }] } : { summary: 'Every check can run here.', problems: [] }));
+        break;
       case 'advise':
         write(cwd, out, json({ reply: '**What is going on**\n\n- The team is waiting for you.\n\n**What I recommend**\n\n- Go on as proposed.', options: [{ title: 'Go on as proposed', explanation: 'The team continues.', recommended: true, action: 'approve', note: 'Proceed.' }, { title: 'Try again with guidance', explanation: 'The developer gets one more go.', action: 'retry', note: 'Fix the product, not the test.' }, { title: 'Change the specification', explanation: 'The analyst updates the examples and the tests are rewritten.', action: 'spec_change', note: 'Add an example: surrounding spaces are trimmed.' }, { title: 'Send it back', explanation: 'The team redoes the step.', action: 'decline', note: 'Make it simpler.' }] }));
         break;

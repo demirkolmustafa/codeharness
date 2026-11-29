@@ -392,3 +392,6 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
 .advisor-tab { position: fixed; right: 0; top: 40%; writing-mode: vertical-rl; padding: .8rem .45rem; border: 1px solid var(--line); border-right: 0; border-radius: 8px 0 0 8px; background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; }
 .explain-row { display: flex; gap: 1.2rem; flex-wrap: wrap; }
 @media (max-width: 1100px) { .project-layout.with-advisor { grid-template-columns: minmax(0, 1fr); } .advisor { position: static; height: 80vh; border-left: 0; border-top: 1px solid var(--line); } }
+.lesson { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; padding: .35rem 0; border-top: 1px solid var(--line); }
+.lesson-actions { display: flex; gap: .8rem; white-space: nowrap; }
+.env-note summary { cursor: pointer; } .env-note ul { margin: .4rem 0; }

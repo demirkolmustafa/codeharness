@@ -226,6 +226,41 @@ describe('pipeline with simulated agents', () => {
     expect(p.tickets.find((t) => t.id === 'T1')!.testProblem).toBeUndefined();
   });
 
+  it('a stuck ticket is diagnosed before the owner is disturbed, and a wrong test becomes one clear question', async () => {
+    let p = await start('autonomous', '[demo:stuck] [demo:diagnose-test]');
+    p = await answer(p.id);
+    expect(p.status).toBe('awaiting_approval'); // not "blocked"
+    expect(p.gate?.escalation?.kind).toBe('test_wrong');
+    expect(p.gate?.title).toMatch(/an independent check of this stuck ticket says an acceptance test is wrong/);
+    const t = p.tickets.find((x) => x.id === p.gate!.ticketId)!;
+    expect(t.diagnosis).toMatchObject({ cause: 'test' });
+    expect(p.lessons!.map((l) => l.text)).toEqual(['Compare pictures only when both were taken under the same conditions.']);
+    expect(p.runs.filter((r) => r.task === 'diagnose')).toHaveLength(1);
+    // The owner agrees; the QA engineer rewrites. If it gets stuck again, it is not diagnosed a second time, and the finding is in the message.
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    p = reload(p.id);
+    expect(p.runs.filter((r) => r.task === 'diagnose')).toHaveLength(1);
+    expect(p.runs.filter((r) => r.task === 'acceptance' && r.ticketId === t.id)).toHaveLength(2);
+    if (p.status === 'failed') expect(p.error).toMatch(/An independent check of the stuck ticket found \(kind of cause: test\)/);
+  });
+
+  it('asks the owner before building for what only they know, and notes what cannot run where developers work', async () => {
+    let p = await start('autonomous', '[demo:preflight] [demo:sandboxed]');
+    p = await answer(p.id); // answers every round of questions, including the one before the build
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done');
+    const asked = p.questions.filter((q) => q.stage === 'build');
+    expect(asked.map((q) => q.title)).toEqual(['Greeting language']);
+    expect(p.ownerAnswers).toEqual([{ ticketId: 'the start of the build', asked: 'Which language should the greeting be in?', answer: asked[0]!.answer }]);
+    // Nothing was built before the owner had answered.
+    const order = p.runs.map((r) => r.task);
+    expect(order.indexOf('preflight')).toBeLessThan(order.indexOf('acceptance'));
+    expect(order.indexOf('env_check')).toBeLessThan(order.indexOf('acceptance'));
+    expect(p.environment!.problems).toEqual([{ command: 'npm run acceptance', reason: 'This environment may not start a browser.', kind: 'sandbox' }]);
+    expect(p.runs.filter((r) => r.task === 'preflight' || r.task === 'env_check').map((r) => r.task)).toEqual(['preflight', 'env_check']); // each once
+  });
+
   it('hard stop: a declined request sends the developer back without changing the spec', async () => {
     let p = await start('autonomous', '[demo:escalate]');
     p = await answer(p.id);

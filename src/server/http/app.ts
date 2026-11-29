@@ -1,3 +1,4 @@
+import { loadGlobalLessons, removeGlobalLesson } from '../core/lessons.ts';
 import { actOnAdvice, askAdvisor } from '../engine/advisor.ts';
 import crypto from 'node:crypto';
 import { readLimits } from '../agents/claudeUsage.ts';
@@ -23,7 +24,7 @@ import { subscribe } from '../core/events.ts';
 import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
 import { agentsRunning } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
-import { createProject, decideGate, explainGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
+import { createProject, decideGate, editLesson, explainGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 
 const NewProject = z.object({
   name: z.string().trim().min(1).max(80),
@@ -240,6 +241,11 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     void detectAgents(getSettings(), true);
     return { ...result, providers: providerStatuses() };
   });
+
+  // Lessons: what the team learned on a project, and the ones the owner carries into every project.
+  app.post<{ Params: { id: string; lesson: string } }>('/api/projects/:id/lessons/:lesson', async (req) => editLesson(req.params.id, req.params.lesson, z.object({ action: z.enum(['remove', 'promote']) }).parse(req.body).action));
+  app.get('/api/lessons', async () => loadGlobalLessons());
+  app.post<{ Params: { lesson: string } }>('/api/lessons/:lesson/remove', async (req) => removeGlobalLesson(req.params.lesson));
 
   // The owner's advisor: ask it something, or carry out one of the options it laid out.
   app.post<{ Params: { id: string } }>('/api/projects/:id/advisor', async (req) => askAdvisor(req.params.id, z.object({ message: z.string().max(6000) }).parse(req.body).message));

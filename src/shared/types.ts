@@ -66,7 +66,10 @@ export type TaskId =
   | 'docs_check'
   | 'explain'
   | 'pr_fix'
-  | 'advise';
+  | 'advise'
+  | 'diagnose'
+  | 'preflight'
+  | 'env_check';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -90,7 +93,7 @@ export interface Question {
   answer?: string;
   /** Which round of the interview this was asked in, and at which stage. */
   round: number;
-  stage: 'discover' | 'spec' | 'ideas';
+  stage: 'discover' | 'spec' | 'ideas' | 'build';
 }
 
 /** One key example of required behaviour. The set of examples is the contract for "done". */
@@ -280,6 +283,8 @@ export interface Ticket {
   status: TicketStatus;
   attempts: number;
   acceptanceWritten?: boolean;
+  /** What an independent agent found when this ticket got stuck. Made once per ticket. */
+  diagnosis?: Diagnosis;
   /** Why this ticket's acceptance tests have to be written again, for the QA engineer who will do it. */
   testProblem?: string;
   /** The commit that holds this ticket's acceptance tests and nothing of its implementation: where an eval of it starts. */
@@ -320,6 +325,27 @@ export interface Gate {
   escalation?: Escalation;
   /** The same message rewritten in simpler words, when the owner asked for that. */
   simple?: { explanation: string; terms: { term: string; meaning: string }[] };
+}
+
+export const STUCK_CAUSES = ['product', 'test', 'specification', 'environment', 'plan', 'unknown'] as const;
+export type StuckCause = (typeof STUCK_CAUSES)[number];
+export interface Diagnosis {
+  cause: StuckCause;
+  /** For the owner, in plain words. */
+  explanation: string;
+  /** For developers: what was observed. */
+  evidence: string;
+  suggestion: string;
+  at: string;
+}
+
+/** Something the team learned the hard way on this project. Given to every later developer and QA engineer. */
+export interface Lesson {
+  id: string;
+  text: string;
+  /** Where it came from, in a few words. */
+  source: string;
+  at: string;
 }
 
 export const ADVICE_ACTIONS = ['approve', 'decline', 'retry', 'rewrite_tests', 'spec_change', 'none'] as const;
@@ -417,6 +443,11 @@ export interface Project {
   /** Set when the specification is approved. Later changes need the product owner. */
   spec?: { version: number; hash: string };
   pendingAmendment?: { ticketId: string; proposal: string };
+  lessons?: Lesson[];
+  /** Questions asked before building, so the build does not stop for them later. */
+  preflight?: { asked: number; recorded?: boolean };
+  /** Whether the project's checks can run where the developers work. */
+  environment?: { checkedAt: string; summary: string; problems: { command: string; reason: string; kind: string }[] };
   /** The owner's conversation with their advisor about this project. */
   advisor?: AdvisorMessage[];
   /** The pull request this project was published as, and what happened to it since. */

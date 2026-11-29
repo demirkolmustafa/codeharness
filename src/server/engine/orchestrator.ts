@@ -1,3 +1,4 @@
+import { addGlobalLesson, loadGlobalLessons } from '../core/lessons.ts';
 import { sentences } from '../../shared/readable.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -5,7 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
 import type { Attempt, Autonomy, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
-import { AUDIENCES, DISCIPLINES } from '../../shared/types.ts';
+import { AUDIENCES, DISCIPLINES, STUCK_CAUSES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
@@ -334,6 +335,29 @@ export function requestTestRewrite(ticket: Ticket, problem: string): void {
   ticket.testProblem = problem.trim().slice(0, 6000);
 }
 
+/** Record something the team learned on this project. The same lesson is kept once. */
+export function addLesson(project: Project, text: string, source: string): void {
+  const clean = text.replace(/\s+/g, ' ').trim().slice(0, 400);
+  if (clean.length < 12) return;
+  const same = (a: string) => a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const lessons = (project.lessons ??= []);
+  if (lessons.some((l) => same(l.text) === same(clean))) return;
+  lessons.push({ id: `L${lessons.length + 1}-${Date.now().toString(36)}`, text: clean, source, at: new Date().toISOString() });
+  project.lessons = lessons.slice(-30);
+}
+
+/** The owner removes a lesson, or chooses to carry it into every project. */
+export function editLesson(id: string, lessonId: string, action: 'remove' | 'promote'): Project {
+  notWhileAdvising(id);
+  const project = mustLoad(id);
+  const lesson = project.lessons?.find((l) => l.id === lessonId);
+  if (!lesson) throw new Error('That lesson is no longer there.');
+  if (action === 'promote') addGlobalLesson(lesson.text, project.name);
+  else project.lessons = project.lessons!.filter((l) => l.id !== lessonId);
+  persist(project);
+  return project;
+}
+
 const explaining = new Set<string>();
 
 // While the advisor is reading a project that the team is not working on, the
@@ -466,7 +490,7 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
   if (project.status !== 'awaiting_answers') throw new Error('This project is not waiting for answers.');
   for (const q of project.questions) if (q.answer === undefined) q.answer = (answers[q.id] ?? '').trim() || '(no answer given; decide sensibly and state the assumption)';
   // The product owner may end the interview; the agent then states what it assumed instead of asking.
-  if (finish) {
+  if (finish && project.stage !== 'build') {
     const stage: Stage = project.stage === 'spec' ? 'spec' : project.stage === 'ideas' ? 'ideas' : 'discover';
     project.clarify[DONE[stage]] = true;
     project.clarify[STOPPED[stage]] = true;
@@ -702,6 +726,9 @@ const ESCALATION_EFFECT: Record<Escalation['kind'], string> = {
 
 const OPEN_FILE = '.harness/tmp/open.json';
 type Stage = 'discover' | 'spec' | 'ideas';
+
+const DiagnosisSchema = z.object({ cause: z.enum(STUCK_CAUSES), explanation: z.string().min(1).max(2000), evidence: z.string().max(4000).default(''), suggestion: z.string().max(3000).default(''), lesson: z.string().max(400).default('') });
+const EnvCheckSchema = z.object({ summary: z.string().max(600).default(''), problems: z.array(z.object({ command: z.string().max(300), reason: z.string().max(600), kind: z.string().max(40).default('other') })).max(10).default([]) });
 const DONE = { discover: 'discoverDone', spec: 'specDone', ideas: 'ideasDone' } as const;
 const STOPPED = { discover: 'discoverStopped', spec: 'specStopped', ideas: 'ideasStopped' } as const;
 const stopped = (project: Project, stage: Stage) => Boolean(project.clarify[STOPPED[stage]]);
@@ -805,11 +832,22 @@ async function askNextRound(project: Project, stage: Stage, task: 'questions' | 
   return true;
 }
 
-const ticketVars = (t: Ticket, examples: Example[], answers: Project['ownerAnswers'] = []) => ({
+/** Lessons and facts about the working environment that every developer and QA engineer on the project should start from. */
+const teamKnowledge = (p?: Project): string => {
+  if (!p) return '';
+  const lessons = [...loadGlobalLessons().map((l) => l.text), ...(p.lessons ?? []).map((l) => l.text)];
+  const env = p.environment?.problems ?? [];
+  return [
+    lessons.length ? `\n\n**Lessons this team has already learned. Apply them:**\n${[...new Set(lessons)].map((l) => `- ${l}`).join('\n')}` : '',
+    env.length ? `\n\n**Known about the place you work in:** these checks cannot run there, so do not try to and do not treat it as a problem with the product. The harness runs them itself afterwards and sends you the output if anything fails.\n${env.map((e) => `- \`${e.command}\`: ${e.reason}`).join('\n')}` : '',
+  ].join('');
+};
+
+const ticketVars = (t: Ticket, examples: Example[], answers: Project['ownerAnswers'] = [], project?: Project) => ({
   ticketId: t.id,
   ticketTitle: t.title,
   testProblem: t.testProblem ? `## These tests were written before and have to be corrected\n\nA test for this ticket already exists and was found to be wrong or unreliable. What was reported:\n\n${t.testProblem}\n\nRead the existing test files for these examples and the report above. Check the report yourself; do not take it on trust. Then correct the existing files so that each test fails only when the product really does not do what its example says, and passes reliably when it does. Do not weaken a test to make it pass: the example decides what is right. If the report is mistaken and the test is correct, leave the test as it is and say so in your final message.` : '',
-  ticketDescription: t.description + (answers.length ? `\n\n**What the product owner has already told the team during the build. These answers are binding; do not ask for them again:**\n${answers.map((a) => `- (asked on ${a.ticketId}: ${a.asked.replace(/\s+/g, ' ').slice(0, 300)})\n  Answer: ${a.answer.replace(/\n/g, '\n  ')}`).join('\n')}` : ''),
+  ticketDescription: t.description + teamKnowledge(project) + (answers.length ? `\n\n**What the product owner has already told the team during the build. These answers are binding; do not ask for them again:**\n${answers.map((a) => `- (asked on ${a.ticketId}: ${a.asked.replace(/\s+/g, ' ').slice(0, 300)})\n  Answer: ${a.answer.replace(/\n/g, '\n  ')}`).join('\n')}` : ''),
   ticketAcceptance: t.acceptance.map((a) => `- ${a}`).join('\n') || '- (see the examples)',
   ticketExamples: examplesText(examples.filter((e) => t.examples.includes(e.id))) || '- (this ticket has no examples of its own)',
   ticketPaths: t.allowedPaths.map((p) => `- \`${p}\``).join('\n'),
@@ -997,6 +1035,7 @@ async function buildStage(project: Project): Promise<void> {
   const ws = project.workspace;
   if (presentQueuedGate(project)) return;
   if (project.pendingAmendment) await amendSpec(project);
+  if (project.tickets.some((t) => t.status !== 'done') && (await prepareBuild(project))) return;
   const wave = pickWave(project.tickets, getSettings().parallelAgents);
   if (wave.length > 0) return runWave(project, wave);
 
@@ -1172,6 +1211,76 @@ function stuckReport(ticket: Ticket): string {
   ].filter(Boolean).join('\n');
 }
 
+/** Have an independent agent find out what kind of problem is stopping a ticket. Returns nothing if it could not be asked. */
+async function diagnose(project: Project, ticket: Ticket, dir: string, vars: Record<string, string>, problem: string): Promise<z.infer<typeof DiagnosisSchema> | undefined> {
+  const failing = (ticket.checks ?? []).filter((c) => !c.ok);
+  const history = [
+    stuckReport(ticket),
+    failing.length ? `End of the failing check's output (\`${failing[0]!.command}\`):\n\`\`\`\n${failing[0]!.output.slice(-3500)}\n\`\`\`` : '',
+    problem ? `What the developer was last told:\n${problem.slice(0, 1500)}` : '',
+  ].filter(Boolean).join('\n\n');
+  try {
+    return await runAgentForJson(project, { role: 'advisor', task: 'diagnose', ticket, cwd: dir, outputFile: `.harness/tmp/diagnosis-${ticket.id}.json`, vars: { ...vars, history } }, DiagnosisSchema);
+  } catch {
+    return undefined; // the diagnosis is a help, never a new way to fail
+  }
+}
+
+/**
+ * Before the first ticket: ask the owner, once, for everything only they can
+ * supply, and find out whether the project's checks can run where developers
+ * work. Returns true when the build has to wait for answers.
+ */
+async function prepareBuild(project: Project): Promise<boolean> {
+  if (!project.preflight) {
+    const tickets = project.tickets.map((t) => `- **${t.id} ${t.title}** (${t.discipline}): ${t.description.replace(/\s+/g, ' ').slice(0, 700)}`).join('\n');
+    const known = (project.ownerAnswers ?? []).map((a) => `- ${a.answer.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n') || '(nothing yet)';
+    let asked = 0;
+    try {
+      const out = await runAgentForJson(project, { role: dominantDiscipline(project), task: 'preflight', outputFile: '.harness/tmp/preflight.json', vars: { tickets, known } }, QuestionsSchema);
+      let n = project.questions.length;
+      project.questions.push(...out.questions.slice(0, 8).map((q) => ({ ...q, id: `q${++n}`, round: 1, stage: 'build' as const })));
+      asked = Math.min(8, out.questions.length);
+    } catch {
+      // Not being able to ask up front only means questions may come up during the build, as before.
+    }
+    project.preflight = { asked };
+    if (asked > 0) {
+      project.status = 'awaiting_answers';
+      persist(project);
+      return true;
+    }
+  }
+  if (!project.preflight.recorded) {
+    // What the owner answered is binding for every developer from here on.
+    for (const q of project.questions.filter((x) => x.stage === 'build' && x.answer !== undefined)) (project.ownerAnswers ??= []).push({ ticketId: 'the start of the build', asked: q.question, answer: q.answer! });
+    project.preflight.recorded = true;
+    persist(project);
+  }
+  if (!project.environment) {
+    try {
+      const out = await runAgentForJson(project, { role: dominantDiscipline(project), task: 'env_check', outputFile: '.harness/tmp/environment.json', vars: {} }, EnvCheckSchema);
+      project.environment = { checkedAt: new Date().toISOString(), summary: out.summary, problems: out.problems };
+    } catch {
+      project.environment = { checkedAt: new Date().toISOString(), summary: 'The check of the working environment could not be completed.', problems: [] };
+    }
+    persist(project);
+  }
+  return false;
+}
+
+/** The approval a request from a developer (or from the diagnosis of a stuck ticket) is shown as. `who` names the one asking. */
+function escalationGate(project: Project, ticket: Ticket, escalation: Escalation, who = `the ${ticket.discipline} developer`): Gate {
+  return { stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: ${who} ${ESCALATION_TITLE[escalation.kind]}`, summary: escalation.kind === 'question'
+          ? gateText(['What the developer needs from you', sentences(escalation.reason)], ['More from the developer', sentences(escalation.proposal)], ['What your answer does', ['It is passed to the developer word for word, and work on this ticket continues.', 'It is kept for every later ticket, so you are not asked twice.']])
+          : gateText(
+              ['What the developer is asking', sentences(escalation.proposal || 'The developer gave no proposal.')],
+              ['Why', sentences(escalation.reason)],
+              ['If you approve', [ESCALATION_EFFECT[escalation.kind], escalation.paths?.length ? `It also lets the developer change: ${escalation.paths.map((p) => `\`${p}\``).join(', ')}` : '', 'You can add a note for the developer.']],
+              ['If you decline', ['You say how the team should proceed instead, and the developer continues within the existing limits.']],
+            ), artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation };
+}
+
 /**
  * Build one ticket in its own working copy `dir`, on its own branch. Returns
  * when the ticket has passed its checks and review, or the developer has a
@@ -1179,7 +1288,7 @@ function stuckReport(ticket: Ticket): string {
  */
 async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSha: string): Promise<TicketOutcome> {
   const max = getSettings().maxFixAttempts;
-  const vars = ticketVars(ticket, project.examples, project.ownerAnswers);
+  const vars = ticketVars(ticket, project.examples, project.ownerAnswers, project);
 
   // Acceptance tests come first and from a different agent than the developer,
   // so "done" is defined by someone who does not have to make it pass.
@@ -1225,14 +1334,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         // Never offer the contract itself for approval this way: the specification and the QA engineer's tests change only through a specification change.
         escalation.paths = (escalation.paths ?? []).filter((p) => !SPEC_FILES.some((f) => p === f || p.startsWith(f) || f.startsWith(p)) && !(project.protectedTests ?? []).some((f) => p === f || f.startsWith(p)));
         await commitAll(dir, `${ticket.id}: work in progress`);
-        return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: { stage: project.stage, ticketId: ticket.id, title: `Ticket ${ticket.id}: the ${ticket.discipline} developer ${ESCALATION_TITLE[escalation.kind]}`, summary: escalation.kind === 'question'
-          ? gateText(['What the developer needs from you', sentences(escalation.reason)], ['More from the developer', sentences(escalation.proposal)], ['What your answer does', ['It is passed to the developer word for word, and work on this ticket continues.', 'It is kept for every later ticket, so you are not asked twice.']])
-          : gateText(
-              ['What the developer is asking', sentences(escalation.proposal || 'The developer gave no proposal.')],
-              ['Why', sentences(escalation.reason)],
-              ['If you approve', [ESCALATION_EFFECT[escalation.kind], escalation.paths?.length ? `It also lets the developer change: ${escalation.paths.map((p) => `\`${p}\``).join(', ')}` : '', 'You can add a note for the developer.']],
-              ['If you decline', ['You say how the team should proceed instead, and the developer continues within the existing limits.']],
-            ), artifacts: [], reasons: ['Only the product owner may decide this, at every autonomy level.'], escalation } };
+        return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: escalationGate(project, ticket, escalation) };
       }
       await commitAll(dir, `${ticket.id}: ${ticket.title}`);
       if (run.reverted?.length) outOfBounds = `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.`;
@@ -1281,11 +1383,30 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
   }
 
   if (!accepted) {
+    // Before the owner is disturbed, an independent agent works out what kind of problem this is. Once per ticket.
+    const found = ticket.diagnosis ? undefined : await diagnose(project, ticket, dir, vars, problem ?? '');
+    if (found) {
+      ticket.diagnosis = { cause: found.cause, explanation: found.explanation, evidence: found.evidence, suggestion: found.suggestion, at: new Date().toISOString() };
+      addLesson(project, found.lesson, `what stopped ticket ${ticket.id}`);
+      ticket.lastFailure = undefined;
+      persist(project);
+      const who = 'an independent check of this stuck ticket';
+      // A wrong test or a wrong example is not the developer's to fix: it goes to the owner as one clear question.
+      if (found.cause === 'test' && ticket.examples.length > 0) return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: escalationGate(project, ticket, { kind: 'test_wrong', reason: found.explanation, proposal: found.suggestion }, who) };
+      if (found.cause === 'specification') return { reasons: [], sha: await shaOf(dir, 'HEAD'), escalation: escalationGate(project, ticket, { kind: 'spec_change', reason: found.explanation, proposal: found.suggestion }, who) };
+      // Anything the developer can act on gets one more go, with the diagnosis in hand.
+      if (found.cause !== 'unknown') {
+        ticket.feedback = `Your attempts at this ticket got stuck, so an independent agent examined why.\n\nKind of cause: ${found.cause}.\nWhat it found: ${found.explanation}\nEvidence: ${found.evidence}\n\nWhat to do now: ${found.suggestion}`;
+        if (ticket.attemptLog?.length) ticket.attemptLog.at(-1)!.tree = '';
+        return buildTicket(project, ticket, dir, baseSha);
+      }
+    }
+    const diagnosed = ticket.diagnosis ? `\n\nAn independent check of the stuck ticket found (kind of cause: ${ticket.diagnosis.cause}):\n${ticket.diagnosis.explanation}\nSuggested next step: ${ticket.diagnosis.suggestion}` : '';
     ticket.status = 'blocked';
     throw new Error(
       stalled
-        ? `Ticket ${ticket.id} is stuck: the last repair attempt failed in exactly the same way as the one before it, or changed nothing, so automatic attempts were stopped early.\n\n${stuckReport(ticket)}\n\nThe problem:\n\n${(problem ?? '').slice(0, 1200)}`
-        : `Ticket ${ticket.id} was not accepted after ${max} attempts.\n\n${stuckReport(ticket)}\n\nLast problem:\n\n${(problem ?? '').slice(0, 1200)}`,
+        ? `Ticket ${ticket.id} is stuck: the last repair attempt failed in exactly the same way as the one before it, or changed nothing, so automatic attempts were stopped early.\n\n${stuckReport(ticket)}\n\nThe problem:\n\n${(problem ?? '').slice(0, 1200)}${diagnosed}`
+        : `Ticket ${ticket.id} was not accepted after ${max} attempts.\n\n${stuckReport(ticket)}\n\nLast problem:\n\n${(problem ?? '').slice(0, 1200)}${diagnosed}`,
     );
   }
 

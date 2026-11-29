@@ -1,3 +1,4 @@
+import { LessonsCard } from './Lessons.tsx';
 import { AdvisorPanel } from './AdvisorPanel.tsx';
 import { PublishPanel } from './PublishPanel.tsx';
 import { readable } from '../shared/readable.ts';
@@ -91,8 +92,16 @@ export function ProjectView({ id }: { id: string }) {
           </button>
         ))}
       </div>
+      {project.environment && project.environment.problems.length > 0 && project.status !== 'done' && (
+        <details className="banner warn env-note">
+          <summary><strong>Some checks cannot run where the developers work.</strong> This is expected and handled: the harness runs every check itself afterwards.</summary>
+          <ul>{project.environment.problems.map((e) => <li key={e.command}><code>{e.command}</code>: {e.reason}</li>)}</ul>
+          <p className="small">Developers have been told, so they do not mistake this for a fault in the product. They work without seeing those results first, which can cost extra attempts.</p>
+        </details>
+      )}
       {project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
       {tab === 'progress' && <ProgressView project={project} />}
+      {tab === 'progress' && <LessonsCard project={project} onChanged={load} />}
       {tab === 'documents' && <Documents id={id} docs={docs} />}
       {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
       {tab === 'activity' && <Activity id={id} runs={project.runs} />}
@@ -420,6 +429,13 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
     <div className="ticket-detail">
       <Markdown remarkPlugins={[remarkGfm]}>{readable(ticket.description)}</Markdown>
       {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
+      {ticket.diagnosis && (
+        <div className="banner warn">
+          <strong>When this ticket got stuck, an independent agent examined why ({ticket.diagnosis.cause === 'unknown' ? 'cause not established' : `cause: the ${ticket.diagnosis.cause}`}).</strong>
+          <p>{ticket.diagnosis.explanation}</p>
+          {ticket.diagnosis.suggestion && <p className="small">Suggested next step: {ticket.diagnosis.suggestion}</p>}
+        </div>
+      )}
       {mine.length > 0 && (
         <ul>
           {mine.map((e) => {
