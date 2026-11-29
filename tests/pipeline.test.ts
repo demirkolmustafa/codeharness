@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Autonomy, Project } from '../src/shared/types.ts';
 import { gateRequired } from '../src/shared/pipeline.ts';
 import { loadProject } from '../src/server/core/store.ts';
-import { createProject, decideGate, ensureBaseline, retry, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
+import { createProject, decideGate, explainGate, ensureBaseline, retry, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
 
 const reload = (id: string) => loadProject(id) as Project;
 
@@ -176,6 +176,21 @@ describe('pipeline with simulated agents', () => {
     expect(p.status).toBe('done');
     expect(p.ownerAnswers).toEqual([{ ticketId: 'T1', asked: 'I need to know how the greeting should end.', answer: 'Which punctuation mark ends the greeting?\n!' }]);
     expect(p.runs.filter((r) => r.ticketId === 'T1' && ['implement', 'fix'].includes(r.task)).length).toBe(2); // asked once, then built
+  });
+
+  it('explains an approval in simpler words on request, without deciding anything', async () => {
+    let p = await start('every_stage');
+    p = await answer(p.id);
+    expect(p.status).toBe('awaiting_approval');
+    const before = { stage: p.stage, title: p.gate!.title, summary: p.gate!.summary };
+    p = await explainGate(p.id);
+    expect(p.gate!.simple!.explanation).toMatch(/What is being asked of you/);
+    expect({ stage: p.stage, title: p.gate!.title, summary: p.gate!.summary }).toEqual(before);
+    expect(p.status).toBe('awaiting_approval');
+    expect(reload(p.id).gate!.simple!.terms).toHaveLength(1);
+    await decideGate(p.id, 'approve', '');
+    await whenSettled(p.id);
+    expect(reload(p.id).gate?.simple).toBeUndefined(); // the next approval starts without one
   });
 
   it('hard stop: a declined request sends the developer back without changing the spec', async () => {

@@ -350,3 +350,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
 .provider-head { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .provider .field { display: block; margin: .5rem 0; } .provider .field input { width: 100%; }
 .ok-text { color: var(--ok); } .bad-text { color: var(--bad); }
+.simple { background: var(--ok-bg); border-radius: 8px; padding: .8rem 1rem; margin: .8rem 0; }
+.simple-head { display: block; margin-bottom: .2rem; }
+.simple dl { margin: .4rem 0 0; } .simple dl div { margin: .2rem 0; } .simple dt { display: inline; font-weight: 600; } .simple dt::after { content: ': '; } .simple dd { display: inline; margin: 0; }
+.explain-row { margin: .2rem 0 .8rem; } button.link:disabled { color: var(--muted); text-decoration: none; cursor: default; }

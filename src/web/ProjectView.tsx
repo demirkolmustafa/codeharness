@@ -53,7 +53,7 @@ export function ProjectView({ id }: { id: string }) {
         </div>
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
-        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.length}`} project={project} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} />}
+        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.filter((r) => r.task !== 'explain').length}`} project={project} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
         {project.status === 'failed' && (
           <div>
             <h3>The team is blocked</h3>
@@ -161,8 +161,9 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
   );
 }
 
-function GatePanel({ project, onDecide }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => void }) {
+function GatePanel({ project, onDecide, onExplain }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => void; onExplain: () => void }) {
   const gate = project.gate!;
+  const explaining = project.runs.some((r) => r.task === 'explain' && r.status === 'running');
   const sorting = gate.stage === 'ideas' && project.ideas && !project.ideas.decided;
   const [fate, setFate] = useState<Record<string, IdeaDecision>>({});
   const unsorted = sorting ? project.ideas!.items.filter((i) => !fate[i.id]).length : 0;
@@ -189,7 +190,18 @@ function GatePanel({ project, onDecide }: { project: Project; onDecide: (decisio
           <ul>{gate.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
         </div>
       )}
+      {gate.simple && (
+        <div className="simple">
+          <strong className="simple-head">In simpler words</strong>
+          <Markdown remarkPlugins={[remarkGfm]}>{gate.simple.explanation}</Markdown>
+          {gate.simple.terms.length > 0 && <dl>{gate.simple.terms.map((t) => <div key={t.term}><dt>{t.term}</dt><dd>{t.meaning}</dd></div>)}</dl>}
+          <p className="muted small">Written by an agent to help you read the message below. The message below is what you are deciding on.</p>
+        </div>
+      )}
       <Markdown remarkPlugins={[remarkGfm]}>{gate.summary}</Markdown>
+      <p className="explain-row">
+        <button type="button" className="link" disabled={explaining} onClick={onExplain}>{explaining ? 'Writing a simpler explanation…' : gate.simple ? 'Explain it again' : 'Explain this more simply'}</button>
+      </p>
       {gate.stage === 'plan' && <PlanView tickets={project.tickets} />}
       {esc && !asking && (
         <div className="ask">

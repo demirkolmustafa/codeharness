@@ -62,7 +62,8 @@ export type TaskId =
   | 'pentest'
   | 'security_fix'
   | 'docs_write'
-  | 'docs_check';
+  | 'docs_check'
+  | 'explain';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -310,6 +311,8 @@ export interface Gate {
   /** Why this stop happened regardless of the autonomy level. */
   reasons?: string[];
   escalation?: Escalation;
+  /** The same message rewritten in simpler words, when the owner asked for that. */
+  simple?: { explanation: string; terms: { term: string; meaning: string }[] };
 }
 
 export interface Run {

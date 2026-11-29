@@ -16,7 +16,7 @@ import { subscribe } from '../core/events.ts';
 import { HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
 import { agentsRunning } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
-import { createProject, decideGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
+import { createProject, decideGate, explainGate, kick, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 
 const NewProject = z.object({
   name: z.string().trim().min(1).max(80),
@@ -206,6 +206,8 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const body = z.object({ autonomy: z.enum(AUTONOMY_LEVELS) }).parse(req.body);
     return setAutonomy(req.params.id, body.autonomy);
   });
+
+  app.post<{ Params: { id: string } }>('/api/projects/:id/gate/explain', async (req) => explainGate(req.params.id));
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/answers', async (req) => {
     const body = z.object({ answers: z.record(z.string(), z.string().max(5000)), finish: z.boolean().default(false) }).parse(req.body);

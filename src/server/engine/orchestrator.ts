@@ -322,10 +322,51 @@ function assertSpecIntact(project: Project): void {
   }
 }
 
+const ExplanationSchema = z.object({
+  explanation: z.string().min(1).max(4000),
+  terms: z.array(z.object({ term: z.string().min(1).max(80), meaning: z.string().min(1).max(400) })).max(8).default([]),
+});
+const explaining = new Set<string>();
+
+/**
+ * The owner did not understand what they are being asked: have an agent say it
+ * again in simpler words. Nothing about the decision changes; the simpler text
+ * is shown next to the original.
+ */
+export async function explainGate(id: string): Promise<Project> {
+  const project = mustLoad(id);
+  const gate = project.gate;
+  if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
+  if (live.has(id)) throw new Error('The team is still working on other tickets. Try again in a moment.');
+  if (explaining.has(id)) throw new Error('An explanation is already being written.');
+  explaining.add(id);
+  try {
+    const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
+    const esc = gate.escalation;
+    const text = [
+      gate.summary,
+      gate.reasons?.length ? `Why the team stopped here: ${gate.reasons.join(' ')}` : '',
+      esc?.questions?.length ? `The answer boxes they see:\n${esc.questions.map((q) => `- ${q.question}${q.why ? ` (why it matters: ${q.why})` : ''}`).join('\n')}` : '',
+    ].filter(Boolean).join('\n\n');
+    const context = [
+      gate.artifacts.length ? `Files they were shown with it: ${gate.artifacts.map((a) => `\`${a}\``).join(', ')}` : '',
+      ticket ? `It is about ticket ${ticket.id}, "${ticket.title}", whose technical description is:\n\n${ticket.description}` : '',
+    ].filter(Boolean).join('\n\n');
+    const out = await runAgentForJson(project, { role: 'analyst', task: 'explain', outputFile: '.harness/tmp/explanation.json', vars: { gateTitle: gate.title, gateText: text, gateContext: context } }, ExplanationSchema);
+    if (project.gate !== gate) throw new Error('The question changed while the explanation was being written.');
+    gate.simple = out;
+    persist(project);
+    return project;
+  } finally {
+    explaining.delete(id);
+  }
+}
+
 export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>): Promise<Project> {
   const project = mustLoad(id);
   const gate = project.gate;
   if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
+  if (explaining.has(id)) throw new Error('An explanation is still being written. Wait for it, then decide.');
   const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
   project.gate = undefined;
   if (gate.stage === 'ideas' && project.ideas && !project.ideas.decided) {

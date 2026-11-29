@@ -266,6 +266,9 @@ export const mockAdapter: AgentAdapter = {
         ] }));
         break;
       }
+      case 'explain':
+        write(cwd, out, json({ explanation: '**What is being asked of you:** to look at this step and say whether the team may go on.\n\n**If you agree,** the team continues. **If you do not,** you say what should change and the team redoes the step.', terms: [{ term: 'ticket', meaning: 'One small piece of the work.' }] }));
+        break;
       case 'docs_check': {
         const guide = exists('docs/user-guide.md') ? fs.readFileSync(path.join(cwd, 'docs/user-guide.md'), 'utf8') : '';
         const wrong = guide.includes('`greet Ada`');
