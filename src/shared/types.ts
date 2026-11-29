@@ -79,6 +79,7 @@ export type TaskId =
   | 'severity_check'
   | 'threat_model'
   | 'premortem'
+  | 'acceptance_repair'
   | 'review_standards'
   | 'research'
   | 'interface_design';
@@ -589,6 +590,10 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  /** Acceptance tests the QA engineer brought back in line with their examples after a late repair changed the product. Shown to the owner. */
+  testRepairs?: { at: string; summary: string; changed: { test: string; example?: string; why: string }[] }[];
+  /** What the owner said when asking for another try while no ticket was stuck. Given to whoever repairs the checks. */
+  repairNote?: string;
   /** Facts looked up before the design was fixed, with where each came from. */
   research?: { checked: boolean; findings: { question: string; answer: string; source?: string }[]; at: string };
   /** The core module, designed several ways before the architect chose. `chosen` counts from 1; 0 means a combination. */

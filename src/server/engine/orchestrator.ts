@@ -528,6 +528,8 @@ export function retry(id: string, note = '', rewriteTests = false): Project {
     if (t.status === 'blocked' && t.attemptLog?.length) t.attemptLog.at(-1)!.tree = ''; // the owner asked again, so an unchanged attempt is not held against the next one // the owner asked for another go: a fresh set of attempts
     if (t.status === 'blocked' || t.status === 'in_progress') t.status = 'todo';
   }
+  // With no ticket stuck, what the owner wrote is for whoever repairs the checks of the stage that stopped.
+  if (note.trim() && !project.tickets.some((t) => t.feedback?.includes(note.trim()))) project.repairNote = note.trim();
   project.status = 'idle';
   project.error = undefined;
   persist(project);
@@ -791,6 +793,7 @@ const DESIGN_DIRECTIONS = [
   { name: 'Most flexible', brief: 'Make it flexible: support many different uses and later extension, even at the price of a larger interface.' },
   { name: 'Easiest for the common case', brief: 'Make the most common use trivial: the caller who wants the ordinary thing writes one obvious line, and everything else is secondary.' },
 ] as const;
+const TestRepairSchema = z.object({ summary: z.string().max(1200).default(''), changed: z.array(z.object({ test: z.string().min(1).max(300), example: z.string().max(12).optional(), why: z.string().max(600).default('') })).max(40).default([]), productAtFault: z.array(z.object({ test: z.string().min(1).max(300), example: z.string().max(12).optional(), why: z.string().max(600).default('') })).max(40).default([]) });
 const PremortemSchema = z.object({ risks: z.array(z.object({ title: z.string().min(1).max(200), why: z.string().max(500).default(''), likelihood: z.enum(['likely', 'possible']).catch('possible'), harm: z.string().max(500).default(''), fix: z.string().max(500).default(''), where: z.string().max(20).optional() })).max(6).default([]) });
 const CompareSchema = z.object({ choice: z.enum(['A', 'B']).catch('A'), why: z.string().max(1200).default(''), forOwner: z.string().max(400).default('') });
 const SeveritySchema = z.object({ ratings: z.array(z.object({ n: z.number().int().min(1).max(50), severity: z.enum(['critical', 'high', 'medium', 'low']), why: z.string().max(500).default('') })).max(20).default([]) });
@@ -1999,6 +2002,45 @@ function chooseRefactors(project: Project, ids: string[]): void {
 }
 
 /**
+ * Get the project's own checks passing again after a late repair, without the
+ * owner. A repair made during testing or the security stage can leave an
+ * acceptance test behind: the product rightly changed (a label, a message) and
+ * a test still looks for the old one. Developers may not touch those tests, so
+ * on their own they can never get out of it. So the QA engineer looks first
+ * and sorts each failing test: out of date (it is brought back in line with its
+ * approved example, which stands) or right (the product is at fault, and a
+ * developer repairs it). Whatever the QA engineer changed is recorded and shown.
+ */
+async function mend(project: Project, cause: string): Promise<void> {
+  const ws = project.workspace;
+  const max = Math.max(1, getSettings().maxFixAttempts);
+  let said = '';
+  for (let round = 0; ; round++) {
+    let v = await verify(project, 'HEAD');
+    if (v.ok) {
+      rememberVerified(project, v.tree);
+      project.repairNote = undefined;
+      return;
+    }
+    if (round >= max) throw new Error(`${cause}, and ${plural(max, 'round')} of repair did not get them passing again.${said ? `\n\nThe QA engineer looked at the failing acceptance tests and found: ${said}` : ''}\n\n${describeFailures(v.results).slice(0, 1500)}`);
+    const note = project.repairNote ? `\n\nThe product owner says:\n\n${project.repairNote}` : '';
+    let atFault = '';
+    if (v.results.some((c) => !c.ok && c.name === 'acceptance')) {
+      const out = await runAgentForJson(project, { role: 'tester', task: 'acceptance_repair', outputFile: '.harness/tmp/test-repair.json', vars: { failures: `${describeFailures(v.results.filter((c) => !c.ok && c.name === 'acceptance')).slice(0, 6000)}${note}` } }, TestRepairSchema);
+      const committed = await commitAll(ws, 'test: acceptance tests brought back in line with their approved examples');
+      if (committed && out.changed.length > 0) (project.testRepairs ??= []).push({ at: new Date().toISOString(), summary: out.summary, changed: out.changed });
+      said = out.summary;
+      atFault = out.productAtFault.length ? `\n\nThe QA engineer checked the failing acceptance tests against their approved examples and found the product at fault in these:\n${out.productAtFault.map((f) => `- ${f.test}: ${f.why}`).join('\n')}` : '';
+      persist(project);
+      v = await verify(project, 'HEAD');
+      if (v.ok) continue; // the top of the loop records it and returns
+    }
+    await runAgent(project, { role: dominantDiscipline(project), task: 'verify_fix', label: 'get the checks passing', vars: { problem: `${cause}. Get them passing again by repairing the product; the acceptance tests are the QA engineer's and stay as they are.\n\n${describeFailures(v.results).slice(0, 6000)}${atFault}${note}` } });
+    await commitAll(ws, 'fix: get the checks passing again');
+  }
+}
+
+/**
  * What is prepared for the architect before it designs: facts looked up from
  * current sources, and the product's core module designed several different
  * ways by designers who do not see each other's work. Both are help, never a
@@ -2158,11 +2200,9 @@ async function verifyStage(project: Project): Promise<void> {
       await runAgent(project, { role: area, task: 'verify_fix', vars: { problem } });
       await commitAll(ws, `fix: ${area} problems found in testing`);
     }
-    if (Object.keys(problems).length > 0) {
-      const v = await verify(project, 'HEAD');
-      if (!v.ok) throw new Error(`A fix for problems found in testing broke the project's checks:\n\n${describeFailures(v.results).slice(0, 1500)}`);
-      rememberVerified(project, v.tree);
-    }
+    // Whatever state the stage is entered in, testers only ever look at a product whose own checks pass.
+    if (Object.keys(problems).length > 0) await mend(project, 'A fix for problems found in testing left the project\'s checks failing');
+    else if (attempt === 0 && !(project.progress?.verifiedTrees ?? []).includes(await treeOf(ws, 'HEAD'))) await mend(project, 'The project\'s checks were failing when testing started');
     // Each tester's report is saved as it arrives. If the stage is interrupted, testers that
     // already reported on this exact content are not run again.
     const tree = await treeOf(ws, 'HEAD');
@@ -2217,6 +2257,7 @@ async function verifyStage(project: Project): Promise<void> {
   const gate = { title: `Test report: ${v.verdict.toUpperCase()}`, summary: gateText(
     ['What happened', [`${plural(v.coverage.filter((c) => c.applicable).length, 'tester')} used the finished product the way different people would.`, `They reported ${plural(v.findings.length, 'finding')}. ${serious === 0 ? 'None is serious.' : `${serious} ${serious === 1 ? 'is' : 'are'} serious.`}`]],
     ['The serious findings', v.findings.filter(SERIOUS).slice(0, 6).map((f) => `**${f.title}** (found by: ${f.source})`)],
+    ['Tests the QA engineer updated', (project.testRepairs ?? []).flatMap((r) => r.changed).length ? ['Repairs during testing changed wording or behaviour that some acceptance tests still expected in its old form. The QA engineer brought those tests back in line with their approved examples, which did not change:', ...(project.testRepairs ?? []).flatMap((r) => r.changed).slice(0, 6).map((c) => `**${c.test}.** ${c.why}`)] : []],
     ['What to do', serious ? ['Choose "Request changes" and say which findings must be fixed.', 'Or approve, to accept the product as it is.'] : ['Look through the table below, then approve to go on to the security check.']],
   ), artifacts: ['docs/test-report.md'] };
   if (serious > 0) {
@@ -2266,9 +2307,7 @@ async function securityStage(project: Project): Promise<void> {
   if (project.feedback.security) {
     await runAgent(project, { role: dominantDiscipline(project), task: 'security_fix', vars: { problem: `The product owner asked for these to be fixed:\n\n${project.feedback.security}` } });
     await commitAll(ws, 'fix: address security findings');
-    const v = await verify(project, 'HEAD');
-    if (!v.ok) throw new Error(`The security fix broke the project's checks:\n\n${describeFailures(v.results).slice(0, 1500)}`);
-    rememberVerified(project, v.tree);
+    await mend(project, 'The security fix left the project\'s checks failing');
     delete project.feedback.security; // the fix is committed; an interrupted stage must not apply it twice
     persist(project);
   }

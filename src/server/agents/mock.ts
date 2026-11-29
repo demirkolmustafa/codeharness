@@ -107,7 +107,8 @@ export const mockAdapter: AgentAdapter = {
         if (ctx.ticket?.id === 'T2') {
           write(cwd, 'acceptance/cli.acceptance.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { main } from '../src/cli.js';\n\ntest('E3 greeting from the command line', () => {\n  assert.equal(main(['Ada']), 'Hello, Ada!');\n});\n");
         } else {
-          write(cwd, 'acceptance/greet.acceptance.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('E1 greeting a named person', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n\ntest('E2 rejecting an empty name', () => {\n  assert.throws(() => greet('   '));\n});\n");
+          // Scenario: a test that also pins the exact wording of the error, which its example does not ask for.
+          write(cwd, 'acceptance/greet.acceptance.test.js', `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('E1 greeting a named person', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n\ntest('E2 rejecting an empty name', () => {\n  assert.throws(() => greet('   ')${has('staletest') ? ', /^Error: name is required$/' : ''});\n});\n`);
         }
         break;
       case 'ux_design':
@@ -264,8 +265,27 @@ export const mockAdapter: AgentAdapter = {
       case 'pr_fix':
         write(cwd, 'src/pr-fix.js', `export const FIXED = ${Date.now()};\n`);
         break;
-      case 'verify_fix':
+      case 'verify_fix': {
         write(cwd, 'src/usability-fix.js', 'export const HINT = "Example: greet Ada";\n');
+        const greetJs = (message: string, greeting = 'Hello, ${name.trim()}!') => `export function greet(name) {\n  if (typeof name !== 'string' || name.trim() === '') {\n    throw new Error('${message}');\n  }\n  return \`${greeting}\`;\n}\n`;
+        // Scenario: the repair rightly improves a message that an acceptance test had pinned word for word.
+        if (has('staletest')) write(cwd, 'src/greet.js', greetJs('name is required. Example: greet Ada'));
+        // Scenario: the repair breaks what an approved example says; put right when the developer is told.
+        if (has('brokenfix')) {
+          write(cwd, 'src/greet.js', happened('brokenfix') ? greetJs('name is required') : greetJs('name is required', 'Hi ${name}'));
+          mark('brokenfix');
+        }
+        // Scenario: a repair that is never put right.
+        if (has('hopelessfix')) write(cwd, 'src/greet.js', greetJs('name is required', 'Hi ${name}'));
+        break;
+      }
+      case 'acceptance_repair':
+        if (has('staletest')) {
+          write(cwd, 'acceptance/greet.acceptance.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('E1 greeting a named person', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n\ntest('E2 rejecting an empty name', () => {\n  assert.throws(() => greet('   '));\n});\n");
+          write(cwd, out, json({ summary: 'One test expected the old wording of an error message. The product still refuses an empty name, as the example says.', changed: [{ test: 'E2 rejecting an empty name', example: 'E2', why: 'It looked for the exact old message; the example only says an error is raised, which is still checked.' }], productAtFault: [] }));
+        } else {
+          write(cwd, out, json({ summary: 'The greeting no longer matches the approved example.', changed: [], productAtFault: [{ test: 'E1 greeting a named person', example: 'E1', why: 'The product returns "Hi Ada" where the example says "Hello, Ada!".' }] }));
+        }
         break;
       case 'pentest': {
         if (has('crash-pentest') && !happened('pentest')) {

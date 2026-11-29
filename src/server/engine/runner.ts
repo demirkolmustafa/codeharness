@@ -52,6 +52,7 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'spec_amend':
       return { allow: ['docs/spec.md', 'docs/examples.json', 'docs/glossary.md'] };
     case 'acceptance':
+    case 'acceptance_repair':
       return { allow: [ACCEPTANCE_DIR] };
     case 'security':
       return { allow: ['docs/security-report.md'] };
