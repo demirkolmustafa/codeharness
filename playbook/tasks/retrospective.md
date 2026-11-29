@@ -13,9 +13,10 @@ Base every point on the record above or on something you looked at. Do not flatt
 Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json
-{"summary":"...","wentWell":["..."],"stuck":[{"what":"...","why":"...","cost":"..."}],"unblockedBy":["..."],"nextTime":["..."],"lessons":["..."]}
+{"outcomes":[{"statement":"...","met":"yes","evidence":"..."}],"summary":"...","wentWell":["..."],"stuck":[{"what":"...","why":"...","cost":"..."}],"unblockedBy":["..."],"nextTime":["..."],"lessons":["..."]}
 ```
 
+- `outcomes`: only if the record lists what the owner said success means. One entry for each, in the same order: `met` is `yes`, `no` or `unknown`, and `evidence` says in one sentence what shows it (a passing test, a measured number) or why it cannot be told yet. Say `unknown` rather than guess: an outcome no test covers, and that nobody has measured, is unknown.
 - `summary`: two plain sentences: what was built and how the journey was.
 - `wentWell`: up to four points.
 - `stuck`: the real bottlenecks, most costly first, up to five. `what`: what got stuck, as the owner experienced it. `why`: the cause, in plain words. `cost`: what it cost, using the numbers in the record (time, attempts, waiting).

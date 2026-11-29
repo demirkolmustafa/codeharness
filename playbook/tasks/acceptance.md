@@ -15,6 +15,7 @@ Write one automated test per example in the `acceptance/` folder. Requirements:
 - Start each test's name with its example id as a separate word (for instance "E3 greeting from the command line"). The harness looks for that id in the test output to record which check exercised which example; a test without it does not count as evidence.
 - Test through the entry point a real user or caller actually uses, never through internals. For a command-line tool, run the command itself with real arguments and check what it prints and its exit status. For a web or app interface, drive the interaction the example describes. For a service, call it over its real interface. Importing an internal function is only acceptable when that function is the product's public interface.
 - Assert exactly the outcome in "Then", with the values from the example.
+- Where an example states a rule that must hold for every input, not only for the values it names, and the architecture names a property-based testing library, add a second test beside the example's own that checks the rule against many generated inputs. Name it with the same example id.
 - The product code does not exist yet, so the tests are expected to fail now. Do not write product code, stubs or mocks of the thing under test to make them pass.
 
 Use the shared support code and fixtures that already exist under `acceptance/`. Add your tests as new files; do not rewrite shared support that developers built, and extend a fixture only by adding to it.

@@ -16,3 +16,5 @@ Produce:
 ```
 
 `verdict` is `fail` if there is any `critical` or `high` finding, otherwise `pass`. Do not modify source code.
+
+If `docs/threat-model.md` exists, go through it threat by threat. For each, find the protection in the code and judge whether it really stops the threat. Report a missing or ineffective protection as a finding, naming the threat's id, with the severity the threat model gave it. Then look for what the threat model missed.

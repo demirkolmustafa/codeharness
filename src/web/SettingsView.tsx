@@ -274,6 +274,13 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>When a stuck ticket is blamed on its test or on the specification, and when a security finding is rated critical or high, the Code reviewer's model is asked as well. A disagreement about a stuck ticket goes back to the developer instead of to you; a disagreement about a finding is shown to you and never lowers it. One extra run each time.</small>
           </span>
         </label>
+        <label className={`choice ${settings.mutationTesting !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.mutationTesting !== false} onChange={(e) => edit((d) => { d.mutationTesting = e.target.checked; })} />
+          <span>
+            <strong>Check that the tests really test</strong>
+            <small>After a ticket passes, up to four small deliberate faults are put into its code, one at a time, to see whether any test notices. A fault nobody notices is handed to the developer to write a sharper test for. This runs the project's tests several more times per ticket, so it adds minutes on a project with slow tests; it uses one extra agent run only when a fault goes unnoticed.</small>
+          </span>
+        </label>
         <p className="muted small">
           Two things happen without a switch. A ticket the planner marks as hard is built twice, by the developer role's first choice and its fallback, and the better build is kept; this needs a fallback
           to be set for that role. And a ticket is reviewed by a different company's model than the one that built it, whenever the Code reviewer role or its fallback offers one.

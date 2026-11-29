@@ -26,7 +26,7 @@ Produce two files.
 **2. `{{outputFile}}`**: the key examples, as JSON, exactly in this shape:
 
 ```json
-{"examples":[{"id":"E1","story":"S1","title":"short name","given":"starting situation","when":"one action","then":"one checkable outcome"}]}
+{"examples":[{"id":"E1","story":"S1","title":"short name","given":"starting situation","when":"one action","then":"one checkable outcome"}],"outcomes":[{"statement":"what the owner said success looks like","measure":"how it is measured","examples":["E4"]}]}
 ```
 
 Rules for examples:
@@ -36,3 +36,5 @@ Rules for examples:
 - Include the risk examples that matter. These examples become the acceptance tests and the definition of done; anything not covered here will not be built.
 
 Change only `docs/spec.md`, `{{outputFile}}` and, if a new term is needed, `docs/glossary.md`.
+
+`outcomes`: the signs of success from the section "What success looks like" in `docs/brief.md`, at most five. For each, `statement` in the owner's words and `measure` saying exactly how it is measured. Wherever a test can prove one (a time limit, a count, a result), write an example for it above and list that example's id in `examples`. Where only a person can judge it ("feels simple"), leave `examples` empty rather than inventing a test.

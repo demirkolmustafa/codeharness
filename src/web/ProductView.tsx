@@ -131,6 +131,25 @@ export function ProductView({ project, onChanged }: { project: Project; onChange
         )}
         {error && <p className="bad-text">{error}</p>}
       </section>
+      {project.outcomes && project.outcomes.length > 0 && (
+        <section className="card">
+          <h3>What success looks like</h3>
+          <p className="muted small">The signs you said would show this product is doing its job. Where a test can prove one, it is tied to an example below; otherwise only you can judge it.</p>
+          <ul className="outcomes">
+            {project.outcomes.map((o) => {
+              const result = project.retrospective?.outcomes?.find((r) => r.statement === o.statement);
+              return (
+                <li key={o.id}>
+                  <strong>{o.statement}</strong>
+                  {result && <span className={`pill ${result.met === 'yes' ? 'ok' : result.met === 'no' ? 'bad' : ''}`}>{result.met === 'yes' ? 'Met' : result.met === 'no' ? 'Not met' : 'Not known yet'}</span>}
+                  {o.measure && <div className="muted small">Measured by: {o.measure}</div>}
+                  <div className="muted small">{o.examples.length > 0 ? `Proven by example ${o.examples.join(', ')}` : 'No test can prove this one: it needs your judgement.'}{result?.evidence ? ` ${result.evidence}` : ''}</div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       <section className="card">
         <h3>What it must do</h3>
         {project.examples.length === 0 ? <p className="muted">The examples of correct behaviour appear here once the specification is written.</p> : <ExampleCards project={project} />}

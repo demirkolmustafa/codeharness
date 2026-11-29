@@ -59,6 +59,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
       return { allow: ['docs/pentest-report.md'] };
     case 'readiness':
       return { allow: ['docs/readiness-report.md'] };
+    case 'threat_model':
+      return { allow: ['docs/threat-model.md'] };
     case 'ux_design':
       return { allow: ['docs/ux.md'] };
     case 'docs_write':
@@ -73,6 +75,7 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'council_voice':
     case 'compare':
     case 'severity_check':
+    case 'premortem':
     case 'arch_map':
     case 'ux_screens':
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product

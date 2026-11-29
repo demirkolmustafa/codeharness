@@ -235,6 +235,27 @@ export function ArchitectureView({ project, onChanged }: { project: Project; onC
         </aside>
       </div>
 
+      {project.threats && project.threats.threats.length > 0 && (
+        <details className="evidence">
+          <summary>How it could be attacked, and what stops it ({project.threats.threats.length})</summary>
+          {project.threats.assets.length > 0 && <p className="muted small">What must be protected: {project.threats.assets.join('; ')}.</p>}
+          <div className="decisions">
+            {project.threats.threats.map((t) => (
+              <div key={t.id} className="decision">
+                <strong>{t.id} {t.title}</strong> <span className={`pill sev-${t.severity}`}>{t.severity}</span>
+                <dl>
+                  {t.who && <div><dt>Who</dt><dd>{t.who}</dd></div>}
+                  {t.how && <div><dt>How</dt><dd>{t.how}</dd></div>}
+                  {t.harm && <div><dt>What would be lost</dt><dd>{t.harm}</dd></div>}
+                  <div><dt>What stops it</dt><dd>{t.protection}</dd></div>
+                </dl>
+              </div>
+            ))}
+          </div>
+          <p className="muted small">Written before anything was built. Each protection is built by a ticket, and the security audit checks every one at the end.</p>
+        </details>
+      )}
+
       {map.decisions.length > 0 && (
         <details className="evidence">
           <summary>All {map.decisions.length} big decision(s), with what each costs and what would be hard to change</summary>

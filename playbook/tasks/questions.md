@@ -19,6 +19,7 @@ In this round, ask **every question that can be answered now**: the ones whose a
 
 Rules:
 - Ask only for decisions and preferences. The product owner is not technical: never ask them to choose technology, and never ask for a fact you could work out yourself.
+- In the first round, one question must be about success: what two or three things, that could be seen or measured, would show this product is doing its job (for example "a post is judged in under two seconds", "I can set it up in five minutes without help"). Offer two or three concrete suggestions drawn from the idea as options. Skip it if the owner has already said.
 - At most 6 questions per round.
 - **When no decision is left open, return an empty list.** Do not invent questions to fill a round.
 

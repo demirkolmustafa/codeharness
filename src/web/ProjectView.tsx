@@ -95,6 +95,7 @@ export function ProjectView({ id }: { id: string }) {
               <div className="retro">
                 <h4>How this project went</h4>
                 <p>{project.retrospective.summary}</p>
+                {project.retrospective.outcomes && project.retrospective.outcomes.length > 0 && <><strong>Against what you said success means</strong><ul>{project.retrospective.outcomes.map((x) => <li key={x.statement}><strong>{x.met === 'yes' ? 'Met' : x.met === 'no' ? 'Not met' : 'Not known yet'}:</strong> {x.statement} <span className="muted">{x.evidence}</span></li>)}</ul></>}
                 {project.retrospective.stuck.length > 0 && <><strong>Where it got stuck</strong><ul>{project.retrospective.stuck.map((x, i) => <li key={i}>{x.what} <span className="muted">Why: {x.why}{x.cost ? ` Cost: ${x.cost}` : ''}</span></li>)}</ul></>}
                 {project.retrospective.nextTime.length > 0 && <><strong>Next time</strong><ul>{project.retrospective.nextTime.map((x) => <li key={x}>{x}</li>)}</ul></>}
                 <details className="evidence">
@@ -471,6 +472,12 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
     <div className="ticket-detail">
       <Md>{readable(ticket.description)}</Md>
       {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
+      {ticket.mutation && ticket.mutation.tested > 0 && (
+        <p className="muted small">
+          <strong>Do the tests really test?</strong> {ticket.mutation.tested} small deliberate fault(s) were put into this ticket's code.{' '}
+          {ticket.mutation.unnoticed.length === 0 ? `The tests caught every one${ticket.mutation.strengthened ? `, after being sharpened for ${ticket.mutation.strengthened}` : ''}.` : <>The tests did not notice {ticket.mutation.unnoticed.length}: {ticket.mutation.unnoticed.map((m) => <code key={`${m.file}:${m.line}`}>{m.file}:{m.line} ({m.change})</code>)}</>}
+        </p>
+      )}
       {ticket.rival && (
         <p className="muted small">
           <strong>Built twice, by {ticket.rival.a} and {ticket.rival.b}.</strong> Kept: the {ticket.rival.chosen.endsWith('A') ? 'first' : 'second'} build. {ticket.rival.why}

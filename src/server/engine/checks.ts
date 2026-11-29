@@ -14,6 +14,8 @@ const ChecksSchema = z.object({
   acceptance: z.string().min(1),
   lint: z.string().min(1).optional(),
   typecheck: z.string().min(1).optional(),
+  /** Optional: fails when the code breaks one of the architecture's own rules about which part may use which. */
+  architecture: z.string().min(1).optional(),
   /** Optional: starts the product, saves pictures of its screens to .harness/tmp/screens/, and stops. */
   screenshots: z.string().min(1).optional(),
 });
@@ -49,7 +51,7 @@ export async function verifyCommit(ws: string, ref: string, scratch: string, onl
   await checkoutClean(ws, sha, scratch);
   try {
     const checks = loadChecks(scratch);
-    const order: (keyof Checks)[] = ['install', 'typecheck', 'lint', 'test', 'acceptance'];
+    const order: (keyof Checks)[] = ['install', 'typecheck', 'lint', 'architecture', 'test', 'acceptance'];
     const results: CheckResult[] = [];
     for (const name of order) {
       const command = checks[name];

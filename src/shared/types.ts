@@ -76,7 +76,9 @@ export type TaskId =
   | 'arch_map'
   | 'ux_screens'
   | 'compare'
-  | 'severity_check';
+  | 'severity_check'
+  | 'threat_model'
+  | 'premortem';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -309,6 +311,8 @@ export interface Ticket {
   review?: Review;
   /** The planner judged this ticket hard enough to have it built twice, by different models, and keep the better. */
   hard?: boolean;
+  /** A spot check of the tests: small deliberate faults were put into this ticket's code to see whether any test noticed. */
+  mutation?: { tested: number; unnoticed: { file: string; line: number; change: string }[]; strengthened?: number; at: string };
   /** How the choice between the two builds of a hard ticket went. */
   rival?: { chosen: 'A' | 'B' | 'only A' | 'only B'; why: string; a?: string; b?: string };
   /** Pictures of the real product taken when this ticket passed, by file name. */
@@ -399,8 +403,20 @@ export interface ScreenSketches {
   at: string;
 }
 
+/** One measurable sign that the product is doing its job. */
+export interface Outcome {
+  id: string;
+  statement: string;
+  /** How it is measured, in plain words. */
+  measure: string;
+  /** The examples that prove it, where a test can; empty when a person has to judge it. */
+  examples: string[];
+}
+
 export interface Retrospective {
   summary: string;
+  /** How the finished product did against what the owner said success means. */
+  outcomes?: { statement: string; met: 'yes' | 'no' | 'unknown'; evidence: string }[];
   wentWell: string[];
   stuck: { what: string; why: string; cost?: string }[];
   unblockedBy: string[];
@@ -511,6 +527,12 @@ export interface Project {
   lessons?: Lesson[];
   /** When the project was waiting: for the owner, or blocked. Used to show where the time went. */
   waits?: { kind: 'awaiting_approval' | 'awaiting_answers' | 'failed'; from: string; to?: string }[];
+  /** The most likely ways this project could go badly, found before building, each with the cheapest fix. */
+  premortem?: { risks: { title: string; why: string; likelihood: 'likely' | 'possible'; harm: string; fix: string; where?: string }[]; at: string };
+  /** What the owner said would show the product is working, and how each is checked. */
+  outcomes?: Outcome[];
+  /** How the product could be attacked or misused, and what must stop it. Written before anything is built. */
+  threats?: { assets: string[]; threats: { id: string; title: string; who?: string; how?: string; harm?: string; severity: 'critical' | 'high' | 'medium' | 'low'; protection: string }[]; at: string };
   /** The architecture drawn as a picture, for the owner. */
   archMap?: ArchMap;
   /** Sketches of the screens, for the owner. */
@@ -635,6 +657,8 @@ export interface Settings {
   agentVoice: Voice;
   /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
   codexSandboxNetwork?: boolean;
+  /** After a ticket passes, put small deliberate faults into its code to see whether the tests notice. */
+  mutationTesting?: boolean;
   /** Developers start on the cheapest model set for their tool and move to stronger ones only when an attempt fails. Needs the three tiers to be filled in for that tool. */
   modelCascade?: boolean;
   /** Judgments that stop the project for the owner are asked of a second model first. */

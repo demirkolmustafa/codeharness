@@ -80,11 +80,11 @@ export const mockAdapter: AgentAdapter = {
         if (has('assume') && !exists('docs/spec.md')) {
           // Scenario: the agent ignores its instructions and writes an assumption straight into the document.
           write(cwd, 'docs/spec.md', '# Specification\n\n## User stories\n- **S1** As a user I can get a greeting for a name.\n\n## Assumptions\n- Names are treated as case-sensitive.\n- None\n\n## Out of scope\n- Translations.\n');
-          write(cwd, 'docs/examples.json', json({ examples }));
+          write(cwd, 'docs/examples.json', json({ examples, outcomes: [{ statement: 'A person gets their greeting straight away', measure: 'The greeting is returned by one call, with no waiting.', examples: ['E1', 'E99'] }, { statement: 'It feels friendly', measure: 'The owner reads the greeting and agrees.', examples: [] }] }));
           break;
         }
         write(cwd, 'docs/spec.md', `# Specification\n\n## User stories\n- **S1** As a user I can get a greeting for a name.\n- **S2** As a user I can run it from the command line.\n\n## Key examples\nSee \`docs/spec-examples.md\` (E1 to E3).\n\n## Out of scope\n- Translations.\n`);
-        write(cwd, 'docs/examples.json', json({ examples }));
+        write(cwd, 'docs/examples.json', json({ examples, outcomes: [{ statement: 'A person gets their greeting straight away', measure: 'The greeting is returned by one call, with no waiting.', examples: ['E1', 'E99'] }, { statement: 'It feels friendly', measure: 'The owner reads the greeting and agrees.', examples: [] }] }));
         break;
       case 'ideas':
         // Off in the automated tests unless a test asks for it, so that every other test is not stopped by this step.
@@ -119,7 +119,7 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, 'package.json', json({ name: 'demo', version: '0.0.1', type: 'module', private: true }) + '\n');
         // Scenario: a real architect writes the ignore file its stack needs, without the harness's line in it.
         if (has('gitignore')) write(cwd, '.gitignore', 'node_modules/\ndist/\n.env\n');
-        write(cwd, '.harness/checks.json', json({ test: 'node --test "test/*.test.js"', acceptance: 'node --test "acceptance/*.test.js"', ...(has('screens') ? { screenshots: 'mkdir -p .harness/tmp/screens && printf demo-picture > .harness/tmp/screens/01-greeting.png && printf x > .harness/tmp/screens/notes.txt' } : has('badscreens') ? { screenshots: 'echo "Error: no browser here" && exit 3' } : {}) }) + '\n');
+        write(cwd, '.harness/checks.json', json({ test: 'node --test "test/*.test.js"', acceptance: 'node --test "acceptance/*.test.js"', ...(has('archcheck') ? { architecture: 'node -e "process.exit(0)"' } : has('archbroken') ? { architecture: 'echo "Error: src/cli.js reads stored data directly (rule 1)" && exit 1' } : {}), ...(has('screens') ? { screenshots: 'mkdir -p .harness/tmp/screens && printf demo-picture > .harness/tmp/screens/01-greeting.png && printf x > .harness/tmp/screens/notes.txt' } : has('badscreens') ? { screenshots: 'echo "Error: no browser here" && exit 3' } : {}) }) + '\n');
         break;
       case 'plan':
         write(cwd, out, json({
@@ -212,6 +212,11 @@ export const mockAdapter: AgentAdapter = {
           if (has('testinfra')) write(cwd, 'acceptance/support/helper.js', 'export const sample = "Ada";\n');
           write(cwd, 'src/greet.js', "export function greet(name) {\n  if (typeof name !== 'string' || name.trim() === '') {\n    throw new Error('name is required');\n  }\n  return `Hello, ${name.trim()}!`;\n}\n");
           write(cwd, 'test/greet.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('greets by name', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n");
+          if (has('weaktests')) {
+            // Scenario: code that no test pins down. A deliberate fault in it goes unnoticed until the developer is told.
+            fs.appendFileSync(path.join(cwd, 'src/greet.js'), '\nexport function tooLong(name) {\n  return name.length >= 200;\n}\n');
+            if (req.task === 'fix') write(cwd, 'test/limits.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { tooLong } from '../src/greet.js';\n\ntest('a name of 200 characters is too long, a short one is not', () => {\n  assert.equal(tooLong('x'.repeat(200)), true);\n  assert.equal(tooLong('Ada'), false);\n});\n");
+          }
         }
         break;
       case 'review':
@@ -299,6 +304,13 @@ export const mockAdapter: AgentAdapter = {
           flows: [{ from: 'ask', to: 'result', action: 'presses Greet' }, { from: 'result', to: 'ask', action: 'chooses to greet someone else' }, { from: 'ask', to: 'nowhere', action: 'x' }],
         }));
         break;
+      case 'threat_model':
+        write(cwd, 'docs/threat-model.md', '# Threat model\n\nWhat must be protected: the tool itself.\n\n**TH1 A very long name.** Someone passes a huge name to make the tool hang. Protection: refuse a name longer than 200 characters.\n');
+        write(cwd, out, json({ assets: ['The tool keeps working'], threats: [{ id: 'x', title: 'A very long name stalls the tool', who: 'Anyone who can run it', how: 'Passes a name of a million characters.', harm: 'The tool hangs for everyone using it.', severity: 'medium', protection: 'Refuse a name longer than 200 characters before it is used.' }] }));
+        break;
+      case 'premortem':
+        write(cwd, out, json({ risks: has('norisks') ? [] : [{ title: 'The second ticket waits on the first', why: 'T2 cannot be built until T1 is merged.', likelihood: 'likely', harm: 'The build is as slow as its longest chain.', fix: 'Agree the shape of the greeting first so both can start.', where: 'T2' }] }));
+        break;
       case 'compare':
         write(cwd, out, json({ choice: has('rivalwins') ? 'B' : 'A', why: 'The chosen build handles the empty name in one place.', forOwner: 'The kept version is the simpler of the two.' }));
         break;
@@ -306,7 +318,7 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, out, json({ ratings: [{ n: 1, severity: has('overrated') ? 'medium' : 'high', why: has('overrated') ? 'It needs a name longer than any real one to matter.' : 'A long name can stall the tool.' }] }));
         break;
       case 'retrospective':
-        write(cwd, out, json({ summary: 'A small greeting tool was built without serious trouble.', wentWell: ['The examples were clear from the start.'], stuck: [{ what: 'Nothing stopped for long', why: 'The work was small.', cost: 'None.' }], unblockedBy: ['Your first answers.'], nextTime: ['Give the advisor your strongest model.'], lessons: ['Say in the first interview which language users read.'] }));
+        write(cwd, out, json({ outcomes: [{ statement: 'A person gets their greeting straight away', met: 'yes', evidence: 'The test for E1 passes.' }, { statement: 'It feels friendly', met: 'unknown', evidence: 'Only you can judge this.' }], summary: 'A small greeting tool was built without serious trouble.', wentWell: ['The examples were clear from the start.'], stuck: [{ what: 'Nothing stopped for long', why: 'The work was small.', cost: 'None.' }], unblockedBy: ['Your first answers.'], nextTime: ['Give the advisor your strongest model.'], lessons: ['Say in the first interview which language users read.'] }));
         break;
       case 'council_voice':
         write(cwd, out, json({ position: `Seen as the ${ctx.persona ?? 'voice'}, this is fine to go ahead with.`, wouldChoose: 'Go ahead.', risk: 'Little.' }));

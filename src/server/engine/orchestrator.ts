@@ -1,3 +1,4 @@
+import { chooseMutants, isProductCode, mutationRun, type Mutant } from './mutation.ts';
 import { fullestWindow } from '../agents/accounts.ts';
 import { planShape, breakdown, duration } from '../../shared/views.ts';
 import { addGlobalLesson, loadGlobalLessons } from '../core/lessons.ts';
@@ -51,6 +52,7 @@ const ExamplesSchema = z.object({
     )
     .min(1)
     .max(80),
+  outcomes: z.array(z.object({ id: z.string().max(12).default(''), statement: z.string().min(1).max(300), measure: z.string().max(400).default(''), examples: z.array(z.string().max(8)).max(10).default([]) })).max(5).default([]),
 });
 
 const SafePath = z
@@ -603,6 +605,7 @@ async function step(project: Project): Promise<void> {
         return;
       }
       project.examples = out.examples;
+  if (out.outcomes.length > 0 || !project.outcomes) project.outcomes = out.outcomes.map((x, i) => ({ ...x, id: `O${i + 1}`, examples: x.examples.filter((e) => out.examples.some((k) => k.id === e)) }));
       writeExamplesDoc(ws, project.examples, 1);
       await commitAll(ws, 'docs: specification and key examples');
       // No approval yet: the owner first sees further ideas, and approves the final specification once, after that.
@@ -620,12 +623,21 @@ async function step(project: Project): Promise<void> {
       requireFile(ws, 'docs/architecture.md', 'architect');
       loadChecks(ws); // fails with a clear message if missing or invalid
       await commitAll(ws, 'docs: architecture and decisions');
+      // Before anything is built: how could this be attacked, and what must stop it? Each protection becomes work for a ticket.
+      try {
+        const model = await runAgentForJson(project, { role: 'security', task: 'threat_model', outputFile: '.harness/tmp/threats.json', vars: {} }, ThreatsSchema);
+        project.threats = { assets: model.assets, threats: model.threats.map((t, i) => ({ ...t, id: `TH${i + 1}` })), at: new Date().toISOString() };
+        await commitAll(ws, 'docs: threat model');
+      } catch {
+        project.threats = undefined; // the security audit later still looks at the finished product
+      }
       await drawVisuals(project);
       finishStage(project, 'architecture', { title: 'Architecture', summary: gateText(
         ['What this is', ['The UX designer described how people will use the product.', 'The architect chose the technology and split the product into parts.', 'Each big decision is written down with what was gained and what was given up.']],
         ['What to check', ['Look at the pictures first: the sketches of the screens and the map of the system are under the Product and Architecture tabs.', 'Do the screens and steps match how you picture the product?', 'In the decision records, look for anything that costs money, ties you to a company, or limits what the product can do later.', 'You do not need to judge the technology itself.']],
+        ['How it could be attacked', project.threats?.threats.length ? [`The security auditor found ${plural(project.threats.threats.length, 'way')} this product could be attacked or misused, before anything is built: ${(['critical', 'high', 'medium', 'low'] as const).map((sev) => [sev, project.threats!.threats.filter((t) => t.severity === sev).length] as const).filter(([, n]) => n > 0).map(([sev, n]) => `${n} ${sev}`).join(', ')}.`, ...project.threats.threats.slice(0, 3).map((t) => `**${t.title}.** What stops it: ${t.protection}`), 'Each protection becomes part of a ticket, and the security audit checks every one at the end.'] : []],
         ['What your approval does', ['The work is cut into small tickets, following this design.', 'Changing the design later is possible but costs rework.']],
-      ), artifacts: [...existing(ws, ['docs/ux.md', 'docs/architecture.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
+      ), artifacts: [...existing(ws, ['docs/ux.md', 'docs/architecture.md', 'docs/threat-model.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
       return;
     }
     case 'plan': {
@@ -634,6 +646,14 @@ async function step(project: Project): Promise<void> {
       const ids = new Set(out.tickets.map((t) => t.id));
       project.tickets = out.tickets.map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => ids.has(d) && d !== t.id), sensitive: t.sensitive || looksSensitive(t), status: 'todo', attempts: 0 }));
       const list = project.tickets.map((t) => `- **${t.id}** ${t.title} — examples ${t.examples.join(', ') || 'none'}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}${t.sensitive ? ' — **sensitive**' : ''} — ${t.discipline}`).join('\n');
+      // Before the owner approves the plan: assume it went badly, and say why, while each cause is still cheap to remove.
+      try {
+        const tickets = project.tickets.map((t) => `- **${t.id} ${t.title}** (${t.discipline}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}; examples ${t.examples.join(', ') || 'none'}; may change ${t.allowedPaths.join(', ')}): ${t.description.replace(/\s+/g, ' ').slice(0, 500)}`).join('\n');
+        const pm = await runAgentForJson(project, { role: 'advisor', task: 'premortem', outputFile: '.harness/tmp/premortem.json', vars: { tickets } }, PremortemSchema);
+        project.premortem = { risks: pm.risks, at: new Date().toISOString() };
+      } catch {
+        project.premortem = undefined;
+      }
       finishStage(project, 'plan', { title: 'Ticket plan', summary: `${gateText(
         ['What this is', [`The work was cut into ${plural(project.tickets.length, 'ticket')}. Each one delivers a small working piece.`, 'Every approved example is assigned to a ticket.', project.tickets.some((t) => t.sensitive) && `${plural(project.tickets.filter((t) => t.sensitive).length, 'ticket')} marked sensitive (login, permissions, payments or personal data). Each of those will stop for your approval.`]],
         ['How much can be built at the same time', (() => {
@@ -645,6 +665,7 @@ async function step(project: Project): Promise<void> {
             'While a finished ticket waits for your approval, the tickets that depend on it are started as drafts, so your approval time is not lost.',
           ];
         })()],
+        ['What could go wrong', project.premortem?.risks.length ? [...project.premortem.risks.slice(0, 4).map((x) => `**${x.title}** (${x.likelihood}${x.where ? `, ${x.where}` : ''}). ${x.why} What to do now: ${x.fix}`), 'Your advisor imagined this project had gone badly and worked out why. To have the plan redone with any of these dealt with, choose "Request changes" and say which.'] : []],
         ['What to check', ['Does the order make sense: does something you can try arrive early?', 'Is anything you expected missing from the list?']],
         ['What your approval does', ['The team starts building, ticket by ticket.']],
       )}\n\n### The tickets\n\n${list}`, artifacts: [] });
@@ -692,6 +713,7 @@ async function amendSpec(project: Project): Promise<void> {
   const out = await runAgentForJson(project, { role: 'analyst', task: 'spec_amend', outputFile: 'docs/examples.json', vars: { proposal } }, ExamplesSchema);
   const version = (project.spec?.version ?? 1) + 1;
   project.examples = out.examples;
+  if (out.outcomes.length > 0 || !project.outcomes) project.outcomes = out.outcomes.map((x, i) => ({ ...x, id: `O${i + 1}`, examples: x.examples.filter((e) => out.examples.some((k) => k.id === e)) }));
   writeExamplesDoc(ws, project.examples, version);
   await commitAll(ws, `docs: specification version ${version}`);
   project.spec = { version, hash: specHash(ws) };
@@ -741,6 +763,8 @@ const ESCALATION_EFFECT: Record<Escalation['kind'], string> = {
 const OPEN_FILE = '.harness/tmp/open.json';
 type Stage = 'discover' | 'spec' | 'ideas';
 
+const ThreatsSchema = z.object({ assets: z.array(z.string().max(200)).max(12).default([]), threats: z.array(z.object({ id: z.string().max(12).default(''), title: z.string().min(1).max(200), who: z.string().max(300).optional(), how: z.string().max(500).optional(), harm: z.string().max(500).optional(), severity: z.enum(['critical', 'high', 'medium', 'low']).catch('medium'), protection: z.string().max(600).default('') })).max(14).default([]) });
+const PremortemSchema = z.object({ risks: z.array(z.object({ title: z.string().min(1).max(200), why: z.string().max(500).default(''), likelihood: z.enum(['likely', 'possible']).catch('possible'), harm: z.string().max(500).default(''), fix: z.string().max(500).default(''), where: z.string().max(20).optional() })).max(6).default([]) });
 const CompareSchema = z.object({ choice: z.enum(['A', 'B']).catch('A'), why: z.string().max(1200).default(''), forOwner: z.string().max(400).default('') });
 const SeveritySchema = z.object({ ratings: z.array(z.object({ n: z.number().int().min(1).max(50), severity: z.enum(['critical', 'high', 'medium', 'low']), why: z.string().max(500).default('') })).max(20).default([]) });
 const ReadinessSchema = z.object({ verdict: z.enum(['ready', 'not_ready']), summary: z.string().max(1200).default(''), findings: z.array(z.object({ severity: z.enum(['blocker', 'major', 'minor']), title: z.string().min(1).max(300), detail: z.string().max(1200).optional(), fix: z.string().max(600).optional() })).max(20).default([]) });
@@ -757,7 +781,7 @@ const SketchesSchema = z.object({
   screens: z.array(z.object({ id: Id, name: z.string().min(1).max(80), purpose: z.string().max(400).optional(), elements: z.array(z.object({ type: z.enum(ELEMENT_TYPES).catch('text'), label: z.string().max(300).default(''), note: z.string().max(300).optional(), primary: z.boolean().optional() })).max(14).default([]) })).max(14).default([]),
   flows: z.array(z.object({ from: Id, to: Id, action: z.string().max(160).optional() })).max(30).default([]),
 });
-const RetrospectiveSchema = z.object({ summary: z.string().max(1200).default(''), wentWell: z.array(z.string().max(400)).max(4).default([]), stuck: z.array(z.object({ what: z.string().max(400), why: z.string().max(400), cost: z.string().max(300).optional() })).max(5).default([]), unblockedBy: z.array(z.string().max(400)).max(4).default([]), nextTime: z.array(z.string().max(400)).max(5).default([]), lessons: z.array(z.string().max(400)).max(4).default([]) });
+const RetrospectiveSchema = z.object({ outcomes: z.array(z.object({ statement: z.string().max(300), met: z.enum(['yes', 'no', 'unknown']).catch('unknown'), evidence: z.string().max(400).default('') })).max(5).default([]), summary: z.string().max(1200).default(''), wentWell: z.array(z.string().max(400)).max(4).default([]), stuck: z.array(z.object({ what: z.string().max(400), why: z.string().max(400), cost: z.string().max(300).optional() })).max(5).default([]), unblockedBy: z.array(z.string().max(400)).max(4).default([]), nextTime: z.array(z.string().max(400)).max(5).default([]), lessons: z.array(z.string().max(400)).max(4).default([]) });
 const DiagnosisSchema = z.object({ cause: z.enum(STUCK_CAUSES), explanation: z.string().min(1).max(2000), evidence: z.string().max(4000).default(''), suggestion: z.string().max(3000).default(''), lesson: z.string().max(400).default('') });
 const EnvCheckSchema = z.object({ summary: z.string().max(600).default(''), problems: z.array(z.object({ command: z.string().max(300), reason: z.string().max(600), kind: z.string().max(40).default('other') })).max(10).default([]) });
 const DONE = { discover: 'discoverDone', spec: 'specDone', ideas: 'ideasDone' } as const;
@@ -954,6 +978,7 @@ async function ideasStage(project: Project): Promise<void> {
       return;
     }
     project.examples = out.examples;
+  if (out.outcomes.length > 0 || !project.outcomes) project.outcomes = out.outcomes.map((x, i) => ({ ...x, id: `O${i + 1}`, examples: x.examples.filter((e) => out.examples.some((k) => k.id === e)) }));
     writeExamplesDoc(ws, project.examples, 1);
     project.ideas.merged = true;
     await commitAll(ws, 'docs: specification with chosen ideas');
@@ -1323,13 +1348,14 @@ export function ticketGateSummary(ticket: Ticket, sha: string): string {
     `### How it was checked\n\n${bullets([
       checks.length ? `All ${checks.length} automatic checks passed on a clean copy of the code (${checks.map((c) => c.name).join(', ')}).` : 'The automatic checks passed on a clean copy of the code.',
       ...(ticket.examples.length ? [`${proven} of the ${ticket.examples.length} approved example(s) for this ticket are proven by a passing test.`] : []),
+      ticket.mutation && ticket.mutation.tested > 0 && ticket.mutation.unnoticed.length === 0 ? `A spot check put ${ticket.mutation.tested} small deliberate faults into the code, and the tests caught every one${ticket.mutation.strengthened ? ` (after the tests were sharpened for ${ticket.mutation.strengthened})` : ''}.` : '',
       `A second agent, which did not write the code, reviewed it and ${review?.verdict === 'approve' ? 'approved it' : 'asked for changes that were then made'}.`,
       ticket.screens?.length ? `${ticket.screens.length} picture(s) of the real product were taken from this exact version. They are shown below.` : '',
       ticket.secondReview ? 'Because this ticket touches a sensitive area, another independent reviewer checked it as well, and also passed it.' : '',
       ...(own?.checked ?? []).map((c) => `Confirmed by the reviewer: ${c}`),
     ])}`,
   );
-  const know = [...(own?.toKnow ?? []), ...(minor ? [`The reviewer left ${minor} small remark(s). None of them blocks this ticket. They are listed under the technical details.`] : []), ...(ticket.warnings ?? [])];
+  const know = [...(own?.toKnow ?? []), ...(ticket.mutation?.unnoticed.length ? [`A spot check put ${ticket.mutation.tested} small deliberate faults into this ticket's code. The tests did not notice ${ticket.mutation.unnoticed.length} of them, so part of this code is not really tested.`] : []), ...(minor ? [`The reviewer left ${minor} small remark(s). None of them blocks this ticket. They are listed under the technical details.`] : []), ...(ticket.warnings ?? [])];
   if (know.length) parts.push(`### Worth knowing\n\n${bullets(know)}`);
   parts.push(`### What your approval does\n\n${bullets(['It adds this work to the main version of the product.', 'If something is wrong, choose "Request changes" and say what in your own words.'])}`);
   return `${parts.join('\n\n')}\n\nChecked version of the code: \`${sha.slice(0, 8)}\``;
@@ -1501,18 +1527,53 @@ async function retrospective(project: Project): Promise<void> {
     `Times the team stopped for the owner: ${(project.waits ?? []).filter((w) => w.kind !== 'failed').length}. Times it was blocked: ${(project.waits ?? []).filter((w) => w.kind === 'failed').length}.`,
     project.ownerAnswers?.length ? `What the owner told the team during the build:\n${project.ownerAnswers.map((a) => `- (on ${a.ticketId}) asked: ${a.asked.replace(/\s+/g, ' ').slice(0, 200)} / answered: ${a.answer.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n')}` : 'The owner was not asked anything during the build.',
     project.environment?.problems.length ? `Checks that could not run where developers worked: ${project.environment.problems.map((e) => e.command).join(', ')}.` : '',
+    project.outcomes?.length ? `What the owner said would show the product is working. Report on each one in \`outcomes\`, in this order:\n${project.outcomes.map((x) => `- ${x.id} ${x.statement} Measured by: ${x.measure || 'not stated'}. ${x.examples.length ? `Covered by example(s) ${x.examples.join(', ')}: ${x.examples.map((e) => `${e} ${project.tickets.map((t) => t.exampleResults?.[e]?.state).find(Boolean) ?? 'not seen'}`).join(', ')}.` : 'No example covers it, so a test cannot prove it.'}`).join('\n')}` : '',
     project.lessons?.length ? `Lessons recorded on the way:\n${project.lessons.map((l) => `- ${l.text}`).join('\n')}` : '',
     `Specification version at the end: ${project.spec?.version ?? 1}${(project.spec?.version ?? 1) > 1 ? ' (it was changed after approval)' : ''}. Testing verdict: ${project.verification?.verdict ?? 'n/a'}. Security verdict: ${project.security?.verdict ?? 'n/a'}. Readiness: ${project.readiness?.verdict ?? 'n/a'}.`,
   ].filter(Boolean).join('\n\n');
   try {
     const out = await runAgentForJson(project, { role: 'advisor', task: 'retrospective', outputFile: '.harness/tmp/retrospective.json', vars: { facts } }, RetrospectiveSchema);
-    project.retrospective = { summary: out.summary, wentWell: out.wentWell, stuck: out.stuck, unblockedBy: out.unblockedBy, nextTime: out.nextTime, at: new Date().toISOString() };
+    project.retrospective = { outcomes: out.outcomes.length ? out.outcomes : undefined, summary: out.summary, wentWell: out.wentWell, stuck: out.stuck, unblockedBy: out.unblockedBy, nextTime: out.nextTime, at: new Date().toISOString() };
     for (const l of out.lessons) addLesson(project, l, 'the end-of-project review');
     const list = (items: string[]) => items.map((i) => `- ${i}`).join('\n') || '- Nothing to report.';
-    fs.writeFileSync(path.join(project.workspace, 'docs/retrospective.md'), `# How this project went\n\n${out.summary}\n\n## What went well\n\n${list(out.wentWell)}\n\n## Where it got stuck\n\n${out.stuck.map((x) => `- **${x.what}** Why: ${x.why}${x.cost ? ` Cost: ${x.cost}` : ''}`).join('\n') || '- Nowhere worth reporting.'}\n\n## What moved things on\n\n${list(out.unblockedBy)}\n\n## Next time\n\n${list(out.nextTime)}\n\n## The record\n\n${facts}\n`);
+    fs.writeFileSync(path.join(project.workspace, 'docs/retrospective.md'), `# How this project went\n\n${out.summary}\n\n${out.outcomes.length ? `## Against what success was said to mean\n\n${out.outcomes.map((x) => `- **${x.met === 'yes' ? 'Met' : x.met === 'no' ? 'Not met' : 'Not known'}:** ${x.statement} ${x.evidence}`).join('\n')}\n\n` : ''}## What went well\n\n${list(out.wentWell)}\n\n## Where it got stuck\n\n${out.stuck.map((x) => `- **${x.what}** Why: ${x.why}${x.cost ? ` Cost: ${x.cost}` : ''}`).join('\n') || '- Nowhere worth reporting.'}\n\n## What moved things on\n\n${list(out.unblockedBy)}\n\n## Next time\n\n${list(out.nextTime)}\n\n## The record\n\n${facts}\n`);
     await commitAll(project.workspace, 'docs: how the project went');
   } catch {
     // The project is finished either way.
+  }
+}
+
+/**
+ * A spot check of a ticket's tests. A few small deliberate faults are put into
+ * the code the ticket added, one at a time. Any fault that no test notices is
+ * handed to the developer, who must add or sharpen a test for it without
+ * changing what the product does. Returns true if the tests were changed.
+ */
+async function weakTests(project: Project, ticket: Ticket, dir: string, vars: Record<string, string>): Promise<boolean> {
+  try {
+    const files = (await changedFilesFromMain(dir)).filter(isProductCode).filter((f) => fs.existsSync(path.join(dir, f))).slice(0, 12);
+    const mutants = chooseMutants(files.map((file) => ({ file, text: fs.readFileSync(path.join(dir, file), 'utf8') })), 4);
+    ticket.mutation = { tested: 0, unnoticed: [], at: new Date().toISOString() };
+    if (mutants.length === 0) return false;
+    const scratch = workDir(project.id, `mutants-${ticket.id}`);
+    const first = await mutationRun(dir, 'HEAD', scratch, mutants);
+    const brief = (m: Mutant) => ({ file: m.file, line: m.line, change: m.change });
+    ticket.mutation = { tested: first.tested, unnoticed: first.survived.map(brief), at: new Date().toISOString() };
+    persist(project);
+    if (first.survived.length === 0) return false;
+    const before = await shaOf(dir, 'HEAD');
+    const problem = `The checks pass, but a spot check shows the tests would not notice if the code were wrong. Each of these small deliberate faults was put into the code, one at a time, and every test still passed:\n\n${first.survived.map((m) => `- \`${m.file}\` line ${m.line}: ${m.change}.\n  As written: \`${m.original.trim()}\`\n  With the fault: \`${m.mutated.trim()}\``).join('\n')}\n\nFor each one, add or sharpen a unit test so that it fails when the fault is present and passes with the code as it is. Do not change what the product does, and do not touch the acceptance tests. If a fault changes nothing a user or caller could ever observe, leave it and say so in your final message.`;
+    await runAgent(project, { role: ticket.discipline, task: 'fix', ticket, cwd: dir, label: 'sharpen the tests', tier: 'balanced', vars: { ...vars, problem } });
+    readEscalation(dir);
+    await commitAll(dir, `${ticket.id}: sharper tests`);
+    if ((await shaOf(dir, 'HEAD')) === before) return false;
+    // Did it work? The same faults are tried again.
+    const again = await mutationRun(dir, 'HEAD', scratch, first.survived);
+    ticket.mutation = { tested: first.tested, unnoticed: again.survived.map(brief), strengthened: first.survived.length - again.survived.length - again.skipped, at: new Date().toISOString() };
+    persist(project);
+    return true;
+  } catch {
+    return false; // a spot check that cannot run is not a reason to hold the ticket up
   }
 }
 
@@ -1710,6 +1771,10 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         signature = failureSignature(v.results.filter((c) => !c.ok).flatMap((c) => [c.name, c.output.slice(-2500)]));
         const failing = v.results.filter((c) => !c.ok);
         Object.assign(attempt, { outcome: 'checks_failed', failed: failing.map((c) => ({ name: c.name, command: c.command, exitCode: c.exitCode })), error: `Failed: ${failing.map((c) => c.name).join(', ')}. ${failureLines(failing[0]?.output ?? '', 2).join(' · ') || lastMeaningfulLine(failing[0]?.output ?? '')}` });
+      } else if (!drafting && !ticket.mutation && ticket.kind !== 'refactor' && getSettings().mutationTesting !== false && (await weakTests(project, ticket, dir, vars))) {
+        // The tests were strengthened. What is there now is checked from the top, without another developer attempt.
+        checkExisting = true;
+        continue;
       } else {
         // A draft that was reviewed and has not changed since is not reviewed again.
         const reviewed = !drafting && ticket.draft?.reviewedTree === tree && ticket.review?.verdict === 'approve';
