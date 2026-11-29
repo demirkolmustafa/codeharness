@@ -1,3 +1,4 @@
+import type { NotifyStatus } from '../shared/notify.ts';
 import type { ProviderStatus } from '../shared/providers.ts';
 import type { Autonomy, IdeaDecision, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
 
@@ -37,6 +38,11 @@ export const api = {
   setProvider: (id: string, body: { key?: string; baseUrl?: string }) => call<ProviderStatus[]>('PUT', `/api/providers/${id}`, body),
   removeProvider: (id: string) => call<ProviderStatus[]>('POST', `/api/providers/${id}/remove`, {}),
   testProvider: (id: string) => call<{ ok: boolean; message: string; providers: ProviderStatus[] }>('POST', `/api/providers/${id}/test`, {}),
+  notify: () => call<NotifyStatus>('GET', '/api/notify'),
+  connectTelegram: (token: string) => call<NotifyStatus>('POST', '/api/notify/telegram', { token }),
+  disconnectTelegram: () => call<NotifyStatus>('POST', '/api/notify/telegram/remove', {}),
+  notifyOptions: (allowApprove: boolean) => call<NotifyStatus>('POST', '/api/notify/options', { allowApprove }),
+  notifyTest: () => call<NotifyStatus>('POST', '/api/notify/test', {}),
   evals: () => call<{ cases: EvalCaseView[]; job: { caseId: string; done: number; total: number } | null }>('GET', '/api/evals'),
   runEval: (id: string, repeats: number) => call<unknown>('POST', `/api/evals/${encodeURIComponent(id)}/run`, { repeats }),
   projects: () => call<ProjectSummary[]>('GET', '/api/projects'),

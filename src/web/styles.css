@@ -356,3 +356,9 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
 .explain-row { margin: .2rem 0 .8rem; } button.link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
 .card.now h3 + .banner + h3, .card.now .gate-text h3, .card.now h3 ~ h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; }
 .card.now ul { margin: .2rem 0 .6rem; padding-left: 1.2rem; } .card.now li { margin: .25rem 0; line-height: 1.45; }
+.pair-code { font-size: 1.3rem; letter-spacing: .15em; margin-left: .3rem; }
+.home-row { display: grid; grid-template-columns: minmax(8rem, 1fr) 2fr auto; gap: .8rem; align-items: center; padding: .55rem .2rem; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.home-row:hover { background: var(--code-bg); }
+.home-working { margin-top: .7rem; }
+.nav-item.needs .nav-name { font-weight: 700; }
+@media (max-width: 760px) { .home-row { grid-template-columns: 1fr; gap: .2rem; } }

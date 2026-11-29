@@ -1,3 +1,4 @@
+import { STAGE_INFO } from '../shared/pipeline.ts';
 import { useCallback, useEffect, useState } from 'react';
 import type { Meta } from '../shared/types.ts';
 import { api, onServerEvent, type ProjectSummary } from './api.ts';
@@ -48,8 +49,9 @@ export function App() {
         <nav>
           <div className="nav-title">Projects</div>
           {projects.length === 0 && <p className="muted small">No projects yet.</p>}
-          {projects.map((p) => (
-            <a key={p.id} href={`#/p/${p.id}`} className={`nav-item ${p.id === projectId ? 'active' : ''}`}>
+          {/* What waits for the owner comes first; what is healthy takes the least room. */}
+          {[...projects].sort((a, b) => Number(needsOwner(b)) - Number(needsOwner(a))).map((p) => (
+            <a key={p.id} href={`#/p/${p.id}`} className={`nav-item ${p.id === projectId ? 'active' : ''} ${needsOwner(p) ? 'needs' : ''}`}>
               <span className="nav-name">{p.name}</span>
               <span className={`dot ${p.status}`} title={STATUS_LABEL[p.status]} />
             </a>
@@ -69,16 +71,43 @@ export function App() {
         {view === 'evals' && <EvalsView />}
         {view === 'new' && <NewProject meta={meta} />}
         {view === 'project' && projectId && <ProjectView key={projectId} id={projectId} />}
-        {view === 'home' && <Home meta={meta} hasProjects={projects.length > 0} />}
+        {view === 'home' && <Home meta={meta} projects={projects} />}
       </main>
     </div>
   );
 }
 
-function Home({ meta, hasProjects }: { meta?: Meta; hasProjects: boolean }) {
+const needsOwner = (p: ProjectSummary) => p.status === 'awaiting_approval' || p.status === 'awaiting_answers' || p.status === 'failed';
+const waitingFor = (p: ProjectSummary) =>
+  p.status === 'awaiting_approval' ? (p.gate?.title ?? 'An approval') : p.status === 'awaiting_answers' ? `${p.questions.filter((q) => q.answer === undefined).length} question(s) from the team` : 'Stopped with a problem';
+
+function Home({ meta, projects }: { meta?: Meta; projects: ProjectSummary[] }) {
   const real = meta?.agents.filter((a) => a.id !== 'mock' && a.available) ?? [];
+  const hasProjects = projects.length > 0;
+  const waiting = projects.filter(needsOwner);
+  const working = projects.filter((p) => p.status === 'running' || p.status === 'idle');
+  const quiet = projects.filter((p) => p.status === 'done');
   return (
     <div className="page narrow">
+      {hasProjects && (
+        <div className={`card ${waiting.length ? 'now awaiting_approval' : ''}`}>
+          <h3>{waiting.length ? `Waiting for you (${waiting.length})` : 'Nothing is waiting for you'}</h3>
+          {waiting.map((p) => (
+            <a key={p.id} className="home-row" href={`#/p/${p.id}`}>
+              <strong>{p.name}</strong>
+              <span>{waitingFor(p)}</span>
+              <span className={`pill status ${p.status}`}>{p.status === 'failed' ? 'Look at it' : p.status === 'awaiting_answers' ? 'Answer' : p.gate?.escalation?.kind === 'question' ? 'Answer' : 'Decide'}</span>
+            </a>
+          ))}
+          {working.length > 0 && <p className="muted small home-working">The team is working on: {working.map((p, i) => <span key={p.id}>{i > 0 && ', '}<a href={`#/p/${p.id}`}>{p.name}</a> ({STAGE_INFO[p.stage].title.toLowerCase()})</span>)}.</p>}
+          {quiet.length > 0 && (
+            <details className="evidence">
+              <summary>{quiet.length} finished project(s)</summary>
+              {quiet.map((p) => <a key={p.id} className="home-row" href={`#/p/${p.id}`}><strong>{p.name}</strong><span className="muted">Finished</span></a>)}
+            </details>
+          )}
+        </div>
+      )}
       <h1>Your software team</h1>
       <p className="lead">
         You are the product owner. Describe what you want; a team of AI agents interviews you, writes the specification,

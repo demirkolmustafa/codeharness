@@ -1,0 +1,58 @@
+import type { Project } from '../../shared/types.ts';
+import type { NoticeMode } from './store.ts';
+
+export interface Described {
+  key: string;
+  text: string;
+  mode: NoticeMode;
+}
+
+/** Markdown reads badly in a chat message: keep the words, drop the marks. */
+export const plain = (markdown: string): string =>
+  markdown
+    .replace(/^#{1,6}\s+(.*)$/gm, (_, h: string) => h.toUpperCase())
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/**
+ * Does this project need its owner right now, and what may they do about it
+ * from a phone? Returns nothing when the team is simply working.
+ *
+ * From a phone the owner may approve an ordinary step, ask for changes, and
+ * answer a developer's request for information. Anything that stopped for a
+ * reason that applies at every autonomy level (a sensitive ticket, a
+ * specification change, a new dependency, a serious security finding), and
+ * anything that needs choices to be ticked, is announced only: those need the
+ * full screen.
+ */
+export function describe(project: Project, allowApprove: boolean): Described | undefined {
+  const head = `${project.name}${project.demo ? ' (demo)' : ''}`;
+  if (project.status === 'awaiting_approval' && project.gate) {
+    const g = project.gate;
+    const key = `approval:${g.stage}:${g.ticketId ?? ''}:${g.title}:${project.runs.filter((r) => r.task !== 'explain').length}`;
+    const choosing = (g.stage === 'ideas' && project.ideas && !project.ideas.decided) || (g.stage === 'improve' && !g.ticketId && project.refactoring && !project.refactoring.decided);
+    const mode: NoticeMode = g.escalation?.kind === 'question' ? 'answer' : g.escalation || g.reasons?.length || choosing || !allowApprove ? 'view' : 'approve';
+    const tail =
+      mode === 'answer'
+        ? 'Reply to this message with your answer. Do not send passwords or API keys.'
+        : mode === 'view'
+          ? choosing
+            ? 'This one has choices to tick. Open the harness on your computer to decide.'
+            : 'This one needs the full picture. Open the harness on your computer to decide.'
+          : 'Use the buttons below, or open the harness for the details.';
+    const questions = g.escalation?.questions?.length ? `\n\n${g.escalation.questions.map((q, i) => `${i + 1}. ${q.question}${q.example ? ` (for example: ${q.example})` : ''}`).join('\n')}` : '';
+    return { key, mode, text: `${head}\n${g.title}\n\n${clip(plain(g.simple?.explanation ?? g.summary), 2600)}${questions}\n\n${tail}` };
+  }
+  if (project.status === 'awaiting_answers') {
+    const open = project.questions.filter((q) => q.answer === undefined);
+    return { key: `answers:${project.stage}:${open.map((q) => q.id).join(',')}`, mode: 'view', text: `${head}\nThe team has ${open.length} question(s) for you.\n\nOpen the harness on your computer to answer them.` };
+  }
+  if (project.status === 'failed') return { key: `failed:${project.stage}:${project.error ?? ''}`.slice(0, 300), mode: 'view', text: `${head}\nThe team stopped with a problem.\n\n${clip(project.error ?? 'No details were recorded.', 1200)}\n\nOpen the harness to look at it and retry.` };
+  if (project.status === 'done') return { key: 'done', mode: 'view', text: `${head}\nFinished. Everything is in the main version in the project folder.` };
+  return undefined;
+}

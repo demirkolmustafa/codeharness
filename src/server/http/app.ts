@@ -1,3 +1,4 @@
+import { connectTelegram, disconnectTelegram, notifyStatus, sendTest, setAllowApprove } from '../notify/notifier.ts';
 import { PROVIDER_IDS } from '../../shared/providers.ts';
 import { providerStatuses, removeProvider, setProvider, testProvider } from '../agents/providers.ts';
 import fs from 'node:fs';
@@ -181,6 +182,13 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     void detectAgents(getSettings(), true);
     return { ...result, providers: providerStatuses() };
   });
+
+  // Telegram: where the harness tells the owner that a project needs them.
+  app.get('/api/notify', async () => notifyStatus());
+  app.post('/api/notify/telegram', async (req) => connectTelegram(z.object({ token: z.string().max(200) }).parse(req.body).token));
+  app.post('/api/notify/telegram/remove', async () => disconnectTelegram());
+  app.post('/api/notify/options', async (req) => setAllowApprove(z.object({ allowApprove: z.boolean() }).parse(req.body).allowApprove));
+  app.post('/api/notify/test', async () => sendTest());
 
   app.get('/api/evals', async () => {
     const results = listResults();

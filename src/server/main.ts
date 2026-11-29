@@ -1,3 +1,4 @@
+import { startNotifier } from './notify/notifier.ts';
 import { listProjects } from './core/store.ts';
 import { recoverInterrupted } from './engine/orchestrator.ts';
 import { stopAll } from './agents/process.ts';
@@ -12,6 +13,7 @@ const app = await buildApp({ port });
 // computer, so it must never be reachable from the network without
 // authentication in front of it.
 await app.listen({ host: '127.0.0.1', port });
+startNotifier();
 console.log(`\n  CodeHarness is running.  Open  http://localhost:${port}\n`);
 
 // Agents run in their own process groups, so stopping the harness does not stop

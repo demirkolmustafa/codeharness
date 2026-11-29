@@ -1,3 +1,4 @@
+import { TelegramSettings } from './TelegramSettings.tsx';
 import { ProviderKeys } from './ProviderKeys.tsx';
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
@@ -240,6 +241,8 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
         ))}
         <p className="muted small">The compressed styles follow the approach of the open-source Caveman project. The rules are in <code>playbook/style/</code> and can be edited.</p>
       </section>
+
+      <TelegramSettings />
 
       <ProviderKeys opencodeInstalled={!!meta.agents.find((a) => a.id === 'opencode')?.available} onChanged={onSaved} />
 
