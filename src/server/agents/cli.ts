@@ -25,6 +25,72 @@ interface OutputParser {
 }
 
 /**
+ * `codex exec --json` prints one JSON object per line. The shapes used here
+ * were captured from real runs of Codex 0.153.4 and 0.172.0 against a
+ * stand-in model service: `item.started` / `item.completed` carry what the
+ * agent says and the commands it runs, `turn.completed` carries token counts,
+ * and `error` / `turn.failed` carry the reason a turn stopped. Anything not
+ * recognised is shown as it came, so nothing is hidden by a newer version.
+ */
+export function codexParser(): OutputParser {
+  let buffer = '';
+  let lastError = '';
+  const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters)` : text);
+  /** The service's own error sometimes arrives as JSON inside the message. */
+  const readable = (message: unknown): string => {
+    const text = typeof message === 'string' ? message : JSON.stringify(message);
+    try {
+      const inner = JSON.parse(text)?.error?.message;
+      return typeof inner === 'string' ? inner : text;
+    } catch {
+      return text;
+    }
+  };
+  const parser: OutputParser = {
+    feed(chunk) {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      let out = '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let event: any;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          out += `${line}\n`; // not JSON (a warning from the tool itself): show it as is
+          continue;
+        }
+        if (!event || typeof event !== 'object' || typeof event.type !== 'string') {
+          out += `${line}\n`;
+          continue;
+        }
+        const item = event.item;
+        if (event.type === 'thread.started' || event.type === 'turn.started') continue;
+        if (event.type === 'item.started' && item?.type === 'command_execution') out += `$ ${item.command}\n`;
+        else if (event.type === 'item.started' || event.type === 'item.updated') continue;
+        else if (event.type === 'item.completed' && item) {
+          if (item.type === 'agent_message' || item.type === 'reasoning') out += `${item.text ?? ''}\n`;
+          else if (item.type === 'command_execution') out += `${item.aggregated_output ? `${clip(String(item.aggregated_output).trimEnd(), 4000)}\n` : ''}${item.exit_code ? `[exit ${item.exit_code}]\n` : ''}`;
+          else if (item.type === 'error') out += `[codex] ${readable(item.message)}\n`;
+          else out += `> ${item.type} ${clip(JSON.stringify({ ...item, id: undefined, type: undefined }), 300)}\n`;
+        } else if (event.type === 'turn.completed') {
+          const u = event.usage ?? {};
+          // Codex counts tokens for the whole run so far; the last figure is the total.
+          parser.usage = { inputTokens: Number(u.input_tokens) || 0, outputTokens: Number(u.output_tokens) || 0 };
+        } else if (event.type === 'error' || event.type === 'turn.failed') {
+          const message = readable(event.type === 'error' ? event.message : event.error?.message);
+          if (message !== lastError) out += `${message}\n`; // the same reason arrives twice
+          lastError = message;
+        } else out += `${clip(line, 300)}\n`;
+      }
+      return out;
+    },
+  };
+  return parser;
+}
+
+/**
  * Claude Code's `stream-json` output is one JSON object per line. The field
  * names used here were observed from Claude Code 2.1.332: `assistant` lines
  * carry text and tool calls, `rate_limit_event` carries the usage window, and
@@ -116,12 +182,14 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
         '--sandbox', 'workspace-write',
         '--skip-git-repo-check',
         '--color', 'never',
+        '--json',
         ...(model ? ['-m', model] : []),
         ...extra, // before the "-" that means "read the instructions from standard input"
         '-',
       ],
       stdin: pointer,
     }),
+    parser: codexParser,
   },
   gemini: {
     label: 'Gemini CLI',

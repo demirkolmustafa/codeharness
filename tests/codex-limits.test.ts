@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { codexParser } from '../src/server/agents/cli.ts';
+import { looksLikeLimit } from '../src/server/agents/accounts.ts';
 import { parseCodexLimits, readCodexLimits, useCodexReset } from '../src/server/agents/codexLimits.ts';
 
 describe("Codex's usage limits", () => {
@@ -61,4 +63,33 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
     expect((await useCodexReset(reset, process.env, 'other')).error).toBe('Codex could not use a reset: bad params');
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it('turns the structured output into a readable log and counts tokens (lines captured from real runs)', () => {
+    const p = codexParser();
+    const text = [
+      'WARNING: something the tool printed itself',
+      '{"type":"thread.started","thread_id":"01a2"}',
+      '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `x` not found."}}',
+      '{"type":"turn.started"}',
+      '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc \'cat note.txt && false\'","aggregated_output":"","exit_code":null,"status":"in_progress"}}',
+      '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc \'cat note.txt && false\'","aggregated_output":"hello\\n","exit_code":1,"status":"failed"}}',
+      '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"All done."}}',
+      '{"type":"item.completed","item":{"id":"item_3","type":"something_new","detail":"x"}}',
+      '{"type":"turn.completed","usage":{"input_tokens":2400,"cached_input_tokens":400,"cache_write_input_tokens":0,"output_tokens":68,"reasoning_output_tokens":8}}',
+      '',
+    ].join('\n');
+    // Fed in two pieces, as it arrives from a running program.
+    const out = p.feed(text.slice(0, 333)) + p.feed(text.slice(333));
+    expect(out).toBe("WARNING: something the tool printed itself\n[codex] Model metadata for `x` not found.\n$ /bin/bash -lc 'cat note.txt && false'\nhello\n[exit 1]\nAll done.\n> something_new {\"detail\":\"x\"}\n");
+    expect(p.usage).toEqual({ inputTokens: 2400, outputTokens: 68 });
+  });
+
+  it('shows why a turn failed once, in words the limit and model checks still recognise', () => {
+    const limit = codexParser().feed('{"type":"error","message":"You\u2019ve hit your usage limit. Upgrade to Pro, or try again later."}\n{"type":"turn.failed","error":{"message":"You\u2019ve hit your usage limit. Upgrade to Pro, or try again later."}}\n');
+    expect(limit).toBe('You\u2019ve hit your usage limit. Upgrade to Pro, or try again later.\n');
+    expect(looksLikeLimit(1, limit)).toBe(true);
+    const model = codexParser().feed('{"type":"turn.failed","error":{"message":"{\\"error\\":{\\"message\\":\\"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account.\\",\\"type\\":\\"invalid_request_error\\"}}"}}\n');
+    expect(model).toBe("The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\n");
+  });
 });
+

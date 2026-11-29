@@ -62,7 +62,7 @@ export const CATALOG: Record<CliId, CatalogSpec> = {
     updateCommand: 'codex update',
     update: (command) => ({ cmd: command, args: ['update'] }),
     helpArgs: ['exec', '--help'],
-    requiredFlags: ['--sandbox', '--skip-git-repo-check', '--color', '--model'],
+    requiredFlags: ['--sandbox', '--skip-git-repo-check', '--color', '--json', '--model'],
     async models(command) {
       const out = await run(command, ['debug', 'models']);
       try {

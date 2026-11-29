@@ -153,3 +153,27 @@ describe('choosing among several accounts before a limit is hit', () => {
     clearLimit('mock:second');
   });
 });
+
+describe('a limit on one model family', () => {
+  it('rests only that family on the account, and is ignored when judging another family', async () => {
+    const { clearLimit, fullestWindow, isLimited, limitedUntil, markLimited, recordLimits, scopeOfWindow } = await import('../src/server/agents/accounts.ts');
+    const on = (model: string) => ({ agent: 'claude' as const, model, profile: 'scoped' });
+    expect([scopeOfWindow('seven_day_opus'), scopeOfWindow('seven_day_sonnet'), scopeOfWindow('seven_day'), scopeOfWindow(undefined)]).toEqual(['opus', 'sonnet', undefined, undefined]);
+    const until = new Date(Date.now() + 3_600_000);
+    markLimited(on('opus'), until, 'opus');
+    expect(isLimited(on('opus'))).toBe(true);
+    expect(isLimited(on('claude-opus-5-5'))).toBe(true);
+    expect(isLimited(on('sonnet'))).toBe(false);
+    expect(isLimited(on(''))).toBe(true); // no model named: the tool might pick the limited one
+    expect(limitedUntil(on('sonnet'))).toBeUndefined();
+    expect(limitedUntil(on('opus'))!.getTime()).toBe(until.getTime());
+    recordLimits(on('opus'), { limited: false, windows: { five_hour: { utilization: 0.2 }, seven_day_opus: { utilization: 1 } } });
+    expect(fullestWindow(on('sonnet'))).toBe(0.2);
+    expect(fullestWindow(on('opus'))).toBe(1);
+    clearLimit('claude:scoped');
+    expect(isLimited(on('opus'))).toBe(false);
+    markLimited(on('sonnet'), until); // a limit with no family rests everything
+    expect(isLimited(on('opus'))).toBe(true);
+    clearLimit('claude:scoped');
+  });
+});

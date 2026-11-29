@@ -456,6 +456,8 @@ export interface AccountState {
   resetsAt?: string;
   /** The harness will not use this account before this time. */
   limitedUntil?: string;
+  /** Limits that stop one model family only (for example Claude's weekly Opus limit): family -> resting until. Other models on the account keep working. */
+  modelLimits?: Record<string, string>;
   lastLimitAt?: string;
   /** Every usage window the tool reported (for example a weekly one), by the tool's own name for it. */
   windows?: Record<string, UsageWindow>;

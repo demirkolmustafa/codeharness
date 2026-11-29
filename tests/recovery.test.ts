@@ -26,8 +26,12 @@ describe('keeping unrelated credentials away from agents and tests', () => {
 
   it('withholds infrastructure credentials from an agent but leaves the tool its own sign-in', () => {
     const a = agentEnv('claude', env, true);
-    expect(a.withheld).toEqual(['AWS_SECRET_ACCESS_KEY', 'DATABASE_URL', 'GITHUB_TOKEN', 'PROD_DATABASE_URL', 'SSH_AUTH_SOCK']);
-    expect(a.env).toMatchObject({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', EDITOR: 'vi' });
+    expect(a.withheld).toEqual(['ANTHROPIC_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'DATABASE_URL', 'GITHUB_TOKEN', 'PROD_DATABASE_URL', 'SSH_AUTH_SOCK']);
+    expect(agentEnv('claude', env, false).withheld).toEqual(['ANTHROPIC_API_KEY']); // even with the other shielding off
+    expect(agentEnv('claude', env, true, ['ANTHROPIC_API_KEY']).env.ANTHROPIC_API_KEY).toBe('k'); // unless the owner passes it through on purpose
+    expect(agentEnv('codex', env, false).env.ANTHROPIC_API_KEY).toBe('k');
+    expect(a.withheld).toContain('ANTHROPIC_API_KEY'); // a key from the terminal would switch Claude from the subscription to pay-per-use
+    expect(a.env).toMatchObject({ PATH: '/bin', OPENAI_API_KEY: 'o', EDITOR: 'vi' });
     expect(a.env.GITHUB_TOKEN).toBeUndefined();
   });
 

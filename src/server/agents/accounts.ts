@@ -13,19 +13,35 @@ function entry(all: Record<string, AccountState>, a: RoleAssignment): AccountSta
   return (all[key] ??= { key, agent: a.agent, profile: a.profile || 'default', runs: 0, seconds: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 });
 }
 
-export function isLimited(a: RoleAssignment, now = new Date()): boolean {
-  const until = loadAccounts()[accountKey(a)]?.limitedUntil;
-  return until !== undefined && new Date(until) > now;
+/**
+ * Some limits stop one model family, not the whole account. Claude Code names
+ * its weekly Opus and Sonnet windows separately; the names are from its own
+ * program text (2.1.332), not from a limit observed being reached.
+ */
+export const scopeOfWindow = (window?: string): string | undefined => (window === 'seven_day_opus' ? 'opus' : window === 'seven_day_sonnet' ? 'sonnet' : undefined);
+/** With no model named, the tool chooses, so a limit on any family may apply. */
+const affects = (scope: string, model: string) => model === '' || model.toLowerCase().includes(scope);
+
+/** Every time this assignment must rest until: the account's own limit, and any limit on its model family. */
+function rests(a: RoleAssignment, now: Date): Date[] {
+  const acc = loadAccounts()[accountKey(a)];
+  const times = [acc?.limitedUntil, ...Object.entries(acc?.modelLimits ?? {}).filter(([scope]) => affects(scope, a.model)).map(([, until]) => until)];
+  return times.filter((t): t is string => t !== undefined).map((t) => new Date(t)).filter((d) => d > now);
 }
 
-export function limitedUntil(a: RoleAssignment): Date | undefined {
-  const until = loadAccounts()[accountKey(a)]?.limitedUntil;
-  return until ? new Date(until) : undefined;
+export function isLimited(a: RoleAssignment, now = new Date()): boolean {
+  return rests(a, now).length > 0;
+}
+
+export function limitedUntil(a: RoleAssignment, now = new Date()): Date | undefined {
+  const times = rests(a, now);
+  return times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : undefined;
 }
 
 /** The fullest usage window of an account that has not reset yet (0 to 1 and beyond), or undefined if the tool reports none. */
 export function fullestWindow(a: RoleAssignment, now = new Date()): number | undefined {
-  const windows = Object.values(loadAccounts()[accountKey(a)]?.windows ?? {}).filter((w) => !w.resetsAt || new Date(w.resetsAt) > now);
+  // A window that belongs to another model family says nothing about this assignment.
+  const windows = Object.entries(loadAccounts()[accountKey(a)]?.windows ?? {}).filter(([name, w]) => (!w.resetsAt || new Date(w.resetsAt) > now) && (!scopeOfWindow(name) || affects(scopeOfWindow(name)!, a.model))).map(([, w]) => w);
   return windows.length ? Math.max(...windows.map((w) => w.utilization)) : undefined;
 }
 
@@ -79,10 +95,12 @@ export function recordLimits(a: RoleAssignment, limit: LimitInfo): void {
   emit({ type: 'accounts' });
 }
 
-export function markLimited(a: RoleAssignment, until: Date): void {
+/** `scope`: the limit stops one model family only, so only that family rests. */
+export function markLimited(a: RoleAssignment, until: Date, scope?: string): void {
   const all = loadAccounts();
   const acc = entry(all, a);
-  acc.limitedUntil = until.toISOString();
+  if (scope) (acc.modelLimits ??= {})[scope] = until.toISOString();
+  else acc.limitedUntil = until.toISOString();
   acc.lastLimitAt = new Date().toISOString();
   saveAccounts(all);
   emit({ type: 'accounts' });
@@ -90,7 +108,10 @@ export function markLimited(a: RoleAssignment, until: Date): void {
 
 export function clearLimit(key: string): void {
   const all = loadAccounts();
-  if (all[key]) delete all[key].limitedUntil;
+  if (all[key]) {
+    delete all[key].limitedUntil;
+    delete all[key].modelLimits;
+  }
   saveAccounts(all);
   emit({ type: 'accounts' });
 }

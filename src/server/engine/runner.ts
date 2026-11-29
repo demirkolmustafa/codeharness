@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
 import type { Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
-import { accountKey, fullestWindow, isLimited, limitedUntil, looksLikeLimit, markLimited, nextReset, recordRun } from '../agents/accounts.ts';
+import { accountKey, fullestWindow, isLimited, limitedUntil, looksLikeLimit, markLimited, nextReset, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
@@ -256,9 +256,12 @@ async function runOnce(project: Project, job: AgentJob, assignment: RoleAssignme
 
     if (result.limit?.limited || looksLikeLimit(result.exitCode, tail)) {
       const until = result.limit?.resetsAt && result.limit.resetsAt > new Date() ? result.limit.resetsAt : new Date(Date.now() + settings.limitCooldownMinutes * 60_000);
-      markLimited(assignment, until);
+      const scope = scopeOfWindow(result.limit?.window);
+      markLimited(assignment, until, scope);
       run.status = 'error';
-      run.note = `Usage limit reached on ${accountKey(assignment)}. Resting this account until ${until.toLocaleString()} and switching to the next one.`;
+      run.note = scope
+        ? `The ${scope} limit was reached on ${accountKey(assignment)}. That model rests on this account until ${until.toLocaleString()}; other models on it can still be used. Switching to the next choice for this role.`
+        : `Usage limit reached on ${accountKey(assignment)}. Resting this account until ${until.toLocaleString()} and switching to the next one.`;
       log(`\n[harness] ${run.note}\n`);
       return { run, limited: true };
     }

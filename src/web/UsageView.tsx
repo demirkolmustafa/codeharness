@@ -71,6 +71,9 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
       </div>
 
       {windows.length === 0 && <p className="muted small">This tool has not reported a usage window{account.agent === 'claude' || account.agent === 'codex' ? ' yet. Press "Check now" or run a project.' : '. Only Claude Code and Codex report one at present.'}</p>}
+      {Object.entries(account.modelLimits ?? {}).filter(([, t]) => new Date(t).getTime() > now).map(([family, t]) => (
+        <p key={family} className="bad-text small">The {family} model has reached its own limit on this account and rests {until(t, now)}. Other models on this account still work.</p>
+      ))}
       {(account.plan || account.resetCredits !== undefined) && (
         <p className="muted small">
           {account.plan && <>Plan: {account.plan}. </>}

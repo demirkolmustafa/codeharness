@@ -270,6 +270,8 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>
               Your terminal often holds keys for cloud accounts, source hosting, databases and your SSH agent. With this on, agents start without them, and a project's
               own test commands start with no credentials at all. Each tool keeps its own sign-in. Every run's log lists the names that were withheld.
+              {' '}An <code>ANTHROPIC_API_KEY</code> set in your terminal is never passed to Claude Code, even with this off: it would make Claude bill that key per use
+              and ignore your subscription. To use a key on purpose, put it in an account profile or in the list below.
             </small>
           </span>
         </label>

@@ -38,11 +38,19 @@ function filter(env: NodeJS.ProcessEnv, drop: (name: string) => boolean, keep: s
   return { env: out, withheld: withheld.sort() };
 }
 
+/**
+ * A key that happens to be set in the terminal makes Claude Code bill that key
+ * per use instead of using the subscription it is signed in with. So it is not
+ * handed on by accident, whether or not the other shielding is on. To use a key
+ * on purpose, put it in an account profile or in the pass-through list.
+ */
+const BILLING: Partial<Record<AgentId, RegExp>> = { claude: /^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN)$/ };
+
 /** Environment for an agent tool: everything except infrastructure credentials it has no use for. */
 export function agentEnv(agent: AgentId, env: NodeJS.ProcessEnv, enabled: boolean, keep: string[] = []): Shielded {
-  if (!enabled) return { env: { ...env }, withheld: [] };
+  const billing = BILLING[agent];
   const allow = needed(agent, env);
-  return filter(env, (name) => INFRASTRUCTURE.test(name) && !allow?.test(name), keep);
+  return filter(env, (name) => !!billing?.test(name) || (enabled && INFRASTRUCTURE.test(name) && !allow?.test(name)), keep);
 }
 
 /** Environment for a project's own test commands: no credentials of any kind, including the AI providers' keys. */
