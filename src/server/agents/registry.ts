@@ -7,13 +7,16 @@ import { mockAdapter } from './mock.ts';
 
 const CLI_IDS = ['claude', 'codex', 'gemini', 'opencode'] as const;
 
+/** How many agents work at the same time unless the owner says otherwise. The harness's own tests pin it to one, so their order of events is fixed. */
+const DEFAULT_PARALLEL_AGENTS = Math.min(8, Math.max(1, Number(process.env.CODEHARNESS_DEFAULT_AGENTS) || 3));
+
 export function defaultSettings(preferred: AgentId = 'claude'): Settings {
   const roles = Object.fromEntries(ROLES.map((r) => [r, { agent: preferred, model: '' }])) as Settings['roles'];
   const agents = Object.fromEntries(
     CLI_IDS.map((id) => [id, { command: CLI_SPECS[id].defaultCommand, extraArgs: [] }]),
   ) as unknown as Settings['agents'];
   const fallbacks = Object.fromEntries(ROLES.map((r) => [r, []])) as unknown as Settings['fallbacks'];
-  return { roles, agents, maxFixAttempts: 3, runTimeoutMinutes: 30, maxQuestionRounds: 6, parallelAgents: 1, shieldCredentials: true, passThroughEnv: [], agentVoice: 'ultracave', profiles: [], fallbacks, limitCooldownMinutes: 60, switchThreshold: 0.95, preferSoonestReset: true, waitForReset: false, maxWaitHours: 12 };
+  return { roles, agents, maxFixAttempts: 3, runTimeoutMinutes: 30, maxQuestionRounds: 6, parallelAgents: DEFAULT_PARALLEL_AGENTS, shieldCredentials: true, passThroughEnv: [], agentVoice: 'ultracave', profiles: [], fallbacks, limitCooldownMinutes: 60, switchThreshold: 0.95, preferSoonestReset: true, waitForReset: false, maxWaitHours: 12 };
 }
 
 export function getSettings(): Settings {

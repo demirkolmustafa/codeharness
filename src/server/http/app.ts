@@ -60,7 +60,7 @@ const SettingsBody = z.object({
   waitForReset: z.boolean().default(false),
   maxWaitHours: z.number().min(0.01).max(168).default(12),
   maxQuestionRounds: z.number().int().min(1).max(20).default(6),
-  parallelAgents: z.number().int().min(1).max(8).default(1),
+  parallelAgents: z.number().int().min(1).max(8).default(3),
   shieldCredentials: z.boolean().default(true),
   codexSandboxNetwork: z.boolean().default(false),
   prReaction: z.enum(PR_REACTIONS).default('observe'),

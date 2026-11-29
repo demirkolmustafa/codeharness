@@ -8,3 +8,4 @@ process.env.CODEHARNESS_HOME = path.join(root, 'home');
 process.env.CODEHARNESS_WORKSPACES = path.join(root, 'workspaces');
 process.env.CODEHARNESS_MOCK_DELAY_MS = '0';
 process.env.CODEHARNESS_MOCK_IDEAS = '0';
+process.env.CODEHARNESS_DEFAULT_AGENTS = '1'; // one agent at a time unless a test asks for more, so the order of events is fixed
