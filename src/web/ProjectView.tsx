@@ -1,3 +1,4 @@
+import { FeatureMap, MarketFindings } from './MarketView.tsx';
 import { ProofCard } from './Proof.tsx';
 import { RequestsCard } from './Requests.tsx';
 import { Journey, Scorecard, TeamBoard } from './Glance.tsx';
@@ -253,6 +254,8 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
   const explaining = project.runs.some((r) => r.task === 'explain' && r.status === 'running');
   const sorting = gate.stage === 'ideas' && project.ideas && !project.ideas.decided;
   const [fate, setFate] = useState<Record<string, IdeaDecision>>({});
+  const mapping = gate.market && project.market && !project.market.decided;
+  const [placed, setPlaced] = useState<Record<string, IdeaDecision>>({});
   const unsorted = sorting ? project.ideas!.items.filter((i) => !fate[i.id]).length : 0;
   const choosing = gate.stage === 'improve' && !gate.ticketId && project.refactoring && !project.refactoring.decided;
   const [picked, setPicked] = useState<string[]>(() => (project.refactoring?.candidates ?? []).filter((c) => c.value === 'high' && c.risk !== 'high').map((c) => c.id));
@@ -290,6 +293,7 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
         <button type="button" className="link" disabled={explaining} onClick={onExplain}>{explaining ? 'Writing a simpler explanation…' : gate.simple ? 'Explain it again' : 'Explain this more simply'}</button>
         <button type="button" className="link" onClick={() => onAsk(`I am being asked to decide on "${gate.title}". Help me understand it, tell me my options and what you recommend.`)}>Ask the advisor about this</button>
       </p>
+      {mapping && <><FeatureMap market={project.market!} choices={placed} onChoose={(fid, d) => setPlaced((x) => ({ ...x, [fid]: d }))} /><MarketFindings market={project.market!} /></>}
       {gate.stage === 'plan' && <PlanView tickets={project.tickets} />}
       {esc && !asking && (
         <div className="ask">
@@ -419,7 +423,8 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
       )}
       <div className="actions">
         {sorting && <button className="btn primary" disabled={unsorted > 0} onClick={() => onDecide('approve', '', undefined, fate)}>{unsorted > 0 ? `${unsorted} still to decide` : 'Confirm these decisions'}</button>}
-        {!sorting && !asking && <button className="btn primary" disabled={wantsInfo && (unanswered > 0 || !answerText)} onClick={() => onDecide('approve', esc ? answerText : '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : wantsInfo ? (unanswered > 0 ? `${unanswered} still to answer` : 'Send my answer') : esc ? (note.trim() ? 'Approve and send this note' : 'Approve the request') : 'Approve and continue'}</button>}
+        {mapping && <button className="btn primary" onClick={() => onDecide('approve', '', undefined, { ...Object.fromEntries(project.market!.features.map((f) => [f.id, f.suggested])), ...placed })}>Confirm these choices</button>}
+        {!sorting && !mapping && !asking && <button className="btn primary" disabled={wantsInfo && (unanswered > 0 || !answerText)} onClick={() => onDecide('approve', esc ? answerText : '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : wantsInfo ? (unanswered > 0 ? `${unanswered} still to answer` : 'Send my answer') : esc ? (note.trim() ? 'Approve and send this note' : 'Approve the request') : 'Approve and continue'}</button>}
         {!sorting && !asking && <button className="btn" onClick={() => setAsking(true)}>{choosing ? 'Ask for a different review' : wantsInfo ? 'I cannot answer this' : esc ? 'Decline' : 'Request changes'}</button>}
         {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>{wantsInfo ? 'Send this instead' : gate.escalation ? 'Decline with this answer' : 'Send feedback'}</button>}
         {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}

@@ -1,3 +1,4 @@
+import { FeatureMap, MarketFindings } from './MarketView.tsx';
 import { useState } from 'react';
 import type { Example, Project, ScreenSketches } from '../shared/types.ts';
 import { api } from './api.ts';
@@ -131,6 +132,14 @@ export function ProductView({ project, onChanged }: { project: Project; onChange
         )}
         {error && <p className="bad-text">{error}</p>}
       </section>
+      {project.market && (project.market.products.length > 0 || project.market.complaints.length > 0 || project.market.reusable.length > 0) && (
+        <section className="card">
+          <h3>The market</h3>
+          <p className="muted small">What similar products do, found before the specification was written, and how you sorted their features. The full record is in <code>docs/market.md</code>.</p>
+          <FeatureMap market={project.market} />
+          <MarketFindings market={project.market} />
+        </section>
+      )}
       {project.outcomes && project.outcomes.length > 0 && (
         <section className="card">
           <h3>What success looks like</h3>

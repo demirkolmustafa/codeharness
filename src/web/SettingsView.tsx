@@ -282,6 +282,13 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>One reviewer checks only that the ticket does what the specification asks. A second checks only how the code is written: the project's own standards, plus twelve well-known signs of code that will be hard to change. Kept apart so that neither hides the other. This roughly doubles the review runs per ticket.</small>
           </span>
         </label>
+        <label className={`choice ${settings.marketResearch !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.marketResearch !== false} onChange={(e) => edit((d) => { d.marketResearch = e.target.checked; })} />
+          <span>
+            <strong>Look at the market before specifying</strong>
+            <small>After your first answers, three researchers look at similar products, open-source projects the team could build on, and what users complain about. You then sort the features they found into now, later or not for us, and the analyst's further questions build on that. Adds three agent runs per project, once. It needs a tool that can reach the internet; if it cannot, everything it shows you is marked as not verified.</small>
+          </span>
+        </label>
         <label className={`choice ${settings.designTwice !== false ? 'selected' : ''}`}>
           <input type="checkbox" checked={settings.designTwice !== false} onChange={(e) => edit((d) => { d.designTwice = e.target.checked; })} />
           <span>

@@ -1,6 +1,6 @@
 # Task: suggest further ideas for the product
 
-Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md` and `docs/glossary.md`.
+Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md` and `docs/glossary.md`, and `docs/market.md` if it exists. That file shows what similar products do and how the owner already sorted their features: suggest again only what they put off for later and what would answer a complaint listed there; leave out what they refused.
 
 The specification covers what the product owner asked for. Now think about what would make this product noticeably more useful to the users named in the brief, beyond what was asked. The product owner will sort each suggestion into "build now", "later version" or "not wanted", so give them real choices.
 

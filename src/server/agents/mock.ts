@@ -292,6 +292,21 @@ export const mockAdapter: AgentAdapter = {
         if (has('hopelessfix')) write(cwd, 'src/greet.js', greetJs('name is required', 'Hi ${name}'));
         break;
       }
+      case 'market_products':
+        // Scenario: a researcher that fails; the others still report.
+        if (has('lostproducts')) return { exitCode: 1, timedOut: false };
+        write(cwd, out, json({ checked: has('online'), note: has('online') ? '' : 'No internet access; from memory.', products: [{ name: 'HelloBot', url: has('online') ? 'https://hellobot.example' : 'not a link', what: 'Greets visitors on a website.', pricing: 'Free for one site, then monthly.' }, { name: 'Greetly', what: 'Sends greetings by email.', pricing: '' }], features: [
+          { name: 'Greeting by name', what: 'A person is greeted with their own name.', prevalence: 'standard', products: ['HelloBot', 'Greetly', 'Made-up product'], suggested: 'now', why: 'It is the one essential job you named.' },
+          { name: 'Several languages', what: 'The greeting can be given in other languages.', prevalence: 'common', products: ['HelloBot'], suggested: 'later', why: 'Useful, but the product works without it.' },
+          { name: 'Animated greeting', what: 'The greeting moves across the screen.', prevalence: 'rare', products: ['Greetly'], suggested: 'no', why: 'It does not serve your goal.' },
+        ], differ: 'Yours runs on a person\'s own computer. The others need an account.', pricing: 'Most are free for light use and charge monthly beyond that.' }));
+        break;
+      case 'market_opensource':
+        write(cwd, out, json({ checked: has('online'), note: '', reusable: [{ name: 'greet-kit', url: 'https://example.org/greet-kit', does: 'Builds greetings in many languages.', licence: 'MIT', maintained: 'Changed last month.', caution: '' }] }));
+        break;
+      case 'market_practice':
+        write(cwd, out, json({ checked: has('online'), note: '', complaints: [{ text: 'It greets me with the wrong name after I change it.', about: 'HelloBot', source: 'https://example.org/reviews', decision: 'How quickly a changed name must take effect.' }], practices: [{ text: 'Never store a name longer than needed.', source: '', decision: 'Whether names are kept at all.' }] }));
+        break;
       case 'change_triage':
         write(cwd, out, json({ size: has('bigchange') ? 'large' : 'small', summary: 'People can ask for the greeting in capital letters.', questions: [{ id: 'q1', title: 'How loud', question: 'Should the loud greeting be all capitals?', why: 'It decides what people see.', options: ['Yes', 'No'], recommended: 'Yes' }] }));
         break;

@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Attempt, Autonomy, ChangeRequest, DesignOption, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, StandardsReview, TestFinding, Ticket } from '../../shared/types.ts';
-import { AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
+import type { Attempt, Autonomy, ChangeRequest, Market, DesignOption, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, StandardsReview, TestFinding, Ticket } from '../../shared/types.ts';
+import { IDEA_DECISIONS, AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { chainFor, getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
@@ -463,6 +463,19 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
     }
     ticket.status = 'todo';
     project.status = 'idle';
+  } else if (gate.market && project.market) {
+    if (decision === 'approve') {
+      // Every feature gets a decision. What the owner did not touch keeps the researcher's suggestion, which they saw.
+      for (const f of project.market.features) f.decision = choices?.[f.id] ?? f.suggested;
+      project.market.decided = true;
+      writeMarketDoc(project);
+      await commitAll(project.workspace, 'docs: the market, and how its features were sorted');
+    } else {
+      if (!feedback.trim()) throw new Error('Please say what the research missed or got wrong.');
+      project.marketNote = feedback;
+      project.market = undefined;
+    }
+    project.status = 'idle';
   } else if (gate.change) {
     const asked = project.requests?.find((r) => r.id === gate.change);
     if (decision !== 'approve') {
@@ -574,10 +587,12 @@ async function step(project: Project): Promise<void> {
     case 'discover': {
       await checkoutMain(ws);
       if (!project.clarify.discoverDone && !project.feedback.discover) {
-        if (await askNextRound(project, 'discover', 'questions')) return;
+        // Once the owner has said what they want, look at what exists; every later question can then draw on it.
+        if (await marketStep(project)) return;
+        if (await askNextRound(project, 'discover', 'questions', { market: marketBlock(project) })) return;
       }
       clearOpenItems(ws);
-      await runAgent(project, { role: 'analyst', task: 'brief', vars: { answers: answersText(project, 'discover'), feedback: feedbackBlock(project.feedback.discover), openPolicy: openPolicy(project, 'discover') } });
+      await runAgent(project, { role: 'analyst', task: 'brief', vars: { market: marketBlock(project), answers: answersText(project, 'discover'), feedback: feedbackBlock(project.feedback.discover), openPolicy: openPolicy(project, 'discover') } });
       requireFile(ws, 'docs/brief.md', 'analyst');
       // Anything the analyst had to assume while writing goes back to the owner as another round.
       if (reopenForAssumptions(project, 'discover', ['docs/brief.md'])) {
@@ -590,7 +605,7 @@ async function step(project: Project): Promise<void> {
         ['What to check', ['Does it describe the product you have in mind?', 'Is anything important missing, or there that you do not want?']],
         ['Worth knowing', [remainingNote(project, 'discover', ['docs/brief.md'])]],
         ['What your approval does', ['The team goes on to write the specification: concrete examples of correct behaviour.', 'To correct the brief, choose "Request changes" and say what in your own words.']],
-      ), artifacts: existing(ws, ['docs/brief.md', 'docs/glossary.md']) });
+      ), artifacts: existing(ws, ['docs/brief.md', 'docs/glossary.md', 'docs/market.md']) });
       return;
     }
     case 'spec': {
@@ -2014,6 +2029,131 @@ function chooseRefactors(project: Project, ids: string[]): void {
     });
   }
   r.decided = true;
+}
+
+// ---------- what exists on the market ----------
+
+const short = (max: number) => z.string().max(max).default('');
+const link = z.string().max(500).optional().transform((u) => (u && /^https?:\/\/[^\s]+$/.test(u) ? u : undefined));
+const researched = { checked: z.boolean().default(false), note: short(800) };
+const ProductsSchema = z.object({
+  ...researched,
+  products: z.array(z.object({ name: z.string().min(1).max(120), url: link, what: short(400), pricing: short(400) })).max(8).default([]),
+  features: z.array(z.object({ name: z.string().min(1).max(120), what: short(400), prevalence: z.enum(['standard', 'common', 'rare']).catch('common'), products: z.array(z.string().max(120)).max(8).default([]), suggested: z.enum(IDEA_DECISIONS).catch('later'), why: short(400) })).max(24).default([]),
+  differ: short(900),
+  pricing: short(600),
+});
+const OpenSourceSchema = z.object({ ...researched, reusable: z.array(z.object({ name: z.string().min(1).max(160), url: link, does: short(400), licence: short(120), maintained: short(300), caution: short(400) })).max(6).default([]) });
+const PracticeSchema = z.object({
+  ...researched,
+  complaints: z.array(z.object({ text: z.string().min(1).max(500), about: short(160), source: link, decision: short(400) })).max(8).default([]),
+  practices: z.array(z.object({ text: z.string().min(1).max(500), source: link, decision: short(400) })).max(6).default([]),
+});
+
+/**
+ * Look at the market once the owner has answered the first questions, and put
+ * the features found in front of them to sort. Three researchers work apart:
+ * similar products, open-source projects to build on, and what users complain
+ * about. It is help, never a gate on the project: whatever a researcher cannot
+ * produce is simply absent. Returns true if the project now waits for the owner.
+ */
+async function marketStep(project: Project): Promise<boolean> {
+  const settings = getSettings();
+  const answered = project.questions.filter((q) => q.stage === 'discover');
+  if (settings.marketResearch === false || answered.length === 0 || answered.some((q) => q.answer === undefined)) return false;
+  if (!project.market) {
+    const ws = project.workspace;
+    const sha = await shaOf(ws, 'HEAD');
+    const vars = { answers: answersText(project, 'discover') + (project.marketNote ? `\n\nAn earlier round of this research was sent back by the product owner, who said:\n\n> ${project.marketNote.replace(/\n/g, '\n> ')}` : '') };
+    const inCopy = async <T,>(name: string, task: 'market_products' | 'market_opensource' | 'market_practice', schema: z.ZodType<T>): Promise<T | undefined> => {
+      const dir = workDir(project.id, name);
+      try {
+        await checkoutClean(ws, sha, dir);
+        return await runAgentForJson(project, { role: 'analyst', task, cwd: dir, label: { market_products: 'similar products', market_opensource: 'open-source projects', market_practice: 'complaints and good practice' }[task], outputFile: `.harness/tmp/${task}.json`, vars }, schema);
+      } catch {
+        return undefined;
+      } finally {
+        await removeClean(ws, dir).catch(() => undefined);
+      }
+    };
+    const jobs = [() => inCopy('market-products', 'market_products', ProductsSchema), () => inCopy('market-opensource', 'market_opensource', OpenSourceSchema), () => inCopy('market-practice', 'market_practice', PracticeSchema)] as const;
+    const [products, open, practice] = settings.parallelAgents > 1 ? await Promise.all([jobs[0](), jobs[1](), jobs[2]()]) : [await jobs[0](), await jobs[1](), await jobs[2]()];
+    const came = [products, open, practice].filter((x) => x !== undefined);
+    const names = new Set((products?.products ?? []).map((p) => p.name));
+    project.market = {
+      at: new Date().toISOString(),
+      // Verified only if every researcher that answered says it read its sources.
+      checked: came.length > 0 && came.every((x) => x.checked),
+      notes: came.map((x) => x.note).filter(Boolean),
+      products: products?.products ?? [],
+      features: (products?.features ?? []).map((f, i) => ({ ...f, id: `F${i + 1}`, products: f.products.filter((p) => names.has(p)), why: f.why || undefined })),
+      differ: products?.differ || undefined,
+      pricing: products?.pricing || undefined,
+      complaints: practice?.complaints ?? [],
+      practices: practice?.practices ?? [],
+      reusable: open?.reusable ?? [],
+      decided: false,
+    };
+    project.marketNote = undefined;
+    if (project.market.features.length === 0) {
+      project.market.decided = true; // nothing to sort; whatever else was found still informs the questions
+      writeMarketDoc(project);
+      await commitAll(ws, 'docs: the market');
+    }
+    persist(project);
+  }
+  const m = project.market;
+  if (m.decided) return false;
+  project.gate = { stage: 'discover', market: true, title: 'What similar products do: choose what yours should', summary: gateText(
+    ['What this is', [`Before the specification is written, three researchers looked at what already exists: ${plural(m.products.length, 'similar product')}, ${plural(m.reusable.length, 'open-source project')} the team could build on, and ${plural(m.complaints.length, 'thing')} users of such products complain about.`, m.checked ? 'They read the products\' own pages; each entry has its address.' : '**Nothing here was checked against current sources**, because a researcher had no internet access. Treat it as the agents\' memory, which may be out of date or wrong.']],
+    ['What to do', [`Below is a map of ${plural(m.features.length, 'feature')}. For each one, choose: in the first version, later, or not for us.`, 'A suggestion is marked on each row; change any you disagree with.', 'A small first version that works beats a large one that might: "later" is a good answer.']],
+    ['Where your idea differs', m.differ ? sentences(m.differ).slice(0, 3) : []],
+    ['What your choices do', ['The analyst\'s next questions go deeper into what you chose for the first version, and leave the rest alone.', 'Nothing is built because another product has it. Only what you choose here, and later approve as examples, is built.']],
+  ), artifacts: [] };
+  project.status = 'awaiting_approval';
+  return true;
+}
+
+/** The research and the owner's sorting, as text for the analyst's next questions and the brief. */
+function marketBlock(project: Project): string {
+  const m = project.market;
+  if (!m || (m.products.length === 0 && m.complaints.length === 0 && m.practices.length === 0 && m.reusable.length === 0)) return '';
+  const of = (d: string) => m.features.filter((f) => (f.decision ?? f.suggested) === d);
+  const line = (f: Market['features'][number]) => `- ${f.name}: ${f.what} (${f.prevalence} among similar products)`;
+  return [
+    '## What the market research found',
+    m.checked ? 'Researchers read the sources themselves.' : 'NOT VERIFIED: the researchers had no internet access, so this is from memory. Do not present any of it to the product owner as fact.',
+    m.products.length ? `Similar products:\n${m.products.map((p) => `- ${p.name}: ${p.what}${p.pricing ? ` Charges: ${p.pricing}` : ''}`).join('\n')}` : '',
+    of('now').length ? `Features the product owner chose FOR THE FIRST VERSION:\n${of('now').map(line).join('\n')}` : '',
+    of('later').length ? `Features the product owner put off for LATER (not in the first version):\n${of('later').map(line).join('\n')}` : '',
+    of('no').length ? `Features the product owner REFUSED (do not raise them again):\n${of('no').map(line).join('\n')}` : '',
+    m.differ ? `Where this idea differs: ${m.differ}` : '',
+    m.pricing ? `How such products usually charge: ${m.pricing}` : '',
+    m.complaints.length ? `What users of similar products complain about:\n${m.complaints.map((c) => `- ${c.text}${c.about ? ` (${c.about})` : ''}${c.decision ? ` Decision it raises: ${c.decision}` : ''}`).join('\n')}` : '',
+    m.practices.length ? `Good practice for products like this:\n${m.practices.map((c) => `- ${c.text}${c.decision ? ` Decision it raises: ${c.decision}` : ''}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+/** The readable record of the research, generated from what is stored so the two cannot drift apart. */
+function writeMarketDoc(project: Project): void {
+  const m = project.market;
+  if (!m) return;
+  const src = (u?: string) => (u ? ` ([source](${u}))` : '');
+  const words = { now: 'In the first version', later: 'Later', no: 'Not for us' };
+  const text = [
+    `# The market for ${project.name}`,
+    `Researched ${m.at.slice(0, 10)}. ${m.checked ? 'The researchers read each source themselves.' : '**Not checked against current sources: no internet access was available. Everything below is from the agents\' memory and may be out of date or wrong.**'}`,
+    m.notes.length ? `Notes from the researchers:\n${m.notes.map((n) => `- ${n}`).join('\n')}` : '',
+    m.differ ? `## Where this product differs\n\n${m.differ}` : '',
+    m.products.length ? `## Similar products\n\n${m.products.map((p) => `- **${p.name}**${src(p.url)}: ${p.what}${p.pricing ? ` Charges: ${p.pricing}` : ''}`).join('\n')}` : '',
+    m.pricing ? `## How such products charge\n\n${m.pricing}` : '',
+    m.features.length ? `## Features, and what the product owner decided\n\n| Feature | What it is | How common | Which products | Decision |\n|---|---|---|---|---|\n${m.features.map((f) => `| ${cell(f.name)} | ${cell(f.what)} | ${f.prevalence} | ${cell(f.products.join(', ') || 'not recorded')} | ${words[f.decision ?? f.suggested]} |`).join('\n')}` : '',
+    m.complaints.length ? `## What users complain about\n\n${m.complaints.map((c) => `- ${c.text}${c.about ? ` (${c.about})` : ''}${src(c.source)}`).join('\n')}` : '',
+    m.practices.length ? `## Good practice\n\n${m.practices.map((c) => `- ${c.text}${src(c.source)}`).join('\n')}` : '',
+    m.reusable.length ? `## Open-source projects the team could build on\n\n${m.reusable.map((r) => `- **${r.name}**${src(r.url)}: ${r.does} Licence: ${r.licence || 'not found'}. ${r.maintained ?? ''}${r.caution ? ` Caution: ${r.caution}` : ''}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+  fs.mkdirSync(path.join(project.workspace, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(project.workspace, 'docs/market.md'), `${text}\n`);
 }
 
 // ---------- requests on a finished product ----------

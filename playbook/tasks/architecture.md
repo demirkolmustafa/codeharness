@@ -1,6 +1,6 @@
 # Task: design the architecture
 
-Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md`, `docs/ux.md` and `docs/glossary.md`, and `docs/research.md` if it exists: it holds facts looked up for this design, with their sources. Where it says a fact was not checked, treat that fact as a guess. The architecture must be able to deliver the flows and access rules in `docs/ux.md`.
+Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md`, `docs/ux.md` and `docs/glossary.md`, `docs/market.md` if it exists (its section on open-source projects lists work the team could build on, with licences), and `docs/research.md` if it exists: it holds facts looked up for this design, with their sources. Where it says a fact was not checked, treat that fact as a guess. The architecture must be able to deliver the flows and access rules in `docs/ux.md`.
 
 {{feedback}}
 

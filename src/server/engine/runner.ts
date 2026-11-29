@@ -104,6 +104,9 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'premortem':
     case 'change_triage':
     case 'change_plan':
+    case 'market_products':
+    case 'market_opensource':
+    case 'market_practice':
     case 'review_standards':
     case 'interface_design':
     case 'arch_map':

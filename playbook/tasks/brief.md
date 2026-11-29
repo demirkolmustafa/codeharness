@@ -10,13 +10,16 @@ Their answers to the discovery interview:
 
 {{feedback}}
 
+{{market}}
+
 Write `docs/brief.md`, one page, with these sections:
 
 - **Goal**: the change this product should bring about, stated so that someone could later check whether it happened.
 - **What success looks like**: the two or three measurable signs the owner named that would show the product is doing its job, each with how it would be measured. If the owner named none, write the two most natural ones for this product and mark them as your suggestion.
 - **Users** and the problem they have today.
 - **First version**: the three to five capabilities it must have, each tied to the goal.
-- **Not in the first version.**
+- **Not in the first version.** Include the features the owner put off for later or refused when sorting the market research, if any.
+- **Where it differs**, if market research was done: one or two sentences on what sets this product apart from the similar ones, and what it deliberately leaves out.
 - **Constraints**: data sensitivity, spending limits, platforms, things that must never happen.
 
 **Unsettled points.** {{openPolicy}}

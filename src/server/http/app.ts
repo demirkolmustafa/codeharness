@@ -70,6 +70,7 @@ const SettingsBody = z.object({
   modelCascade: z.boolean().default(true),
   mutationTesting: z.boolean().default(true),
   twoPartReview: z.boolean().default(true),
+  marketResearch: z.boolean().default(true),
   research: z.boolean().default(true),
   designTwice: z.boolean().default(true),
   secondOpinions: z.boolean().default(true),

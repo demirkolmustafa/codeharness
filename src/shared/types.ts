@@ -79,6 +79,9 @@ export type TaskId =
   | 'severity_check'
   | 'threat_model'
   | 'premortem'
+  | 'market_products'
+  | 'market_opensource'
+  | 'market_practice'
   | 'change_triage'
   | 'change_spec'
   | 'change_design'
@@ -393,6 +396,8 @@ export interface Gate {
   /** Why this stop happened regardless of the autonomy level. */
   reasons?: string[];
   escalation?: Escalation;
+  /** Set when this stop is for the owner to sort the features found on the market. */
+  market?: boolean;
   /** Set when this approval is about how a request changes the specification, before any ticket for it is planned. */
   change?: string;
   /** The same message rewritten in simpler words, when the owner asked for that. */
@@ -552,6 +557,23 @@ export interface Run {
   diary?: DiaryLine[];
 }
 
+/** What similar products do, found before the specification is written, and how the owner sorted their features. */
+export interface Market {
+  at: string;
+  /** False when a researcher could not reach the internet, so nothing below was verified. */
+  checked: boolean;
+  notes: string[];
+  products: { name: string; url?: string; what: string; pricing?: string }[];
+  features: { id: string; name: string; what: string; prevalence: 'standard' | 'common' | 'rare'; products: string[]; suggested: IdeaDecision; why?: string; decision?: IdeaDecision }[];
+  differ?: string;
+  pricing?: string;
+  complaints: { text: string; about?: string; source?: string; decision?: string }[];
+  practices: { text: string; source?: string; decision?: string }[];
+  reusable: { name: string; url?: string; does: string; licence?: string; maintained?: string; caution?: string }[];
+  /** True once the owner has sorted the features (or there were none to sort). */
+  decided: boolean;
+}
+
 export const REQUEST_KINDS = ['fault', 'new'] as const;
 /** Something the owner asks of a product that is already built: a fault to put right, or something new. */
 export interface ChangeRequest {
@@ -651,6 +673,9 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  market?: Market;
+  /** What the owner said when sending the market research back to be done again. */
+  marketNote?: string;
   /** What the owner has asked for since the first version, in the order it will be built. */
   requests?: ChangeRequest[];
   /** The version of the product: 1 when first finished, one more with each request built. */
@@ -765,6 +790,8 @@ export interface Settings {
   agentVoice: Voice;
   /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
   codexSandboxNetwork?: boolean;
+  /** Look at similar products, open-source projects and user complaints before the specification is written. */
+  marketResearch?: boolean;
   /** Two separate reviews per ticket: one against the specification, one against the project's standards. */
   twoPartReview?: boolean;
   /** Look up current documentation before the design is fixed. */

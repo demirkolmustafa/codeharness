@@ -607,3 +607,19 @@ details.tech { margin: 0 .2rem .4rem; } details.tech > summary { cursor: pointer
 .proof-k { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .proof-step code { overflow-wrap: anywhere; font-size: .78rem; }
 .proof-arrow { align-self: center; font-size: 1.3rem; color: var(--muted); }
+
+.fmap-wrap { overflow-x: auto; margin: .6rem 0; }
+.fmap { border-collapse: collapse; width: 100%; font-size: .92rem; }
+.fmap th, .fmap td { border-bottom: 1px solid var(--line); padding: .45rem .5rem; text-align: left; vertical-align: top; }
+.fmap thead th { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.fmap .fmap-p { text-align: center; width: 5.5rem; }
+.fmap tbody th { font-weight: 400; min-width: 15rem; }
+.fmap-what { display: block; margin-top: .15rem; }
+.fmap-yes { color: var(--ok); font-size: 1.1rem; } .fmap-no { color: var(--muted); }
+.fmap-row.no tbody th, .fmap-row.no th strong { color: var(--muted); }
+.fmap-choice { display: grid; gap: .2rem; min-width: 9.5rem; }
+.fmap-choice label { display: flex; gap: .35rem; align-items: center; padding: .15rem .45rem; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.fmap-choice label.on { border-color: var(--accent); font-weight: 600; } .fmap-choice label.on.now { border-color: var(--ok); }
+.market-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: .8rem; }
+.market-box { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin-bottom: .8rem; }
+.market-box h4 { margin: 0 0 .4rem; } .market-box ul { margin: 0; padding-left: 1.1rem; display: grid; gap: .4rem; } .market-box p { margin: .3rem 0; }

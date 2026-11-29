@@ -15,11 +15,14 @@ Your goal is a shared understanding with nothing left silently assumed. Think of
 - what the first version must and must not include, and what happens in the main situations a user will be in;
 - constraints: sensitive or personal data, money that may be spent on paid services, platforms it must run on, anything that must never happen.
 
+{{market}}
+
 ## What to ask in this round
 
 - **Every question that can be answered now:** the ones whose answer does not depend on a question that is still open. A question that depends on an answer you have not heard yet waits for a later round.
 - **Only what is new.** Follow up where an answer was vague, contradicts another answer, or opens a new decision. Some earlier questions may be points the analyst had assumed while drafting the brief, which the product owner has now confirmed or corrected; treat those answers like any other.
 - **In the first round, one question about success:** what two or three things, that could be seen or measured, would show this product is doing its job (for example "a post is judged in under two seconds", "I can set it up in five minutes without help"). Offer two or three concrete suggestions drawn from the idea as options. Leave it out if the owner has already said.
+- **Use what the market research found,** when it is given above. For each feature the owner chose for the first version, ask the decisions it opens (what exactly, the limits, the awkward cases). Turn the complaints and practices into questions where the owner has a real choice, and say in `context` what other products do. Leave alone the features the owner put off or refused.
 - At most 6 questions per round.
 
 {{include:questions}}

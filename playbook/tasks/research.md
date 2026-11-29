@@ -2,7 +2,7 @@
 
 The architect is about to choose how this product is built. Your job is to look up, now, the facts those choices depend on, so that nobody builds from memory that may be out of date.
 
-Read `docs/brief.md`, `docs/spec.md` and `docs/ux.md`.
+Read `docs/brief.md`, `docs/spec.md` and `docs/ux.md`, and `docs/market.md` if it exists. Check the open-source projects it lists before anything else: confirm each one's licence and current version at its repository.
 
 ## 1. List what needs checking
 
