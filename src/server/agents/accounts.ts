@@ -18,7 +18,11 @@ function entry(all: Record<string, AccountState>, a: RoleAssignment): AccountSta
  * its weekly Opus and Sonnet windows separately; the names are from its own
  * program text (2.1.332), not from a limit observed being reached.
  */
-export const scopeOfWindow = (window?: string): string | undefined => (window === 'seven_day_opus' ? 'opus' : window === 'seven_day_sonnet' ? 'sonnet' : undefined);
+export const scopeOfWindow = (window?: string): string | undefined => {
+  const family = /^seven_day_([a-z0-9_]+)$/.exec(window ?? '')?.[1];
+  // These two weekly windows are not about one model.
+  return family && family !== 'oauth_apps' && family !== 'overage_included' ? family : undefined;
+};
 /** With no model named, the tool chooses, so a limit on any family may apply. */
 const affects = (scope: string, model: string) => model === '' || model.toLowerCase().includes(scope);
 
@@ -102,6 +106,16 @@ export function markLimited(a: RoleAssignment, until: Date, scope?: string): voi
   if (scope) (acc.modelLimits ??= {})[scope] = until.toISOString();
   else acc.limitedUntil = until.toISOString();
   acc.lastLimitAt = new Date().toISOString();
+  saveAccounts(all);
+  emit({ type: 'accounts' });
+}
+
+/** The tool itself says the account is usable again: lift the rest on the whole account, but keep any limit on one model family. */
+export function clearGeneralLimit(a: RoleAssignment): void {
+  const all = loadAccounts();
+  const acc = all[accountKey(a)];
+  if (!acc?.limitedUntil) return;
+  delete acc.limitedUntil;
   saveAccounts(all);
   emit({ type: 'accounts' });
 }

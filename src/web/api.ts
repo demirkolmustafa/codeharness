@@ -32,7 +32,7 @@ export const api = {
   meta: (refresh = false) => call<Meta>('GET', `/api/meta${refresh ? '?refresh=1' : ''}`),
   saveSettings: (s: Settings) => call<Settings>('PUT', '/api/settings', s),
   clearLimit: (key: string) => call<{ ok: boolean }>('POST', `/api/accounts/${encodeURIComponent(key)}/clear-limit`, {}),
-  checkAccount: (key: string, afterReset = false) => call<{ ok: boolean; reported: boolean; model: string; output: string }>('POST', `/api/accounts/${encodeURIComponent(key)}/check`, { afterReset }),
+  checkAccount: (key: string, afterReset = false) => call<{ ok: boolean; reported: boolean; model: string; output: string; free?: boolean }>('POST', `/api/accounts/${encodeURIComponent(key)}/check`, { afterReset }),
   useReset: (key: string) => call<{ outcome: string; message: string; stillLimited: boolean }>('POST', `/api/accounts/${encodeURIComponent(key)}/use-reset`, {}),
   updateAgent: (id: string) => call<{ ok: boolean; output: string; version?: string; newerVersion: string | null }>('POST', `/api/agents/${id}/update`, {}),
   providers: () => call<ProviderStatus[]>('GET', '/api/providers'),

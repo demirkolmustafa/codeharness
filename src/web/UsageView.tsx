@@ -54,7 +54,7 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
     setMessage('');
     try {
       const r = await api.checkAccount(account.key, afterReset);
-      setMessage(!r.ok ? (r.output || 'The tool reported an error with no details.') : `${r.reported ? 'Updated.' : account.agent === 'codex' ? 'Codex answered but gave no usage window. That happens when it is signed in with an API key instead of a ChatGPT plan.' : 'The tool answered. It does not report its limits.'}${r.model ? ` Model: ${r.model}.` : ''}`);
+      setMessage(!r.ok ? (r.output || 'The tool reported an error with no details.') : `${r.free ? 'Updated. This check used none of your allowance.' : r.reported ? 'Updated.' : account.agent === 'codex' ? 'Codex answered but gave no usage window. That happens when it is signed in with an API key instead of a ChatGPT plan.' : 'The tool answered. It does not report its limits.'}${r.model ? ` Model: ${r.model}.` : ''}`);
       onChanged();
     } catch (err) {
       setMessage((err as Error).message);
@@ -107,7 +107,7 @@ function AccountCard({ account, index, now, threshold, onChanged }: { account: A
       )}
 
       <div className="actions">
-        <button className="btn small" disabled={busy || !!resting} onClick={() => check()} title="Sends one tiny request to read the current limits. Uses a little of this account's allowance.">{busy ? 'Checking…' : 'Check now'}</button>
+        <button className="btn small" disabled={busy || !!resting} onClick={() => check()} title={account.agent === 'claude' || account.agent === 'codex' ? "Asks the tool for the current limits. Uses none of this account's allowance." : "Sends one tiny request to read the current limits. Uses a little of this account's allowance."}>{busy ? 'Checking…' : 'Check now'}</button>
         {account.agent === 'codex' && (account.resetCredits ?? 0) > 0 && <button className={`btn small ${resting ? 'primary' : ''}`} disabled={busy} onClick={useReset} title="Spends one of this account's limit resets. This cannot be undone.">Use a reset ({account.resetCredits} left)</button>}
         {resting && <button className="btn small primary" disabled={busy} onClick={() => check(true)} title="Sends one tiny request to confirm the limit is gone. If it is not, the account stays resting.">I used a reset: check again</button>}
         {resting && <button className="btn small" onClick={() => api.clearLimit(account.key).then(onChanged)} title="Skips the check and lets projects try this account straight away.">Use again now</button>}

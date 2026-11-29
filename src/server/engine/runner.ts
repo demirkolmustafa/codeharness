@@ -1,9 +1,10 @@
+import { readLimits } from '../agents/claudeUsage.ts';
 import { providerEnv } from '../agents/providers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
 import type { Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
-import { accountKey, fullestWindow, isLimited, limitedUntil, looksLikeLimit, markLimited, nextReset, recordRun, scopeOfWindow } from '../agents/accounts.ts';
+import { accountKey, fullestWindow, isLimited, limitedUntil, clearGeneralLimit, looksLikeLimit, markLimited, nextReset, recordLimits, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
@@ -110,10 +111,38 @@ export function persist(project: Project): void {
  * Run one task with the role's assigned account. If that account has reached
  * its usage limit, rest it and carry on with the next one in the role's chain.
  */
+const lastAsked = new Map<string, number>();
+const LIMITS_FRESH_MS = 10 * 60_000;
+
+/**
+ * Before choosing an account, ask the tools that can say for free how full each
+ * account is. A full account is then rested without spending a run on it, and an
+ * account whose limit has gone is used again without waiting out the clock.
+ * Each account is asked at most once in ten minutes.
+ */
+export async function refreshLimits(chain: RoleAssignment[], settings: Settings, now = Date.now()): Promise<void> {
+  const due = [...new Map(chain.map((a) => [accountKey(a), a])).values()].filter((a) => (a.agent === 'claude' || a.agent === 'codex') && now - (lastAsked.get(accountKey(a)) ?? 0) > LIMITS_FRESH_MS);
+  await Promise.all(
+    due.map(async (a) => {
+      lastAsked.set(accountKey(a), now);
+      const profile = settings.profiles.find((p) => p.id === a.profile && p.agent === a.agent);
+      const env = { ...agentEnv(a.agent, process.env, settings.shieldCredentials, settings.passThroughEnv).env, ...profile?.env };
+      const read = await readLimits(a.agent, settings.agents[a.agent as 'claude' | 'codex'].command || a.agent, env)?.catch(() => undefined);
+      if (!read?.limits) return; // it could not say: carry on with what is known
+      recordLimits(a, read.limits);
+      // A full weekly window for one model rests that model only.
+      for (const [name, w] of Object.entries(read.limits.windows ?? {})) if (scopeOfWindow(name) && w.utilization >= 1 && w.resetsAt && w.resetsAt.getTime() > now) markLimited(a, w.resetsAt, scopeOfWindow(name));
+      if (read.limits.limited) markLimited(a, read.limits.resetsAt && read.limits.resetsAt.getTime() > now ? read.limits.resetsAt : new Date(now + settings.limitCooldownMinutes * 60_000));
+      else clearGeneralLimit(a);
+    }),
+  );
+}
+
 export async function runAgent(project: Project, job: AgentJob): Promise<Run> {
   for (;;) {
     const settings = getSettings();
     const chain = chainFor(job.role, project.demo, settings);
+    if (!project.demo) await refreshLimits(chain, settings);
     for (const assignment of orderAccounts(chain.filter((a) => !isLimited(a)), chain[0]!, settings)) {
       const outcome = await runOnce(project, job, assignment, settings);
       if (!outcome.limited) return outcome.run;

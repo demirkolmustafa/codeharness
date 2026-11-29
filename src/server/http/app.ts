@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { readLimits } from '../agents/claudeUsage.ts';
 import { readCodexLimits, useCodexReset } from '../agents/codexLimits.ts';
 import { agentEnv } from '../agents/env.ts';
 import { checkPullRequest, dismissProposal, fixPullRequest, publishProject } from '../engine/publish.ts';
@@ -164,6 +165,25 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     if (isLimited(assignment) && !afterReset) throw new Error('This account is resting after a limit.');
     if (probing.has(req.params.key)) throw new Error('A check is already running for this account.');
     probing.add(req.params.key);
+    // Claude Code and Codex can say how full the account is without spending any of it. Ask that first.
+    try {
+      const env = { ...agentEnv(parsed.data, process.env, settings.shieldCredentials, settings.passThroughEnv).env, ...profile?.env };
+      const free = await readLimits(parsed.data, settings.agents[parsed.data].command || parsed.data, env)?.catch(() => undefined);
+      if (free?.limits) {
+        recordLimits(assignment, free.limits);
+        if (free.limits.limited) {
+          const until = free.limits.resetsAt && free.limits.resetsAt > new Date() ? free.limits.resetsAt : new Date(Date.now() + settings.limitCooldownMinutes * 60_000);
+          markLimited(assignment, until);
+          probing.delete(req.params.key);
+          return { ok: false, reported: true, model: '', output: 'This account is still at its usage limit.' };
+        }
+        clearLimit(req.params.key);
+        probing.delete(req.params.key);
+        return { ok: true, reported: true, model: '', free: true, output: '' };
+      }
+    } catch {
+      // fall through to the check that sends a tiny request
+    }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codeharness-check-'));
     try {
       fs.writeFileSync(path.join(dir, 'prompt.md'), 'Reply with the single word ok. Do not use any tools and do not create or change any files.\n');
