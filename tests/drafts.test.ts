@@ -46,7 +46,8 @@ describe('drafting ahead of a dependency', () => {
     expect(t1.status).toBe('awaiting_approval'); // nothing was decided for the owner
     expect(t2).toMatchObject({ status: 'todo', draft: { on: ['T1'], ready: true } });
     // The draft is real, checked work: tests written, code built, reviewed, all marked as a draft.
-    const drafted = p.runs.filter((r) => r.ticketId === 'T2');
+    const drafted = p.runs.filter((r) => r.ticketId === 'T2' && r.task !== 'review_standards');
+    expect(p.runs.filter((r) => r.ticketId === 'T2' && r.task === 'review_standards')).toHaveLength(1);
     expect(drafted.map((r) => [r.task, r.label ?? ''])).toEqual([['acceptance', 'draft'], ['implement', 'draft'], ['review', '']]);
     // None of it has reached the main version, and neither has the ticket it depends on.
     expect(fs.existsSync(path.join(p.workspace, 'src/cli.js'))).toBe(false);
@@ -158,7 +159,8 @@ describe('drafting as soon as the dependency starts being built', () => {
     const p = await finish('[demo:apart]');
     expect(p.error).toBeUndefined();
     expect(p.status).toBe('done');
-    const t2 = p.runs.filter((r) => r.ticketId === 'T2');
+    const t2 = p.runs.filter((r) => r.ticketId === 'T2' && r.task !== 'review_standards');
+    expect(p.runs.filter((r) => r.ticketId === 'T2' && r.task === 'review_standards')).toHaveLength(1); // and its writing was checked once too
     expect(t2.map((r) => [r.task, r.label ?? ''])).toEqual([['acceptance', 'draft'], ['implement', 'draft'], ['review', '']]); // built once, as a draft; reviewed once, when really checked
     // It was under way while T1 was still being built.
     const t1End = Math.max(...p.runs.filter((r) => r.ticketId === 'T1').map((r) => new Date(r.endedAt!).getTime()));

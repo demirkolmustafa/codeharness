@@ -78,7 +78,10 @@ export type TaskId =
   | 'compare'
   | 'severity_check'
   | 'threat_model'
-  | 'premortem';
+  | 'premortem'
+  | 'review_standards'
+  | 'research'
+  | 'interface_design';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -179,6 +182,26 @@ export interface Review {
   improvements?: string[];
 }
 
+/** The second half of a review: is the change written the way this project writes code? */
+export interface StandardsReview {
+  summary: string;
+  findings: { kind: 'standard' | 'smell'; severity: 'major' | 'minor'; file?: string; rule?: string; summary: string }[];
+}
+
+/** One way the product's core module could be designed, from a designer told to pull in one direction. */
+export interface DesignOption {
+  direction: string;
+  module: string;
+  purpose: string;
+  interface: string;
+  usage: string;
+  hides: string;
+  dependencies: string;
+  strengths: string[];
+  costs: string[];
+  forOwner: string;
+}
+
 export const IDEA_DECISIONS = ['now', 'later', 'no'] as const;
 export type IdeaDecision = (typeof IDEA_DECISIONS)[number];
 
@@ -215,6 +238,11 @@ export interface RefactorCandidate {
   benefit: string;
   value: 'high' | 'medium' | 'low';
   risk: 'low' | 'medium' | 'high';
+  /** How sure the architect is that it is worth doing. */
+  strength?: 'strong' | 'worth_exploring' | 'speculative';
+  /** The parts involved today and afterwards, one per line, for a side-by-side picture. */
+  before?: string[];
+  after?: string[];
   discipline: Discipline;
   allowedPaths: string[];
   status: 'proposed' | 'selected' | 'done' | 'not_selected' | 'abandoned';
@@ -319,6 +347,8 @@ export interface Ticket {
   screens?: string[];
   /** For sensitive tickets: the verdict of a second, independent reviewer. Both must pass. */
   secondReview?: Review;
+  /** What the standards reviewer said about how the change is written. */
+  standards?: StandardsReview;
   checks?: CheckResult[];
   evidence?: TicketEvidence;
   exampleResults?: Record<string, ExampleEvidence>;
@@ -368,6 +398,10 @@ export interface Diagnosis {
   explanation: string;
   /** For developers: what was observed. */
   evidence: string;
+  /** The one command that shows the failure, if one was found. */
+  reproduce?: string;
+  /** Other causes that were considered, and what ruled each out. */
+  considered?: string[];
   suggestion: string;
   at: string;
 }
@@ -555,6 +589,10 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  /** Facts looked up before the design was fixed, with where each came from. */
+  research?: { checked: boolean; findings: { question: string; answer: string; source?: string }[]; at: string };
+  /** The core module, designed several ways before the architect chose. `chosen` counts from 1; 0 means a combination. */
+  designs?: { options: DesignOption[]; chosen?: number; why?: string; at: string };
   verification?: Verification;
   documentation?: Documentation;
   /** Checkpoints inside long stages, so an interrupted stage resumes instead of starting over. */
@@ -657,6 +695,12 @@ export interface Settings {
   agentVoice: Voice;
   /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
   codexSandboxNetwork?: boolean;
+  /** Two separate reviews per ticket: one against the specification, one against the project's standards. */
+  twoPartReview?: boolean;
+  /** Look up current documentation before the design is fixed. */
+  research?: boolean;
+  /** Design the core module three different ways and let the architect choose. */
+  designTwice?: boolean;
   /** After a ticket passes, put small deliberate faults into its code to see whether the tests notice. */
   mutationTesting?: boolean;
   /** Developers start on the cheapest model set for their tool and move to stronger ones only when an attempt fails. Needs the three tiers to be filled in for that tool. */

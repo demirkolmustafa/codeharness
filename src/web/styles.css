@@ -540,3 +540,15 @@ abbr.term:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .outcomes { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .outcomes li { border-left: 3px solid var(--line, #d0d5dd); padding: 2px 0 2px 12px; }
 .outcomes .pill { margin-left: 8px; }
+
+.designs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.design { border: 1px solid var(--line, #d0d5dd); border-radius: 8px; padding: 10px 12px; }
+.design.chosen { border-color: var(--ok, #12805c); box-shadow: 0 0 0 1px var(--ok, #12805c) inset; }
+.design .pill { margin-left: 8px; }
+.design pre { white-space: pre-wrap; font-size: 12px; }
+.rf-picture { display: flex; align-items: stretch; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.rf-side { display: flex; flex-direction: column; gap: 6px; flex: 1 1 180px; }
+.rf-box { border: 1px dashed var(--line, #d0d5dd); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.rf-box.after { border-style: solid; border-color: var(--ok, #12805c); }
+.rf-arrow { align-self: center; font-size: 20px; }
+.standards details { margin-top: 4px; }

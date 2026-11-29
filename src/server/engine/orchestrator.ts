@@ -8,16 +8,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Attempt, Autonomy, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, TestFinding, Ticket } from '../../shared/types.ts';
+import type { Attempt, Autonomy, DesignOption, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, StandardsReview, TestFinding, Ticket } from '../../shared/types.ts';
 import { AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { chainFor, getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, screensDir, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
-import { captureScreens, failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
-import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
-import { vendorOf, ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
+import { captureScreens, formatFiles, failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
+import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, discardChanges, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
+import { agentsRunning, vendorOf, ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
 
 // ---------- output contracts the agents must satisfy ----------
@@ -157,6 +157,9 @@ const RefactorsSchema = z.object({
         benefit: z.string().min(1).max(1500),
         value: z.enum(['high', 'medium', 'low']),
         risk: z.enum(['low', 'medium', 'high']),
+        strength: z.enum(['strong', 'worth_exploring', 'speculative']).optional().catch(undefined),
+        before: z.array(z.string().max(300)).max(5).optional().catch(undefined),
+        after: z.array(z.string().max(300)).max(5).optional().catch(undefined),
         discipline: z.enum(DISCIPLINES).default('backend'),
         allowedPaths: z.array(SafePath).min(1).max(30),
       }),
@@ -619,8 +622,19 @@ async function step(project: Project): Promise<void> {
       // How people will use it comes before how it is built, so the design can shape the architecture.
       await runAgent(project, { role: 'ux_designer', task: 'ux_design', vars: { feedback: feedbackBlock(project.feedback.architecture) } });
       requireFile(ws, 'docs/ux.md', 'UX designer');
-      await runAgent(project, { role: 'architect', task: 'architecture', vars: { feedback: feedbackBlock(project.feedback.architecture) } });
+      await groundwork(project);
+      const choiceFile = path.join(ws, '.harness/tmp/design-choice.json');
+      fs.rmSync(choiceFile, { force: true });
+      await runAgent(project, { role: 'architect', task: 'architecture', vars: { feedback: feedbackBlock(project.feedback.architecture), designs: designsBlock(project) } });
       requireFile(ws, 'docs/architecture.md', 'architect');
+      if (project.designs) {
+        try {
+          const choice = DesignChoiceSchema.parse(JSON.parse(fs.readFileSync(choiceFile, 'utf8')));
+          Object.assign(project.designs, { chosen: choice.chosen <= project.designs.options.length ? choice.chosen : undefined, why: choice.why || undefined });
+        } catch {
+          Object.assign(project.designs, { chosen: undefined, why: undefined }); // the designs were still in front of the architect
+        }
+      }
       loadChecks(ws); // fails with a clear message if missing or invalid
       await commitAll(ws, 'docs: architecture and decisions');
       // Before anything is built: how could this be attacked, and what must stop it? Each protection becomes work for a ticket.
@@ -635,9 +649,11 @@ async function step(project: Project): Promise<void> {
       finishStage(project, 'architecture', { title: 'Architecture', summary: gateText(
         ['What this is', ['The UX designer described how people will use the product.', 'The architect chose the technology and split the product into parts.', 'Each big decision is written down with what was gained and what was given up.']],
         ['What to check', ['Look at the pictures first: the sketches of the screens and the map of the system are under the Product and Architecture tabs.', 'Do the screens and steps match how you picture the product?', 'In the decision records, look for anything that costs money, ties you to a company, or limits what the product can do later.', 'You do not need to judge the technology itself.']],
+        ['Facts that were looked up', project.research?.findings.length ? [project.research.checked ? 'Before choosing, an agent read the current official documentation. The full list, with the address of each page, is in `docs/research.md`.' : '**These facts were not checked against current sources**, because the agent had no internet access. Treat them as its best memory.', ...project.research.findings.slice(0, 3).map((f) => `**${f.question}** ${f.answer}`)] : []],
+        ['The core of the product was designed ' + (project.designs ? `${project.designs.options.length} ways` : 'once'), project.designs ? [...project.designs.options.map((o, i) => `**${i + 1}. ${o.direction}${project.designs!.chosen === i + 1 ? ' (chosen)' : ''}.** ${o.forOwner}`), project.designs.chosen === 0 ? `The architect combined them. ${project.designs.why ?? ''}` : project.designs.chosen ? `Why the architect chose number ${project.designs.chosen}: ${project.designs.why ?? 'no reason was recorded.'}` : 'The architect had all of them in front of it but did not record which it followed.', 'The designs are side by side under the Architecture tab.'] : []],
         ['How it could be attacked', project.threats?.threats.length ? [`The security auditor found ${plural(project.threats.threats.length, 'way')} this product could be attacked or misused, before anything is built: ${(['critical', 'high', 'medium', 'low'] as const).map((sev) => [sev, project.threats!.threats.filter((t) => t.severity === sev).length] as const).filter(([, n]) => n > 0).map(([sev, n]) => `${n} ${sev}`).join(', ')}.`, ...project.threats.threats.slice(0, 3).map((t) => `**${t.title}.** What stops it: ${t.protection}`), 'Each protection becomes part of a ticket, and the security audit checks every one at the end.'] : []],
         ['What your approval does', ['The work is cut into small tickets, following this design.', 'Changing the design later is possible but costs rework.']],
-      ), artifacts: [...existing(ws, ['docs/ux.md', 'docs/architecture.md', 'docs/threat-model.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
+      ), artifacts: [...existing(ws, ['docs/ux.md', 'docs/research.md', 'docs/architecture.md', 'docs/coding-standards.md', 'docs/threat-model.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
       return;
     }
     case 'plan': {
@@ -764,6 +780,17 @@ const OPEN_FILE = '.harness/tmp/open.json';
 type Stage = 'discover' | 'spec' | 'ideas';
 
 const ThreatsSchema = z.object({ assets: z.array(z.string().max(200)).max(12).default([]), threats: z.array(z.object({ id: z.string().max(12).default(''), title: z.string().min(1).max(200), who: z.string().max(300).optional(), how: z.string().max(500).optional(), harm: z.string().max(500).optional(), severity: z.enum(['critical', 'high', 'medium', 'low']).catch('medium'), protection: z.string().max(600).default('') })).max(14).default([]) });
+const StandardsSchema = z.object({ summary: z.string().max(1200).default(''), findings: z.array(z.object({ kind: z.enum(['standard', 'smell']).catch('smell'), severity: z.enum(['major', 'minor']).catch('minor'), file: z.string().max(300).optional(), rule: z.string().max(300).optional(), summary: z.string().min(1).max(800) })).max(30).default([]) });
+const ResearchSchema = z.object({ checked: z.boolean().default(false), findings: z.array(z.object({ question: z.string().min(1).max(400), answer: z.string().max(800).default(''), source: z.string().max(500).optional() })).max(8).default([]) });
+const text = (max: number) => z.string().max(max).default('');
+const DesignSchema = z.object({ module: z.string().min(1).max(120), purpose: text(500), interface: text(4000), usage: text(3000), hides: text(1500), dependencies: text(1500), strengths: z.array(z.string().max(400)).max(3).default([]), costs: z.array(z.string().max(400)).max(3).default([]), forOwner: text(600) });
+const DesignChoiceSchema = z.object({ chosen: z.number().int().min(0).max(3), why: text(800) });
+/** The directions the competing designers are sent in. The second goes to another model where the owner has set one, so the designs differ more. */
+const DESIGN_DIRECTIONS = [
+  { name: 'Smallest interface', brief: 'Make the interface as small as it can be: one to three entry points at most, each doing as much as possible for its caller.' },
+  { name: 'Most flexible', brief: 'Make it flexible: support many different uses and later extension, even at the price of a larger interface.' },
+  { name: 'Easiest for the common case', brief: 'Make the most common use trivial: the caller who wants the ordinary thing writes one obvious line, and everything else is secondary.' },
+] as const;
 const PremortemSchema = z.object({ risks: z.array(z.object({ title: z.string().min(1).max(200), why: z.string().max(500).default(''), likelihood: z.enum(['likely', 'possible']).catch('possible'), harm: z.string().max(500).default(''), fix: z.string().max(500).default(''), where: z.string().max(20).optional() })).max(6).default([]) });
 const CompareSchema = z.object({ choice: z.enum(['A', 'B']).catch('A'), why: z.string().max(1200).default(''), forOwner: z.string().max(400).default('') });
 const SeveritySchema = z.object({ ratings: z.array(z.object({ n: z.number().int().min(1).max(50), severity: z.enum(['critical', 'high', 'medium', 'low']), why: z.string().max(500).default('') })).max(20).default([]) });
@@ -782,7 +809,7 @@ const SketchesSchema = z.object({
   flows: z.array(z.object({ from: Id, to: Id, action: z.string().max(160).optional() })).max(30).default([]),
 });
 const RetrospectiveSchema = z.object({ outcomes: z.array(z.object({ statement: z.string().max(300), met: z.enum(['yes', 'no', 'unknown']).catch('unknown'), evidence: z.string().max(400).default('') })).max(5).default([]), summary: z.string().max(1200).default(''), wentWell: z.array(z.string().max(400)).max(4).default([]), stuck: z.array(z.object({ what: z.string().max(400), why: z.string().max(400), cost: z.string().max(300).optional() })).max(5).default([]), unblockedBy: z.array(z.string().max(400)).max(4).default([]), nextTime: z.array(z.string().max(400)).max(5).default([]), lessons: z.array(z.string().max(400)).max(4).default([]) });
-const DiagnosisSchema = z.object({ cause: z.enum(STUCK_CAUSES), explanation: z.string().min(1).max(2000), evidence: z.string().max(4000).default(''), suggestion: z.string().max(3000).default(''), lesson: z.string().max(400).default('') });
+const DiagnosisSchema = z.object({ cause: z.enum(STUCK_CAUSES), explanation: z.string().min(1).max(2000), evidence: z.string().max(4000).default(''), suggestion: z.string().max(3000).default(''), lesson: z.string().max(400).default(''), reproduce: z.string().max(600).default(''), considered: z.array(z.string().max(500)).max(4).default([]) });
 const EnvCheckSchema = z.object({ summary: z.string().max(600).default(''), problems: z.array(z.object({ command: z.string().max(300), reason: z.string().max(600), kind: z.string().max(40).default('other') })).max(10).default([]) });
 const DONE = { discover: 'discoverDone', spec: 'specDone', ideas: 'ideasDone' } as const;
 const STOPPED = { discover: 'discoverStopped', spec: 'specStopped', ideas: 'ideasStopped' } as const;
@@ -1691,7 +1718,9 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
     ticket.testsAhead = undefined;
     if (!fits) ticket.feedback = `${ticket.feedback ? `${ticket.feedback}\n\n` : ''}This ticket was drafted before the tickets it depends on were finished, and they ended up different from what the draft was built on. Your draft is on this branch. Bring it up to date with the main branch (run \`git merge main\` and resolve the conflicts, keeping what the merged tickets now do), change only what no longer fits, and make the checks pass.`;
   }
-  const vars = ticketVars(ticket, project.examples, project.ownerAnswers, project);
+  const vars: Record<string, string> = ticketVars(ticket, project.examples, project.ownerAnswers, project);
+  const twoPart = getSettings().twoPartReview !== false;
+  vars.standardsNote = twoPart ? 'A second reviewer judges, separately, how the code is written: style, structure and the project\'s standards. Leave that to them.' : 'Check too that it follows `docs/architecture.md` and `docs/coding-standards.md`, uses other modules only through their interfaces, and tests behaviour through those interfaces.';
 
   // Acceptance tests come first and from a different agent than the developer,
   // so "done" is defined by someone who does not have to make it pass.
@@ -1748,6 +1777,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       await commitAll(dir, `${ticket.id}: ${ticket.title}`);
       if (rival) await chooseBuild(project, ticket, dir, rival, `${run.agent}${run.model ? ` ${run.model}` : ''}`, vars);
       if (duel) await removeClean(dir, rivalDir).catch(() => undefined);
+      await tidy(project, ticket, dir);
       if (run.reverted?.length) outOfBounds = `\n\nNote: your changes to these files were undone because this ticket may not touch them: ${run.reverted.join(', ')}. If the ticket cannot be done without them, raise it with the product owner as described in your instructions.`;
     }
     checkExisting = false;
@@ -1788,14 +1818,31 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         // The work is not checked by the company whose model made it, where the owner has given the reviewer another to use.
         const builder = [...project.runs].reverse().find((r) => r.ticketId === ticket.id && r.status === 'ok' && ['implement', 'fix', 'refactor'].includes(r.task));
         const madeBy = builder ? vendorOf({ agent: builder.agent, model: builder.model ?? '' }) : undefined;
+        // Two questions, two reviewers: does it do what was asked, and is it written the way this project writes code?
+        const standardsCopy = workDir(project.id, `standards-${ticket.id}`);
+        const startStandards = (): Promise<StandardsReview | undefined> =>
+          checkoutClean(dir, shaAtReview, standardsCopy)
+            .then(() => runAgentForJson(project, { role: 'reviewer', task: 'review_standards', label: 'standards', ticket, cwd: standardsCopy, avoidVendor: madeBy, outputFile: `.harness/tmp/standards-${ticket.id}.json`, vars }, StandardsSchema))
+            // A code smell is a judgement call and never holds a ticket back, whatever weight the reviewer gave it.
+            .then((r) => ({ summary: r.summary, findings: r.findings.map((f) => (f.kind === 'smell' ? { ...f, severity: 'minor' as const } : f)) }))
+            .catch(() => undefined) // the specification review alone still stands
+            .finally(() => removeClean(dir, standardsCopy).catch(() => undefined));
+        const wantStandards = twoPart && !reviewed;
+        // Side by side only where that stays within the number of agents the owner allows at once.
+        const standardsRun = wantStandards && agentsRunning() + 2 <= getSettings().parallelAgents ? startStandards() : undefined;
         if (!reviewed) ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, cwd: dir, avoidVendor: madeBy, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
         const reviewRun = [...project.runs].reverse().find((r) => r.ticketId === ticket.id && r.task === 'review' && r.role === 'reviewer');
         ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('This ticket was built and reviewed by'));
         if (!project.demo && madeBy && reviewRun && vendorOf({ agent: reviewRun.agent, model: reviewRun.model ?? '' }) === madeBy) ticket.warnings.push('This ticket was built and reviewed by models from the same company, so they may share blind spots. Give the Code reviewer role, or its fallback, a tool from another company under Agents & settings.');
         if (!ticket.review) throw new Error('The review is missing.');
-        const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');
-        if (ticket.review.verdict === 'changes' && serious.length > 0) {
-          problem = `The code reviewer requested changes:\n\n${serious.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n')}`;
+        if (wantStandards) ticket.standards = await (standardsRun ?? startStandards());
+        else if (!reviewed) ticket.standards = undefined;
+        const asked = ticket.review.verdict === 'changes' ? ticket.review.findings.filter((f) => f.severity !== 'minor') : [];
+        const unmet = (ticket.standards?.findings ?? []).filter((f) => f.severity === 'major').map((f) => ({ severity: 'major' as const, file: f.file, summary: `${f.summary}${f.rule ? ` (${f.rule})` : ''}` }));
+        const serious = [...asked, ...unmet];
+        const lines = (list: typeof serious) => list.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n');
+        if (serious.length > 0) {
+          problem = [asked.length ? `The code reviewer requested changes:\n\n${lines(asked)}` : '', unmet.length ? `The standards reviewer found that the code does not follow this project's documented standards:\n\n${lines(unmet)}` : ''].filter(Boolean).join('\n\n');
           signature = failureSignature(['review', ...serious.map((f) => `${f.file ?? ''} ${f.summary}`).sort()]);
           Object.assign(attempt, { outcome: 'review_changes', error: `The reviewer asked for changes: ${serious.map((f) => f.summary).join('; ').slice(0, 300)}` });
         } else {
@@ -1835,7 +1882,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       const second = (found.cause === 'test' || found.cause === 'specification') && getSettings().secondOpinions !== false ? await diagnose(project, ticket, dir, vars, problem ?? '', 'reviewer') : undefined;
       const disputed = second && second.cause !== found.cause ? `A second model judged the cause to be the ${second.cause}: ${second.explanation}` : undefined;
       if (disputed) Object.assign(found, { cause: 'product' as const, suggestion: `${found.suggestion}\n\nA second, independent agent disagreed with that diagnosis. ${disputed} Its suggestion: ${second!.suggestion}\n\nCheck both views against the evidence before changing anything.` });
-      ticket.diagnosis = { cause: found.cause, explanation: found.explanation, evidence: found.evidence, suggestion: found.suggestion, disputed, at: new Date().toISOString() };
+      ticket.diagnosis = { cause: found.cause, explanation: found.explanation, evidence: found.evidence, reproduce: found.reproduce || undefined, considered: found.considered.length ? found.considered : undefined, suggestion: found.suggestion, disputed, at: new Date().toISOString() };
       addLesson(project, found.lesson, `what stopped ticket ${ticket.id}`);
       ticket.lastFailure = undefined;
       persist(project);
@@ -1952,6 +1999,77 @@ function chooseRefactors(project: Project, ids: string[]): void {
 }
 
 /**
+ * What is prepared for the architect before it designs: facts looked up from
+ * current sources, and the product's core module designed several different
+ * ways by designers who do not see each other's work. Both are help, never a
+ * gate: whatever cannot be produced is simply absent. Kept when the stage is
+ * repeated after the owner asks for changes, so the cost is paid once.
+ */
+async function groundwork(project: Project): Promise<void> {
+  const ws = project.workspace;
+  const settings = getSettings();
+  const wantResearch = settings.research !== false && !project.research;
+  const wantDesigns = settings.designTwice !== false && !project.designs;
+  if (!wantResearch && !wantDesigns) return;
+  await commitAll(ws, 'docs: how people will use it');
+  if (wantResearch) {
+    try {
+      const found = await runAgentForJson(project, { role: 'architect', task: 'research', outputFile: '.harness/tmp/research.json', vars: {} }, ResearchSchema);
+      project.research = { checked: found.checked, findings: found.findings, at: new Date().toISOString() };
+      await commitAll(ws, 'docs: research for the design');
+    } catch {
+      await discardChanges(ws).catch(() => undefined);
+    }
+    persist(project);
+  }
+  if (!wantDesigns) return;
+  const sha = await shaOf(ws, 'main');
+  const design = async (n: number): Promise<DesignOption | undefined> => {
+    const dir = workDir(project.id, `design-${n + 1}`);
+    const direction = DESIGN_DIRECTIONS[n]!;
+    try {
+      await checkoutClean(ws, sha, dir);
+      const out = await runAgentForJson(project, { role: 'architect', task: 'interface_design', cwd: dir, label: direction.name.toLowerCase(), preferFallback: n === 1, outputFile: `.harness/tmp/design-${n + 1}.json`, vars: { constraint: direction.brief } }, DesignSchema);
+      return { direction: direction.name, ...out };
+    } catch {
+      return undefined;
+    } finally {
+      await removeClean(ws, dir).catch(() => undefined);
+    }
+  };
+  const order = DESIGN_DIRECTIONS.map((_, n) => n);
+  const made = settings.parallelAgents > 1 ? await Promise.all(order.map(design)) : await order.reduce<Promise<(DesignOption | undefined)[]>>(async (acc, n) => [...(await acc), await design(n)], Promise.resolve([]));
+  const options = made.filter((o): o is DesignOption => o !== undefined);
+  // One design is not a comparison.
+  if (options.length >= 2) project.designs = { options, at: new Date().toISOString() };
+  persist(project);
+}
+
+function designsBlock(project: Project): string {
+  if (!project.designs) return '';
+  const one = (o: DesignOption, i: number) => [`### Design ${i + 1}: ${o.direction}`, `Core module: ${o.module}. ${o.purpose}`, `Interface:\n${o.interface}`, `In use:\n${o.usage}`, `Hides: ${o.hides}`, `Needs handed in: ${o.dependencies}`, `Strengths: ${o.strengths.join(' ') || 'none given'}`, `Costs: ${o.costs.join(' ') || 'none given'}`].join('\n\n');
+  return [
+    `## The core module was designed ${project.designs.options.length} ways`,
+    'Designers who did not see each other\'s work each designed the product\'s core module, pulling in a different direction. Compare the designs on depth (how much a caller gets for how little it must learn), on where a later change would concentrate, and on where the seam sits. Then choose the strongest, or combine parts of several, and build the architecture on that choice. Be decisive.',
+    ...project.designs.options.map(one),
+    'Record your choice by writing `.harness/tmp/design-choice.json`, exactly in this shape: `{"chosen":2,"why":"two plain sentences for a product owner: what this choice makes easy, and what was given up"}`. `chosen` is the number of the design you followed, or `0` if you combined them.',
+  ].join('\n\n');
+}
+
+/** After a developer finishes: put the files they changed into the project's standard formatting, so nobody spends attention on it. */
+async function tidy(project: Project, ticket: Ticket, dir: string): Promise<void> {
+  const off = [...SPEC_FILES, ...(project.protectedTests ?? [])];
+  const files = (await changedFilesFromMain(dir)).filter((f) => !f.startsWith('.harness/') && !f.startsWith('docs/') && !off.includes(f) && fs.existsSync(path.join(dir, f)) && fs.statSync(path.join(dir, f)).isFile());
+  const done = await formatFiles(dir, files);
+  if (done === undefined) return;
+  if (!done) {
+    await discardChanges(dir).catch(() => undefined); // a formatter that stopped half way leaves nothing behind
+    return;
+  }
+  await commitAll(dir, `${ticket.id}: formatting`);
+}
+
+/**
  * The Improve stage. Once everything is built, the architect reviews the code
  * as a whole and proposes refactors. Each one chosen becomes a ticket that
  * goes through the same checks as any other, with one extra rule that needs no
@@ -1964,7 +2082,7 @@ async function improveStage(project: Project): Promise<void> {
   await checkoutMain(ws);
 
   if (!project.refactoring) {
-    const notes = project.tickets.flatMap((t) => (t.review?.improvements ?? []).map((n) => `- (noted while reviewing ${t.id}) ${n}`)).join('\n') || '- (the reviewers noted nothing)';
+    const notes = project.tickets.flatMap((t) => [...(t.review?.improvements ?? []), ...(t.standards?.findings ?? []).filter((f) => f.severity === 'minor').map((f) => `${f.rule ? `${f.rule}: ` : ''}${f.file ? `${f.file} ` : ''}${f.summary}`)].map((n) => `- (noted while reviewing ${t.id}) ${n}`)).join('\n') || '- (the reviewers noted nothing)';
     const out = await runAgentForJson(project, { role: 'architect', task: 'arch_review', outputFile: '.harness/tmp/refactors.json', vars: { reviewerNotes: notes, feedback: feedbackBlock(project.feedback.improve) } }, RefactorsSchema);
     delete project.feedback.improve;
     project.refactoring = { summary: out.summary, candidates: out.candidates.map((c) => ({ ...c, status: 'proposed' as const })), decided: false };

@@ -25,3 +25,5 @@ Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing 
 - `lessons`: up to four single sentences a future team on a similar product should start from. Only things that would apply again.
 
 Every point: one sentence, about 20 words at most, no function names or file paths.
+
+Done when every claim in your account can be traced to a line of the record above.

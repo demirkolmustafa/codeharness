@@ -78,7 +78,10 @@ describe('several agents at once', () => {
     // Some run for T1 was in progress while some run for P1 was: the two tickets were being built at the same time.
     const together = of('T1').flatMap((a) => of('P1').filter((b) => overlap(a, b)).map((b) => [a, b] as const));
     expect(together.length, 'T1 and P1 were built at the same time').toBeGreaterThan(0);
-    expect(together.every(([a, b]) => a.profile !== b.profile), 'agents working at the same time used different accounts').toBe(true);
+    // With two accounts, the two builders never share one. (Reviews can add a third agent, which then has to share.)
+    const building = together.filter(([a, b]) => [a, b].every((r) => r.task === 'acceptance' || r.task === 'implement'));
+    expect(building.length).toBeGreaterThan(0);
+    expect(building.every(([a, b]) => a.profile !== b.profile), 'agents building at the same time used different accounts').toBe(true);
     expect(dev('T2').startedAt > dev('T1').endedAt!, 'T2 waited for the ticket it depends on').toBe(true);
 
     // Merging is one at a time: P1 was checked again on top of T1 before it went in.

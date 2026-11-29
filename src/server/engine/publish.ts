@@ -48,12 +48,28 @@ async function exclusive<T>(id: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
-function prBody(project: Project): string {
+/**
+ * The pull request text: the smallest picture that shows what is in it, the
+ * evidence that it works, and how dangerous it is to merge. Built from the
+ * project's own records, so it claims nothing that was not measured.
+ */
+export function prBody(project: Project): string {
   const done = project.tickets.filter((t) => t.status === 'done');
+  const parts = project.archMap?.nodes ?? [];
+  const tree = parts.length
+    ? parts.map((n, i) => `${i === parts.length - 1 ? '└──' : '├──'} ${n.name}${n.paths[0] ? ` (${n.paths[0]})` : ''}  # ${n.does}`)
+    : done.map((t, i) => `${i === done.length - 1 ? '└──' : '├──'} ${t.title}`);
+  const proven = project.examples.filter((e) => project.tickets.some((t) => t.exampleResults?.[e.id]?.state === 'passed')).length;
+  const checks = [...new Set(done.flatMap((t) => (t.checks ?? []).filter((c) => c.ok).map((c) => c.name)))];
+  const sensitive = done.filter((t) => t.sensitive);
+  const open = [...(project.security?.findings ?? [])].filter((f) => f.severity === 'critical' || f.severity === 'high').length;
+  const radius = open > 0 ? 'Serious' : sensitive.length > 0 ? 'Moderate' : 'Small';
   return [
     `Built with CodeHarness from an approved specification of ${project.examples.length} example(s).`,
+    `## Summary\n\n\`\`\`text\n${project.name}\n${tree.join('\n') || '└── (no parts recorded)'}\n\`\`\``,
+    `## Evidence\n\n- **Before:** this product did not exist; every acceptance test was written first and failed.\n  **After:** ${proven} of ${project.examples.length} approved example(s) are proven by a passing test${checks.length ? `, and these checks pass on a clean copy: ${checks.join(', ')}` : ''}.\n- Every ticket was reviewed against its specification by an agent that did not build it${done.some((t) => t.standards) ? `; ${done.filter((t) => t.standards).length} of ${done.length} also had a separate review of how the code is written` : ''}.\n- Testing: ${project.verification?.verdict ?? 'not recorded'}. Security audit and penetration test: ${project.security?.verdict ?? 'not recorded'}. Documentation followed step by step: ${project.documentation?.verdict ?? 'not recorded'}.`,
+    `## Merge Danger\n\n**Door:** two-way\n\nThis adds a first version on a branch of its own. Reverting the merge removes it again; nothing is deployed, published or migrated by merging.\n\n**Blast Radius:** ${radius}\n\n${open > 0 ? `${open} serious security finding(s) are still open; read \`docs/security-report.md\` before merging.` : sensitive.length > 0 ? `${sensitive.length} ticket(s) touch login, permissions, payments or personal data: ${sensitive.map((t) => t.title).join('; ')}. Each had two independent reviewers.` : 'No part of it handles login, payments or personal data.'}`,
     `## What is in it\n\n${done.map((t) => `- ${t.title}`).join('\n') || '- (no tickets recorded)'}`,
-    `## How it was checked\n\n- Every ticket passed the project's own checks on a clean copy and an independent review.\n- Testing: ${project.verification?.verdict ?? 'not recorded'}.\n- Security audit and penetration test: ${project.security?.verdict ?? 'not recorded'}.\n- Documentation followed step by step: ${project.documentation?.verdict ?? 'not recorded'}.`,
     'The specification, the decision records and the reports are under `docs/`.',
   ].join('\n\n');
 }

@@ -115,11 +115,16 @@ export const mockAdapter: AgentAdapter = {
         break;
       case 'architecture':
         write(cwd, 'docs/architecture.md', '# Architecture\n\n## Stack\nNode.js with the built-in test runner. No dependencies, so nothing to audit.\n\n## Modules\n| Module | Interface | Responsibility |\n|---|---|---|\n| `greet` | `greet(name): string` | Build the greeting, validate input |\n| `cli` | `main(argv): string` | Read arguments, call `greet` |\n\n## Testing\nUnit tests per module through its public interface.\n');
+        write(cwd, 'docs/coding-standards.md', '# Coding standards\n\n- Errors say what was wrong with the input, so the user can fix it.\n');
+        write(cwd, 'AGENTS.md', '# Map for agents\n\n- Read `docs/architecture.md` before adding a module.\n- The reviewer enforces `docs/coding-standards.md`.\n');
+        if (exists('.harness/tmp/design-1.json') && !has('nochoice')) write(cwd, '.harness/tmp/design-choice.json', json({ chosen: 1, why: 'One entry point is all this product needs, so every caller stays simple.' }));
+        if (has('format')) write(cwd, 'scripts/tidy.mjs', "import fs from 'node:fs';\nfor (const f of process.argv.slice(2)) fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/[ \\t]+$/gm, ''));\n");
+        if (has('badformat')) write(cwd, 'scripts/tidy.mjs', "import fs from 'node:fs';\nfor (const f of process.argv.slice(2)) fs.writeFileSync(f, 'ruined');\nprocess.exit(1);\n");
         write(cwd, 'docs/adr/0001-node-no-dependencies.md', '# ADR 0001: Node.js without dependencies\n\n**Decision.** Use plain Node.js.\n\n**Why.** Smallest attack surface and nothing to install.\n\n**Alternatives.** TypeScript (more safety, more setup).\n');
         write(cwd, 'package.json', json({ name: 'demo', version: '0.0.1', type: 'module', private: true }) + '\n');
         // Scenario: a real architect writes the ignore file its stack needs, without the harness's line in it.
         if (has('gitignore')) write(cwd, '.gitignore', 'node_modules/\ndist/\n.env\n');
-        write(cwd, '.harness/checks.json', json({ test: 'node --test "test/*.test.js"', acceptance: 'node --test "acceptance/*.test.js"', ...(has('archcheck') ? { architecture: 'node -e "process.exit(0)"' } : has('archbroken') ? { architecture: 'echo "Error: src/cli.js reads stored data directly (rule 1)" && exit 1' } : {}), ...(has('screens') ? { screenshots: 'mkdir -p .harness/tmp/screens && printf demo-picture > .harness/tmp/screens/01-greeting.png && printf x > .harness/tmp/screens/notes.txt' } : has('badscreens') ? { screenshots: 'echo "Error: no browser here" && exit 3' } : {}) }) + '\n');
+        write(cwd, '.harness/checks.json', json({ test: 'node --test "test/*.test.js"', acceptance: 'node --test "acceptance/*.test.js"', ...(has('format') || has('badformat') ? { format: 'node scripts/tidy.mjs' } : {}), ...(has('archcheck') ? { architecture: 'node -e "process.exit(0)"' } : has('archbroken') ? { architecture: 'echo "Error: src/cli.js reads stored data directly (rule 1)" && exit 1' } : {}), ...(has('screens') ? { screenshots: 'mkdir -p .harness/tmp/screens && printf demo-picture > .harness/tmp/screens/01-greeting.png && printf x > .harness/tmp/screens/notes.txt' } : has('badscreens') ? { screenshots: 'echo "Error: no browser here" && exit 3' } : {}) }) + '\n');
         break;
       case 'plan':
         write(cwd, out, json({
@@ -135,7 +140,7 @@ export const mockAdapter: AgentAdapter = {
         write(cwd, out, json(has('refactor') || has('badrefactor') ? {
           summary: 'The code is small and clear. One piece of knowledge, what counts as a valid name, sits inside the greeting function where other code cannot reuse it.',
           candidates: [
-            { id: 'R1', title: 'Give name validation its own module', problem: 'The rule for a valid name is buried in src/greet.js.', change: 'Move the rule into src/validate.js and have greet use it.', benefit: 'Any future feature that takes a name can apply the same rule.', value: 'high', risk: 'low', discipline: 'backend', allowedPaths: ['src/', 'test/'] },
+            { id: 'R1', strength: 'strong', before: ['Greeting: builds the text and decides what a valid name is'], after: ['Greeting: builds the text', 'Name rule: decides what a valid name is'], title: 'Give name validation its own module', problem: 'The rule for a valid name is buried in src/greet.js.', change: 'Move the rule into src/validate.js and have greet use it.', benefit: 'Any future feature that takes a name can apply the same rule.', value: 'high', risk: 'low', discipline: 'backend', allowedPaths: ['src/', 'test/'] },
             { id: 'R2', title: 'Name the greeting format in one place', problem: 'The greeting wording is written inline.', change: 'Put the wording in a named constant.', benefit: 'Changing the wording later is a one-line edit.', value: 'medium', risk: 'low', discipline: 'backend', allowedPaths: ['src/'] },
           ],
         } : { summary: 'The code is small and clear. Nothing worth changing.', candidates: [] }));
@@ -212,6 +217,10 @@ export const mockAdapter: AgentAdapter = {
           if (has('testinfra')) write(cwd, 'acceptance/support/helper.js', 'export const sample = "Ada";\n');
           write(cwd, 'src/greet.js', "export function greet(name) {\n  if (typeof name !== 'string' || name.trim() === '') {\n    throw new Error('name is required');\n  }\n  return `Hello, ${name.trim()}!`;\n}\n");
           write(cwd, 'test/greet.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('greets by name', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n");
+          // Scenario: untidy code, which the project's formatter puts right without anyone being asked.
+          if (has('format') || has('badformat')) fs.appendFileSync(path.join(cwd, 'src/greet.js'), '\nexport const untidy = "left as typed";   \n');
+          // Scenario: code that breaks a documented standard until the developer is told.
+          if (has('badstyle') && req.task === 'fix') write(cwd, 'test/errors.test.js', "import test from 'node:test';\ntest('the error names what was wrong', () => {});\n");
           if (has('weaktests')) {
             // Scenario: code that no test pins down. A deliberate fault in it goes unnoticed until the developer is told.
             fs.appendFileSync(path.join(cwd, 'src/greet.js'), '\nexport function tooLong(name) {\n  return name.length >= 200;\n}\n');
@@ -307,6 +316,25 @@ export const mockAdapter: AgentAdapter = {
       case 'threat_model':
         write(cwd, 'docs/threat-model.md', '# Threat model\n\nWhat must be protected: the tool itself.\n\n**TH1 A very long name.** Someone passes a huge name to make the tool hang. Protection: refuse a name longer than 200 characters.\n');
         write(cwd, out, json({ assets: ['The tool keeps working'], threats: [{ id: 'x', title: 'A very long name stalls the tool', who: 'Anyone who can run it', how: 'Passes a name of a million characters.', harm: 'The tool hangs for everyone using it.', severity: 'medium', protection: 'Refuse a name longer than 200 characters before it is used.' }] }));
+        break;
+      case 'research':
+        write(cwd, 'docs/research.md', `# Research for the design\n\n${has('online') ? 'Checked today.' : '**Not checked against current sources: no internet access was available.**'}\n\n## Which test runner?\nNode.js has one built in. ${has('online') ? '**Source:** https://nodejs.org/api/test.html' : 'From memory.'}\n`);
+        write(cwd, out, json({ checked: has('online'), findings: [{ question: 'Which test runner?', answer: 'Node.js has one built in, so nothing needs installing.', source: has('online') ? 'https://nodejs.org/api/test.html' : '' }] }));
+        break;
+      case 'interface_design': {
+        const n = Number(/design-(\d)/.exec(out)?.[1] ?? 1);
+        // Scenario: one of the designers fails; the others still give the architect a comparison.
+        if (has('onedesign') && n > 1) return { exitCode: 1, timedOut: false };
+        if (has('lostdesign') && n === 3) return { exitCode: 1, timedOut: false };
+        write(cwd, out, json({ module: 'Greeting', purpose: 'Turns a name into the line of text to show.', interface: ['greet(name): string', 'greeter(options).greet(name)', 'greet(name) with greetAll(names)'][n - 1], usage: "greet('Ada')", hides: 'The rule for a valid name and the wording.', dependencies: 'Nothing.', strengths: ['One thing to learn.'], costs: ['The wording cannot be changed by a caller.'], forOwner: ['Simple today; a second kind of greeting would mean changing it.', 'Ready for many kinds of greeting; more to learn for the simple case.', 'One obvious line for the usual case; extras come second.'][n - 1] }));
+        break;
+      }
+      case 'review_standards':
+        write(cwd, out, json({ summary: 'Follows the standards.', findings: [
+          // A smell the reviewer over-rated: it must not hold the ticket back.
+          { kind: 'smell', severity: 'major', rule: 'Mysterious name', file: 'src/greet.js', summary: 'The parameter could say whose name it is.' },
+          ...(has('badstyle') && ctx.ticket?.id === 'T1' && !exists('test/errors.test.js') ? [{ kind: 'standard', severity: 'major', rule: 'docs/coding-standards.md: errors say what was wrong', file: 'src/greet.js', summary: 'The error is built inline; give it one named place.' }] : []),
+        ] }));
         break;
       case 'premortem':
         write(cwd, out, json({ risks: has('norisks') ? [] : [{ title: 'The second ticket waits on the first', why: 'T2 cannot be built until T1 is merged.', likelihood: 'likely', harm: 'The build is as slow as its longest chain.', fix: 'Agree the shape of the greeting first so both can start.', where: 'T2' }] }));

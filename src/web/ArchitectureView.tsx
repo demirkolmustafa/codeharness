@@ -235,6 +235,32 @@ export function ArchitectureView({ project, onChanged }: { project: Project; onC
         </aside>
       </div>
 
+      {project.designs && (
+        <details className="evidence" open={project.designs.chosen === undefined}>
+          <summary>The core of the product, designed {project.designs.options.length} ways</summary>
+          <p className="muted small">Designers who did not see each other's work each designed the heart of the product in a different direction. {project.designs.chosen === 0 ? 'The architect combined them.' : project.designs.chosen ? `The architect chose number ${project.designs.chosen}.` : 'The architect had all of them to hand.'} {project.designs.why}</p>
+          <div className="designs">
+            {project.designs.options.map((o, i) => (
+              <div key={o.direction} className={`design ${project.designs!.chosen === i + 1 ? 'chosen' : ''}`}>
+                <strong>{i + 1}. {o.direction}</strong>{project.designs!.chosen === i + 1 && <span className="pill ok">chosen</span>}
+                <p>{o.forOwner}</p>
+                {o.strengths.length > 0 && <p className="small"><em>Good at:</em> {o.strengths.join(' ')}</p>}
+                {o.costs.length > 0 && <p className="small"><em>The price:</em> {o.costs.join(' ')}</p>}
+                <details className="small"><summary>For developers</summary><p>{o.module}: {o.purpose}</p><pre>{o.interface}</pre><pre>{o.usage}</pre><p>Hides: {o.hides}</p></details>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      {project.research && project.research.findings.length > 0 && (
+        <details className="evidence">
+          <summary>Facts looked up before designing ({project.research.findings.length}){project.research.checked ? '' : ': not checked against current sources'}</summary>
+          {!project.research.checked && <p className="bad-text small">The agent had no internet access, so these are from its memory and may be out of date.</p>}
+          <ul>{project.research.findings.map((f) => <li key={f.question}><strong>{f.question}</strong> {f.answer}{f.source && <> <a href={f.source} target="_blank" rel="noreferrer noopener">source</a></>}</li>)}</ul>
+          <p className="muted small">The full notes are in <code>docs/research.md</code>.</p>
+        </details>
+      )}
+
       {project.threats && project.threats.threats.length > 0 && (
         <details className="evidence">
           <summary>How it could be attacked, and what stops it ({project.threats.threats.length})</summary>

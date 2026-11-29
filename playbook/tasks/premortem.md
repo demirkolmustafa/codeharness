@@ -32,3 +32,5 @@ At most 6, most damaging first. Each field one plain sentence a product owner ca
 - `harm`: what it would cost: time, rework, a stuck ticket, a product that misses the point.
 - `fix`: the cheapest thing to do about it now. Concrete: reword an example, split a ticket, ask the owner one question, try the risky part first.
 - `where`: the ticket or example id it concerns, or leave empty.
+
+Done when each risk points at a named ticket, example or document passage, and each fix can be acted on today.

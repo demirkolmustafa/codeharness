@@ -637,7 +637,7 @@ describe('improving the code without changing what it does', () => {
     const { buildPrompt } = await import('../src/server/engine/playbook.ts');
     const dev = buildPrompt('backend', 'implement', { ticketId: 'T1', ticketTitle: 't', ticketDescription: '', ticketExamples: '', ticketPaths: '' });
     expect(dev).not.toMatch(/then tidy/i);
-    expect(dev).toMatch(/do not refactor/i);
+    expect(dev).toMatch(/reshaping existing code has its own tickets after review/i);
     let p = await start('autonomous', '[demo:refactor]');
     p = await answer(p.id);
     const run = p.runs.find((r) => r.task === 'arch_review')!;
@@ -716,7 +716,7 @@ describe('handing work to a fresh session, and knowing when it is stuck', () => 
     expect(handoff).toContain('Attempt 1 (first build): checks failed');
     expect(fs.readFileSync(path.join(dir, '.harness/tmp/checks/test.log'), 'utf8')).toContain('exit status: 1');
     const fixRun = p.runs.find((r) => r.task === 'fix' && r.ticketId === 'T1')!;
-    expect(fs.readFileSync(path.join(dir, `.harness/tmp/prompt-${fixRun.id}.md`), 'utf8')).toContain('Start by reading `.harness/tmp/handoff.md`');
+    expect(fs.readFileSync(path.join(dir, `.harness/tmp/prompt-${fixRun.id}.md`), 'utf8')).toContain('Read `.harness/tmp/handoff.md`');
   });
 
   it('reports a stuck ticket with the failing command and what was tried', async () => {

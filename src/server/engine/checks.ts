@@ -16,6 +16,8 @@ const ChecksSchema = z.object({
   typecheck: z.string().min(1).optional(),
   /** Optional: fails when the code breaks one of the architecture's own rules about which part may use which. */
   architecture: z.string().min(1).optional(),
+  /** Optional: rewrites the files named after it into the project's standard formatting. */
+  format: z.string().min(1).optional(),
   /** Optional: starts the product, saves pictures of its screens to .harness/tmp/screens/, and stops. */
   screenshots: z.string().min(1).optional(),
 });
@@ -161,3 +163,32 @@ export async function captureScreens(ws: string, ref: string, scratch: string, o
   }
 }
 
+
+/**
+ * Put the given files into the project's standard formatting, where the
+ * architect named a formatter. It is a convenience, never a gate: if the
+ * formatter cannot run, the files are left as the developer wrote them.
+ */
+export async function formatFiles(cwd: string, files: string[]): Promise<boolean | undefined> {
+  let checks: Checks;
+  try {
+    checks = loadChecks(cwd);
+  } catch {
+    return undefined;
+  }
+  if (!checks.format || files.length === 0) return undefined; // nothing to do
+  const settings = getSettings();
+  const env = { ...checkEnv(process.env, settings.shieldCredentials, settings.passThroughEnv).env, CI: 'true' };
+  const command = `${checks.format} ${files.map((f) => `'${f.replace(/'/g, `'\\''`)}'`).join(' ')}`;
+  try {
+    let res = await runProcess('sh', ['-c', command], { cwd, timeoutMs: 5 * 60_000, env });
+    if (res.exitCode !== 0 && checks.install) {
+      // The formatter is usually one of the project's own dependencies, which may not be installed in this copy yet.
+      await runProcess('sh', ['-c', checks.install], { cwd, timeoutMs: 15 * 60_000, env });
+      res = await runProcess('sh', ['-c', command], { cwd, timeoutMs: 5 * 60_000, env });
+    }
+    return res.exitCode === 0;
+  } catch {
+    return false;
+  }
+}

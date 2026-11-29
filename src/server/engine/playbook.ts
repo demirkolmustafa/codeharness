@@ -10,6 +10,11 @@ import type { RoleId, TaskId, Voice } from '../../shared/types.ts';
 const PLAYBOOK_DIR =
   process.env.CODEHARNESS_PLAYBOOK ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../playbook');
 
+/** Shared passages kept once in playbook/reference and pulled into a role or task with {{include:name}}. */
+function withReferences(text: string): string {
+  return text.replace(/\{\{include:([\w-]+)\}\}/g, (_m, name: string) => fs.readFileSync(path.join(PLAYBOOK_DIR, 'reference', `${name}.md`), 'utf8').trim());
+}
+
 function fill(template: string, vars: Record<string, string>): string {
   // Single pass: text inserted for one placeholder is never scanned again.
   return template.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => vars[key] ?? '');
@@ -38,7 +43,7 @@ export function styleBlock(task: TaskId, voice: Voice): string {
 export function buildPrompt(role: RoleId, task: TaskId, vars: Record<string, string>, voice: Voice = 'normal'): string {
   const roleText = fs.readFileSync(path.join(PLAYBOOK_DIR, 'roles', `${role}.md`), 'utf8');
   const taskText = fs.readFileSync(path.join(PLAYBOOK_DIR, 'tasks', `${task}.md`), 'utf8');
-  return `${roleText.trim()}\n\n---\n\n${fill(taskText, vars).trim()}\n\n---\n\n# How to communicate\n\n${styleBlock(task, voice)}\n`;
+  return `${withReferences(roleText).trim()}\n\n---\n\n${fill(withReferences(taskText), vars).trim()}\n\n---\n\n# How to communicate\n\n${styleBlock(task, voice)}\n`;
 }
 
 /** A short fingerprint of the instructions a role gets for a task, so results can be compared across edits to the playbook. */
@@ -46,7 +51,7 @@ export function playbookFingerprint(role: RoleId, task: TaskId): string {
   const hash = createHash('sha256');
   for (const rel of [`roles/${role}.md`, `tasks/${task}.md`, 'style/owner-facing.md', 'style/ultracave.md', 'style/caveman.md']) {
     const file = path.join(PLAYBOOK_DIR, rel);
-    hash.update(fs.existsSync(file) ? fs.readFileSync(file) : '');
+    hash.update(fs.existsSync(file) ? (rel.startsWith('style/') ? fs.readFileSync(file) : withReferences(fs.readFileSync(file, 'utf8'))) : '');
   }
   return `#${hash.digest('hex').slice(0, 6)}`;
 }

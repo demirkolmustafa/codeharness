@@ -54,6 +54,12 @@ export async function commitAll(cwd: string, message: string): Promise<boolean> 
   return true;
 }
 
+/** Drop everything not yet committed: tracked files go back to the last commit, new files are removed. Ignored files stay. */
+export async function discardChanges(cwd: string): Promise<void> {
+  await git(cwd, ['reset', '--hard', 'HEAD']);
+  await git(cwd, ['clean', '-fd']);
+}
+
 export async function checkoutMain(cwd: string): Promise<void> {
   await git(cwd, ['checkout', 'main']);
 }

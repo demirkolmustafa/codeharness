@@ -274,6 +274,27 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>When a stuck ticket is blamed on its test or on the specification, and when a security finding is rated critical or high, the Code reviewer's model is asked as well. A disagreement about a stuck ticket goes back to the developer instead of to you; a disagreement about a finding is shown to you and never lowers it. One extra run each time.</small>
           </span>
         </label>
+        <label className={`choice ${settings.twoPartReview !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.twoPartReview !== false} onChange={(e) => edit((d) => { d.twoPartReview = e.target.checked; })} />
+          <span>
+            <strong>Review every ticket twice over</strong>
+            <small>One reviewer checks only that the ticket does what the specification asks. A second checks only how the code is written: the project's own standards, plus twelve well-known signs of code that will be hard to change. Kept apart so that neither hides the other. This roughly doubles the review runs per ticket.</small>
+          </span>
+        </label>
+        <label className={`choice ${settings.designTwice !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.designTwice !== false} onChange={(e) => edit((d) => { d.designTwice = e.target.checked; })} />
+          <span>
+            <strong>Design the core three ways before choosing</strong>
+            <small>Three designers, who do not see each other's work, each design the heart of the product in a different direction. The architect compares them and picks, and you see all three. Adds three agent runs per project, once.</small>
+          </span>
+        </label>
+        <label className={`choice ${settings.research !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.research !== false} onChange={(e) => edit((d) => { d.research = e.target.checked; })} />
+          <span>
+            <strong>Look things up before designing</strong>
+            <small>Before the architect chooses the technology, an agent reads the current official documentation and writes down what it found, with the address of each page. Adds one agent run per project. It needs a tool that can reach the internet; if it cannot, the notes say so clearly.</small>
+          </span>
+        </label>
         <label className={`choice ${settings.mutationTesting !== false ? 'selected' : ''}`}>
           <input type="checkbox" checked={settings.mutationTesting !== false} onChange={(e) => edit((d) => { d.mutationTesting = e.target.checked; })} />
           <span>

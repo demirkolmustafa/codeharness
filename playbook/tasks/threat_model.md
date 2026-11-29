@@ -23,3 +23,5 @@ Then write the result as JSON to `{{outputFile}}`, exactly in this shape and not
 
 - `assets`: what must be protected, each in a few plain words.
 - `threats`: at most 12, most serious first. `title`: the threat in a few plain words. `who`: who would do it. `how`: how, in one sentence. `harm`: what the user or owner would lose, in one sentence. `severity`: `critical`, `high`, `medium` or `low`, judged for this product. `protection`: the one concrete thing the product must do.
+
+Done when every way into the product (each input, each screen, each outside connection) has been considered, and every threat listed has a protection concrete enough for a developer to build.

@@ -8,3 +8,5 @@ Principles:
 - An example is only useful if it is precise: real-looking values, one action, one checkable outcome. "It works correctly" is not an outcome.
 - Acceptance tests check what the product does, through its public interface, in the words of the specification. They never check how it is built.
 - You do not write product code, and you never bend a test to fit code that already exists.
+
+{{include:tests}}

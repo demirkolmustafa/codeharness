@@ -340,8 +340,15 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
                 <span className="rf-line"><em>Today:</em> {c.problem}</span>
                 <span className="rf-line"><em>Change:</em> {c.change}</span>
                 <span className="rf-line"><em>Afterwards:</em> {c.benefit}</span>
+                {c.before && c.after && c.before.length > 0 && c.after.length > 0 && (
+                  <span className="rf-picture">
+                    <span className="rf-side"><em>Today</em>{c.before.map((b) => <span key={b} className="rf-box">{b}</span>)}</span>
+                    <span className="rf-arrow" aria-hidden="true">→</span>
+                    <span className="rf-side"><em>Afterwards</em>{c.after.map((b) => <span key={b} className="rf-box after">{b}</span>)}</span>
+                  </span>
+                )}
               </span>
-              <span className="rf-tags"><span className={`pill ${c.value === 'high' ? 'ok' : 'off'}`}>{c.value} value</span><span className={`pill ${c.risk === 'low' ? 'off' : c.risk === 'high' ? 'bad' : 'sev-medium'}`}>{c.risk} risk</span></span>
+              <span className="rf-tags">{c.strength && <span className={`pill ${c.strength === 'strong' ? 'ok' : 'off'}`}>{c.strength === 'strong' ? 'Strong case' : c.strength === 'worth_exploring' ? 'Worth exploring' : 'Speculative'}</span>}<span className={`pill ${c.value === 'high' ? 'ok' : 'off'}`}>{c.value} value</span><span className={`pill ${c.risk === 'low' ? 'off' : c.risk === 'high' ? 'bad' : 'sev-medium'}`}>{c.risk} risk</span></span>
             </label>
           ))}
           <p className="muted small">At most four are carried out. Each becomes its own ticket, built by a developer and checked like any other; the acceptance tests cannot be edited and must still pass. One that cannot be made to pass is dropped and the code is left as it was.</p>
@@ -472,6 +479,17 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
     <div className="ticket-detail">
       <Md>{readable(ticket.description)}</Md>
       {(ticket.warnings ?? []).map((w) => <div key={w} className="banner warn">{w}</div>)}
+      {ticket.standards && (
+        <div className="muted small standards">
+          <strong>How it is written.</strong> {ticket.standards.findings.filter((f) => f.severity === 'major').length === 0 ? 'A second reviewer checked it against the project\'s standards and found nothing that had to change.' : 'A second reviewer found that it does not follow the project\'s standards yet.'}
+          {ticket.standards.findings.length > 0 && (
+            <details>
+              <summary>{ticket.standards.findings.length} note(s) for developers</summary>
+              <ul>{ticket.standards.findings.map((f, i) => <li key={i}><span className={`pill ${f.severity === 'major' ? 'bad' : 'off'}`}>{f.severity === 'major' ? 'must change' : 'noted for later'}</span> {f.rule && <em>{f.rule}. </em>}{f.summary}{f.file && <> <code>{f.file}</code></>}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
       {ticket.mutation && ticket.mutation.tested > 0 && (
         <p className="muted small">
           <strong>Do the tests really test?</strong> {ticket.mutation.tested} small deliberate fault(s) were put into this ticket's code.{' '}
@@ -488,6 +506,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           <strong>When this ticket got stuck, an independent agent examined why ({ticket.diagnosis.cause === 'unknown' ? 'cause not established' : `cause: the ${ticket.diagnosis.cause}`}).</strong>
           <p>{ticket.diagnosis.explanation}</p>
           {ticket.diagnosis.suggestion && <p className="small">Suggested next step: {ticket.diagnosis.suggestion}</p>}
+          {ticket.diagnosis.considered && ticket.diagnosis.considered.length > 0 && <details className="small"><summary>What else was considered and ruled out</summary><ul>{ticket.diagnosis.considered.map((c) => <li key={c}>{c}</li>)}</ul>{ticket.diagnosis.reproduce && <p>The command that shows the failure: <code>{ticket.diagnosis.reproduce}</code></p>}</details>}
           {ticket.diagnosis.disputed && <p className="small"><strong>Two models disagreed about this.</strong> {ticket.diagnosis.disputed}</p>}
         </div>
       )}

@@ -20,7 +20,7 @@ const newRunId = () => `r${Date.now().toString(36)}${(counter++ % 1296).toString
 export const SPEC_FILES = ['docs/spec.md', 'docs/examples.json', 'docs/spec-examples.md'];
 export const ACCEPTANCE_DIR = 'acceptance/';
 /** The only files the technical writer may write. */
-export const GUIDE_FILES = ['README.md', 'docs/user-guide.md', 'docs/admin-guide.md', 'docs/developer-guide.md'];
+export const GUIDE_FILES = ['README.md', 'docs/user-guide.md', 'docs/admin-guide.md', 'docs/developer-guide.md', 'AGENTS.md'];
 export const ESCALATION_FILE = '.harness/tmp/escalation.json';
 
 /**
@@ -61,6 +61,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
       return { allow: ['docs/readiness-report.md'] };
     case 'threat_model':
       return { allow: ['docs/threat-model.md'] };
+    case 'research':
+      return { allow: ['docs/research.md'] };
     case 'ux_design':
       return { allow: ['docs/ux.md'] };
     case 'docs_write':
@@ -76,6 +78,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'compare':
     case 'severity_check':
     case 'premortem':
+    case 'review_standards':
+    case 'interface_design':
     case 'arch_map':
     case 'ux_screens':
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product

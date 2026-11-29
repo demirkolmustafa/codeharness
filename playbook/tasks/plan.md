@@ -19,6 +19,12 @@ Plan for work to happen side by side. {{agents}} agent(s) build at the same time
 - **Keep chains short and files apart.** Prefer several tickets that hang off the shared definitions over a long line of tickets each waiting for the one before. Two tickets that may change the same file cannot be built at the same time, so give tickets separate files and folders wherever the architecture allows.
 - Do not buy width with waste: a slice must still be thin, working and testable on its own.
 
+How to cut:
+
+- **Every ticket is a thin, complete slice.** It cuts a narrow path through every part it needs and ends in something that can be run and checked on its own. Write its `description` as the behaviour it makes work, from the user's side, followed by what must be built.
+- **Make the change easy, then make the easy change.** If the architecture needs groundwork before slices can land cleanly (shared definitions, test tooling), that groundwork is the first ticket.
+- **A change that touches everything goes in three steps.** Renaming or reshaping something used across the whole product cannot land as one slice. Plan it as: add the new form beside the old; move the users over in batches, one ticket per area; remove the old form in a last ticket that depends on all the batches. Every step leaves the checks passing.
+
 Rules:
 - Ids are `T1`, `T2`, ... in build order. `dependsOn` lists ids that must be finished first.
 - `examples`: the example ids this ticket makes pass. **Every example must belong to exactly one ticket.** A ticket with more than four examples is too big; split it.
@@ -32,3 +38,5 @@ Rules:
 - Include the DevOps tickets the architecture calls for (for example a reproducible build and a run command), but no deployment: nothing in the plan may publish, deploy or spend money.
 
 Do not create any other file.
+
+Done when every approved example belongs to exactly one ticket, every protection in the threat model is built by a ticket, no two tickets that can run side by side share a file, and each ticket could be handed to a developer who has seen none of the others.
