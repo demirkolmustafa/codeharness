@@ -11,7 +11,7 @@ import { getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
-import { describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
+import { failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
 import { addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
 import { ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
@@ -452,10 +452,15 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
   return project;
 }
 
-export function retry(id: string): Project {
+/** `note`: what the owner wants the team to know before it tries again. It goes to the developer of every ticket that was stuck. */
+export function retry(id: string, note = ''): Project {
   const project = mustLoad(id);
   if (project.status !== 'failed') throw new Error('Only a failed project can be retried.');
   for (const t of project.tickets) {
+    if (t.status === 'blocked' && note.trim()) {
+      const said = (t.checks ?? []).filter((c) => !c.ok).flatMap((c) => failureLines(c.output));
+      t.feedback = `Your earlier attempts at this ticket got stuck. The product owner looked at it and says:\n\n${note.trim()}${said.length ? `\n\nWhen you were stuck, the failing check said:\n${said.map((l) => `- ${l}`).join('\n')}\n\nRun the checks yourself to see the full output.` : ''}`;
+    }
     if (t.status === 'blocked') t.lastFailure = undefined;
     if (t.status === 'blocked' && t.attemptLog?.length) t.attemptLog.at(-1)!.tree = ''; // the owner asked again, so an unchanged attempt is not held against the next one // the owner asked for another go: a fresh set of attempts
     if (t.status === 'blocked' || t.status === 'in_progress') t.status = 'todo';
@@ -1120,10 +1125,13 @@ async function writeHandoff(project: Project, ticket: Ticket, dir: string, next:
 
 /** Plain account of a stuck ticket for the owner: the last command that failed and everything already tried. */
 function stuckReport(ticket: Ticket): string {
-  const log = ticket.attemptLog ?? [];
+  // One line per attempt: a later record of the same attempt replaces the earlier one.
+  const log = [...new Map((ticket.attemptLog ?? []).map((a) => [a.n, a])).values()];
   const last = log.at(-1);
+  const said = (ticket.checks ?? []).filter((c) => !c.ok).flatMap((c) => failureLines(c.output));
   return [
     last?.failed.length ? `Last failing command: \`${last.failed[0]!.command}\` (exit status ${last.failed[0]!.exitCode ?? '?'}).` : '',
+    said.length ? `What the failing check said:\n${said.map((l) => `  ${l}`).join('\n')}\n` : '',
     'What was tried:',
     ...log.slice(-6).map((a) => `- Attempt ${a.n}: ${a.outcome.replace('_', ' ')}. ${a.error}${a.changed.length ? ` (changed ${a.changed.slice(0, 6).join(', ')})` : ' (changed nothing)'}`),
   ].filter(Boolean).join('\n');
@@ -1213,7 +1221,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         problem = describeFailures(v.results) + outOfBounds;
         signature = failureSignature(v.results.filter((c) => !c.ok).flatMap((c) => [c.name, c.output.slice(-2500)]));
         const failing = v.results.filter((c) => !c.ok);
-        Object.assign(attempt, { outcome: 'checks_failed', failed: failing.map((c) => ({ name: c.name, command: c.command, exitCode: c.exitCode })), error: `Failed: ${failing.map((c) => c.name).join(', ')}. ${lastMeaningfulLine(failing[0]?.output ?? '')}` });
+        Object.assign(attempt, { outcome: 'checks_failed', failed: failing.map((c) => ({ name: c.name, command: c.command, exitCode: c.exitCode })), error: `Failed: ${failing.map((c) => c.name).join(', ')}. ${failureLines(failing[0]?.output ?? '', 2).join(' · ') || lastMeaningfulLine(failing[0]?.output ?? '')}` });
       } else {
         ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, cwd: dir, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
         const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');

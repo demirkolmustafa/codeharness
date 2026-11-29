@@ -171,7 +171,8 @@ export async function diffStatFromMain(dir: string): Promise<string> {
 
 /** Files that differ between two commits or trees. */
 export async function changedBetween(dir: string, from: string, to: string): Promise<string[]> {
-  return (await git(dir, ['diff', '--name-only', from, to], true)).split('\n').filter(Boolean);
+  if (!from || !to) return []; // an attempt that ended before its content was recorded has nothing to compare
+  return (await git(dir, ['diff', '--name-only', from, to], true)).split('\n').filter((l) => l && !/^(fatal|error|warning):/.test(l));
 }
 
 /** Files that exist at `to` and did not exist at `from`. */

@@ -15,6 +15,7 @@ export function ProjectView({ id }: { id: string }) {
   const [detail, setDetail] = useState<ProjectDetail>();
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'progress' | 'documents' | 'tickets' | 'activity'>('progress');
+  const [retryNote, setRetryNote] = useState('');
 
   const load = useCallback(() => {
     api.project(id).then(setDetail).catch((e: Error) => setError(e.message));
@@ -61,7 +62,11 @@ export function ProjectView({ id }: { id: string }) {
             <h3>The team is blocked</h3>
             <pre className="log short">{project.error}</pre>
             <p className="muted">Retrying continues from the last saved point: work that already finished is checked, not redone. If it keeps failing, open the Activity tab and read the last run's log.</p>
-            <button className="btn primary" onClick={() => act(() => api.retry(id))}>Retry from here</button>
+            <label className="field">
+              <span>Anything the team should know before it tries again? (optional)</span>
+              <textarea rows={2} value={retryNote} onChange={(e) => setRetryNote(e.target.value)} placeholder="For example: the test is right, fix the product. Or: stop changing the test file." />
+            </label>
+            <button className="btn primary" onClick={() => act(() => api.retry(id, retryNote).then(() => setRetryNote('')))}>{retryNote.trim() ? 'Retry with this note' : 'Retry from here'}</button>
           </div>
         )}
         {project.status === 'done' && (

@@ -96,6 +96,27 @@ export function parseExampleResults(output: string, exampleIds: string[]): Recor
   return out;
 }
 
+const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
+const TELLS_FAILURE = /(\b\d+\s+(failed|failing|flaky|errors?|did not run|interrupted)\b)|^\s*\d+\)\s|\u2718|\u2717|\u00d7|^\s*(FAIL|not ok)\b|\b(AssertionError|TypeError|ReferenceError|SyntaxError|Error:|Timeout|timed out|Test timeout|expect\()/i;
+
+/**
+ * The lines of a failed check's output that say what failed. Test tools end
+ * with a line of totals such as "4 passed", which reads as good news; the
+ * lines that name the failing tests come earlier.
+ */
+export function failureLines(output: string, max = 8): string[] {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const raw of output.replace(ANSI, '').split('\n')) {
+    const line = raw.trim().replace(/\s+/g, ' ').slice(0, 220);
+    if (!line || seen.has(line) || !TELLS_FAILURE.test(line)) continue;
+    seen.add(line);
+    lines.push(line);
+  }
+  // The totals ("2 failed") are worth more than the tenth stack line: keep the first few and the last few.
+  return lines.length <= max ? lines : [...lines.slice(0, Math.ceil(max / 2)), ...lines.slice(-Math.floor(max / 2))];
+}
+
 export function describeFailures(results: CheckResult[]): string {
   return results
     .filter((r) => !r.ok)

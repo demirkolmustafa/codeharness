@@ -92,3 +92,17 @@ describe('reading results out of test output', () => {
     expect(failureSignature(['test', 'expected 1 to equal 2'])).not.toBe(failureSignature(['test', 'cannot find module greet']));
   });
 });
+
+describe('saying what failed', () => {
+  it('finds the lines that name the failure, not the closing line of totals', async () => {
+    const { failureLines } = await import('../src/server/engine/checks.ts');
+    const playwright = ['Running 5 tests using 1 worker', '  \u001b[32m\u2713\u001b[39m  1 [chromium] \u203a acceptance/feed-reading.spec.ts:12:1 \u203a E7 reads a post (1.2s)', '  \u2718  2 [chromium] \u203a acceptance/feed-reading.spec.ts:30:1 \u203a E8 marks a sponsored post (30.1s)', '', '  1) [chromium] \u203a acceptance/feed-reading.spec.ts:30:1 \u203a E8 marks a sponsored post', '    Test timeout of 30000ms exceeded.', '    Error: locator.click: Test timeout of 30000ms exceeded.', '', '  1 failed', '    [chromium] \u203a acceptance/feed-reading.spec.ts:30:1 \u203a E8 marks a sponsored post', '  4 passed (2.4m)'].join('\n');
+    const lines = failureLines(playwright);
+    expect(lines[0]).toBe('\u2718 2 [chromium] \u203a acceptance/feed-reading.spec.ts:30:1 \u203a E8 marks a sponsored post (30.1s)');
+    expect(lines).toContain('1 failed');
+    expect(lines).toContain('Test timeout of 30000ms exceeded.');
+    expect(lines.join(' ')).not.toContain('4 passed');
+    expect(failureLines('all good\n4 passed')).toEqual([]);
+    expect(failureLines(Array.from({ length: 30 }, (_, i) => `Error: number ${i}`).join('\n'))).toHaveLength(8);
+  });
+});
