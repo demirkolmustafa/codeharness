@@ -14,6 +14,7 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
+  const [council, setCouncil] = useState(false);
   const messages = project.advisor ?? [];
   const thinking = project.runs.some((r) => r.task === 'advise' && r.status === 'running') || (messages.at(-1)?.from === 'owner' && sending);
   const waitingForAnswer = messages.at(-1)?.from === 'owner';
@@ -36,8 +37,9 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
     setError('');
     setSending(true);
     try {
-      await api.askAdvisor(project.id, question);
+      await api.askAdvisor(project.id, question, council);
       setText('');
+      setCouncil(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -72,6 +74,12 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
         {messages.map((m) => (
           <div key={m.id} className={`msg ${m.from} ${m.failed ? 'failed' : ''}`}>
             {m.from === 'owner' ? <p>{m.text}</p> : <Markdown remarkPlugins={[remarkGfm]}>{readable(m.text)}</Markdown>}
+            {m.voices && m.voices.length > 0 && (
+              <details className="evidence voices">
+                <summary>The {m.voices.length} separate viewpoints it heard</summary>
+                {m.voices.map((v) => <p key={v.voice}><strong>The {v.voice}:</strong> {v.position} <span className="muted">Would choose: {v.wouldChoose} Risk if ignored: {v.risk}</span></p>)}
+              </details>
+            )}
             {m.options && m.options.length > 0 && (
               <div className="advice-options">
                 {m.options.map((o, i) => (
@@ -93,6 +101,9 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
         <textarea rows={2} value={text} placeholder="Ask your advisor…" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void ask(text); } }} />
         <button className="btn primary" disabled={sending || thinking || waitingForAnswer || !text.trim()}>Ask</button>
       </form>
+      <label className="advisor-council" title="For a hard decision. A sceptic, a pragmatist and a critic are asked separately first, on your reviewer, planner and security roles, and the advisor then says where they disagree. Four agent runs instead of one, and it takes longer.">
+        <input type="checkbox" checked={council} onChange={(e) => setCouncil(e.target.checked)} /> Big decision: hear three other viewpoints first (4 runs)
+      </label>
     </aside>
   );
 }

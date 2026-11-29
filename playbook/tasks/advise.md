@@ -10,6 +10,8 @@ The product owner is asking you, in the advisor chat next to their project:
 
 {{situation}}
 
+{{council}}
+
 ## The conversation so far
 
 {{conversation}}

@@ -81,6 +81,19 @@ export function ProjectView({ id }: { id: string }) {
           <div>
             <h3>Finished</h3>
             <p>All tickets are merged into the <code>main</code> branch in the project folder. {project.security && `Security verdict: ${project.security.verdict}.`}</p>
+            {project.retrospective && (
+              <div className="retro">
+                <h4>How this project went</h4>
+                <p>{project.retrospective.summary}</p>
+                {project.retrospective.stuck.length > 0 && <><strong>Where it got stuck</strong><ul>{project.retrospective.stuck.map((x, i) => <li key={i}>{x.what} <span className="muted">Why: {x.why}{x.cost ? ` Cost: ${x.cost}` : ''}</span></li>)}</ul></>}
+                {project.retrospective.nextTime.length > 0 && <><strong>Next time</strong><ul>{project.retrospective.nextTime.map((x) => <li key={x}>{x}</li>)}</ul></>}
+                <details className="evidence">
+                  <summary>What went well, and what moved things on</summary>
+                  <ul>{[...project.retrospective.wentWell, ...project.retrospective.unblockedBy].map((x) => <li key={x}>{x}</li>)}</ul>
+                </details>
+                <p className="muted small">The full account, with the measured record it rests on, is in <code>docs/retrospective.md</code>.</p>
+              </div>
+            )}
           </div>
         )}
       </section>

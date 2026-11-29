@@ -22,6 +22,18 @@ const AdviceSchema = z.object({
     .default([]),
 });
 
+const VoiceSchema = z.object({ position: z.string().min(1).max(1500), wouldChoose: z.string().max(500).default(''), risk: z.string().max(500).default('') });
+/**
+ * The separate viewpoints heard before a big decision. Each is asked on a
+ * different role, so that an owner who has put those roles on different models
+ * gets views that do not share one model's blind spots.
+ */
+const VOICES = [
+  { voice: 'sceptic', role: 'reviewer', lens: 'Challenge the premise. Is this the right problem? What assumption is unproven? What simpler thing would do?' },
+  { voice: 'pragmatist', role: 'planner', lens: 'What gets a working product to real users soonest and cheapest? What can wait? What does each path cost in time and allowance?' },
+  { voice: 'critic', role: 'security', lens: 'What can go wrong? Think of edge cases, the worst plausible outcome for users and their data, and what would be hard to undo.' },
+] as const;
+
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n… (cut; ${text.length - max} more characters)` : text);
 const tail = (text: string, max: number) => (text.length > max ? `(earlier output cut)\n${text.slice(-max)}` : text);
 
@@ -111,7 +123,7 @@ export const whenAdvised = (id: string): Promise<void> => thinking.get(id) ?? Pr
  * The owner asks the advisor something. The question is recorded at once; the
  * answer arrives in the conversation when the advisor has finished reading.
  */
-export function askAdvisor(id: string, text: string): Project {
+export function askAdvisor(id: string, text: string, council = false): Project {
   const question = text.trim();
   if (!question) throw new Error('Type a question for the advisor.');
   if (isAdvising(id)) throw new Error('The advisor is still writing its previous answer.');
@@ -125,7 +137,22 @@ export function askAdvisor(id: string, text: string): Project {
       await checkoutClean(project.workspace, await shaOf(project.workspace, 'main'), dir);
       const key = stateKey(project);
       const conversation = (project.advisor ?? []).slice(-11, -1).map((m) => `${m.from === 'owner' ? 'Owner' : 'You'}: ${clip(m.text, 1500)}`).join('\n\n') || '(this is the first message)';
-      const out = await runAgentForJson(project, { role: 'advisor', task: 'advise', cwd: dir, outputFile: `.harness/tmp/advice-${Date.now()}.json`, vars: { ownerMessage: clip(question, 4000), situation: situation(project), conversation } }, AdviceSchema);
+      // For a big decision the owner can ask for separate viewpoints first. One after another: they share the working copy.
+      const voices: NonNullable<AdvisorMessage['voices']> = [];
+      if (council) {
+        for (const v of VOICES) {
+          try {
+            const said = await runAgentForJson(project, { role: v.role, task: 'council_voice', label: `the ${v.voice}`, cwd: dir, outputFile: `.harness/tmp/voice-${v.voice}-${Date.now()}.json`, vars: { ownerMessage: clip(question, 4000), situation: situation(project), voice: v.voice, lens: v.lens } }, VoiceSchema);
+            voices.push({ voice: v.voice, ...said });
+          } catch {
+            // A missing voice makes the council smaller, not impossible.
+          }
+        }
+      }
+      const heard = voices.length
+        ? `## Other viewpoints you asked for\n\nThese people were asked separately. Weigh them; do not just average them. In your reply add a part **Where the viewpoints disagree** that says, in two or three points, what they disagree on and which side you take and why.\n\n${voices.map((v) => `**The ${v.voice}:** ${v.position}\nWould choose: ${v.wouldChoose}\nRisk if ignored: ${v.risk}`).join('\n\n')}`
+        : '';
+      const out = await runAgentForJson(project, { role: 'advisor', task: 'advise', cwd: dir, outputFile: `.harness/tmp/advice-${Date.now()}.json`, vars: { ownerMessage: clip(question, 4000), situation: situation(project), conversation, council: heard } }, AdviceSchema);
       // While it was reading, the team may have moved on. The newest state is the one that counts.
       const now = isLive(id) ? project : mustLoad(id);
       if (now !== project) now.advisor = project.advisor;
@@ -137,6 +164,7 @@ export function askAdvisor(id: string, text: string): Project {
         // An action that is not possible in this state, or that lacks the instruction it needs, is shown as advice without a button.
         options: out.options.map((o) => ({ ...o, action: moved || !can.has(o.action) || ((o.action === 'decline' || o.action === 'spec_change' || o.action === 'rewrite_tests') && !o.note?.trim()) ? 'none' : o.action })),
         stateKey: stateKey(now),
+        voices: voices.length ? voices : undefined,
       });
       persist(now);
     } catch (err) {

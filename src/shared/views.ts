@@ -1,6 +1,6 @@
 import { pathsOverlap } from './paths.ts';
 import { ROLE_INFO } from './pipeline.ts';
-import type { Run, Ticket } from './types.ts';
+import type { Project, Run, Ticket } from './types.ts';
 
 // Three read-only views of a project, all derived from recorded facts:
 // where each ticket is in its own steps, how the plan hangs together, and
@@ -250,4 +250,76 @@ export function duration(seconds: number): string {
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, '0')}s`;
   if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ${String(Math.round((seconds % 3600) / 60)).padStart(2, '0')}m`;
   return `${Math.floor(seconds / 86_400)}d ${Math.round((seconds % 86_400) / 3600)}h`;
+}
+
+// ---------- 4. where the time and the money went ----------
+
+export interface Breakdown {
+  elapsedSeconds: number;
+  /** Waiting for the owner to approve or answer. */
+  ownerSeconds: number;
+  /** Stopped with a problem until someone pressed Retry. */
+  blockedSeconds: number;
+  /** At least one agent working. */
+  agentSeconds: number;
+  /** Everything else: the harness running checks, merging, starting tools. */
+  otherSeconds: number;
+  tokens: number;
+  costUsd: number;
+  byRole: { role: string; runs: number; seconds: number; tokens: number; costUsd: number }[];
+  /** The most expensive tickets, with why. */
+  costly: { id: string; title: string; seconds: number; tokens: number; attempts: number; runs: number; reasons: string[] }[];
+}
+
+const secs = (from: string, to: string | undefined, now: number) => Math.max(0, ((to ? new Date(to).getTime() : now) - new Date(from).getTime()) / 1000);
+
+export function breakdown(project: Pick<Project, 'runs' | 'tickets' | 'waits' | 'createdAt' | 'status' | 'ownerAnswers'>, now = Date.now()): Breakdown {
+  const runs = project.runs;
+  const lastEnd = Math.max(new Date(project.createdAt).getTime(), ...runs.map((r) => new Date(r.endedAt ?? r.startedAt).getTime()), ...(project.waits ?? []).map((w) => new Date(w.to ?? w.from).getTime()));
+  const end = project.status === 'done' ? lastEnd : now;
+  const elapsedSeconds = Math.max(0, (end - new Date(project.createdAt).getTime()) / 1000);
+  const waits = project.waits ?? [];
+  const ownerSeconds = waits.filter((w) => w.kind !== 'failed').reduce((s, w) => s + secs(w.from, w.to, end), 0);
+  const blockedSeconds = waits.filter((w) => w.kind === 'failed').reduce((s, w) => s + secs(w.from, w.to, end), 0);
+  // An agent can still be finishing as a stop for the owner begins; the shares must not add up to more than the whole.
+  const agentSeconds = Math.max(0, Math.min(buildTimeline(runs, end).activeSeconds, elapsedSeconds - ownerSeconds - blockedSeconds));
+  const tok = (r: Run) => (r.usage?.inputTokens ?? 0) + (r.usage?.outputTokens ?? 0);
+  const roles = new Map<string, Breakdown['byRole'][number]>();
+  for (const r of runs) {
+    const row = roles.get(r.role) ?? { role: r.role, runs: 0, seconds: 0, tokens: 0, costUsd: 0 };
+    row.runs++;
+    row.seconds += secs(r.startedAt, r.endedAt, end);
+    row.tokens += tok(r);
+    row.costUsd += r.usage?.costUsd ?? 0;
+    roles.set(r.role, row);
+  }
+  const costly = project.tickets
+    .map((t) => {
+      const mine = runs.filter((r) => r.ticketId === t.id);
+      const log = t.attemptLog ?? [];
+      const reasons = [
+        t.attempts > 1 ? `${t.attempts} attempts` : '',
+        log.filter((a) => a.outcome === 'checks_failed').length ? `the checks failed ${log.filter((a) => a.outcome === 'checks_failed').length} time(s)` : '',
+        log.filter((a) => a.outcome === 'review_changes').length ? `a reviewer sent it back ${log.filter((a) => a.outcome === 'review_changes').length} time(s)` : '',
+        mine.filter((r) => r.task === 'acceptance').length > 1 ? 'its tests were written more than once' : '',
+        t.diagnosis ? `it got stuck (cause: ${t.diagnosis.cause === 'unknown' ? 'not established' : `the ${t.diagnosis.cause}`})` : '',
+        (project.ownerAnswers ?? []).filter((a) => a.ticketId === t.id).length ? 'it needed an answer from you' : '',
+        mine.some((r) => (r.reverted ?? []).length > 0) ? 'changes outside its permitted files were undone' : '',
+      ].filter(Boolean);
+      return { id: t.id, title: t.title, seconds: mine.reduce((s, r) => s + secs(r.startedAt, r.endedAt, end), 0), tokens: mine.reduce((s, r) => s + tok(r), 0), attempts: t.attempts, runs: mine.length, reasons };
+    })
+    .filter((t) => t.runs > 0)
+    .sort((a, b) => b.seconds - a.seconds)
+    .slice(0, 3);
+  return {
+    elapsedSeconds,
+    ownerSeconds,
+    blockedSeconds,
+    agentSeconds,
+    otherSeconds: Math.max(0, elapsedSeconds - ownerSeconds - blockedSeconds - agentSeconds),
+    tokens: runs.reduce((s, r) => s + tok(r), 0),
+    costUsd: runs.reduce((s, r) => s + (r.usage?.costUsd ?? 0), 0),
+    byRole: [...roles.values()].sort((a, b) => b.seconds - a.seconds),
+    costly,
+  };
 }

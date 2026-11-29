@@ -275,6 +275,12 @@ export const mockAdapter: AgentAdapter = {
         ] }));
         break;
       }
+      case 'retrospective':
+        write(cwd, out, json({ summary: 'A small greeting tool was built without serious trouble.', wentWell: ['The examples were clear from the start.'], stuck: [{ what: 'Nothing stopped for long', why: 'The work was small.', cost: 'None.' }], unblockedBy: ['Your first answers.'], nextTime: ['Give the advisor your strongest model.'], lessons: ['Say in the first interview which language users read.'] }));
+        break;
+      case 'council_voice':
+        write(cwd, out, json({ position: `Seen as the ${ctx.persona ?? 'voice'}, this is fine to go ahead with.`, wouldChoose: 'Go ahead.', risk: 'Little.' }));
+        break;
       case 'readiness':
         write(cwd, 'docs/readiness-report.md', has('notready') ? '# Ready for real use?\n\n**Not ready.** A failed start leaves no message.\n' : '# Ready for real use?\n\n**Ready.** A small tool with nothing to lose.\n');
         write(cwd, out, json(has('notready') && !exists('src/hardening.js') ? { verdict: 'not_ready', summary: 'One thing would stop real users.', findings: [{ severity: 'blocker', title: 'A wrong name ends the tool with no message', detail: 'Nothing is printed.', fix: 'Print what was wrong.' }] } : { verdict: 'ready', summary: 'Nothing here would hurt a user on a bad day.', findings: [{ severity: 'minor', title: 'No version number is shown', fix: 'Add one later.' }] }));

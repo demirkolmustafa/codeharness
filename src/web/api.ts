@@ -58,7 +58,7 @@ export const api = {
   editLesson: (id: string, lesson: string, action: 'remove' | 'promote') => call<Project>('POST', `/api/projects/${id}/lessons/${lesson}`, { action }),
   globalLessons: () => call<{ id: string; text: string; from: string }[]>('GET', '/api/lessons'),
   removeGlobalLesson: (lesson: string) => call<{ id: string; text: string; from: string }[]>('POST', `/api/lessons/${lesson}/remove`, {}),
-  askAdvisor: (id: string, message: string) => call<Project>('POST', `/api/projects/${id}/advisor`, { message }),
+  askAdvisor: (id: string, message: string, council = false) => call<Project>('POST', `/api/projects/${id}/advisor`, { message, council }),
   actOnAdvice: (id: string, messageId: string, option: number) => call<Project>('POST', `/api/projects/${id}/advisor/act`, { messageId, option }),
   explainGate: (id: string) => call<Project>('POST', `/api/projects/${id}/gate/explain`, {}),
   gate: (id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => call<Project>('POST', `/api/projects/${id}/gate`, { decision, feedback, selected, choices }),

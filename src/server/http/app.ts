@@ -248,7 +248,10 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   app.post<{ Params: { lesson: string } }>('/api/lessons/:lesson/remove', async (req) => removeGlobalLesson(req.params.lesson));
 
   // The owner's advisor: ask it something, or carry out one of the options it laid out.
-  app.post<{ Params: { id: string } }>('/api/projects/:id/advisor', async (req) => askAdvisor(req.params.id, z.object({ message: z.string().max(6000) }).parse(req.body).message));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/advisor', async (req) => {
+    const body = z.object({ message: z.string().max(6000), council: z.boolean().default(false) }).parse(req.body);
+    return askAdvisor(req.params.id, body.message, body.council);
+  });
   app.post<{ Params: { id: string } }>('/api/projects/:id/advisor/act', async (req) => {
     const body = z.object({ messageId: z.string().max(40), option: z.number().int().min(0).max(10) }).parse(req.body);
     return actOnAdvice(req.params.id, body.messageId, body.option);

@@ -1,3 +1,4 @@
+import { breakdown, duration } from '../../shared/views.ts';
 import { addGlobalLesson, loadGlobalLessons } from '../core/lessons.ts';
 import { sentences } from '../../shared/readable.ts';
 import { createHash } from 'node:crypto';
@@ -651,6 +652,7 @@ async function step(project: Project): Promise<void> {
       await checkoutMain(ws);
       writeDeliveryRecord(project);
       await commitAll(ws, 'docs: delivery record');
+      await retrospective(project);
       project.status = 'done';
       return;
   }
@@ -728,6 +730,7 @@ const OPEN_FILE = '.harness/tmp/open.json';
 type Stage = 'discover' | 'spec' | 'ideas';
 
 const ReadinessSchema = z.object({ verdict: z.enum(['ready', 'not_ready']), summary: z.string().max(1200).default(''), findings: z.array(z.object({ severity: z.enum(['blocker', 'major', 'minor']), title: z.string().min(1).max(300), detail: z.string().max(1200).optional(), fix: z.string().max(600).optional() })).max(20).default([]) });
+const RetrospectiveSchema = z.object({ summary: z.string().max(1200).default(''), wentWell: z.array(z.string().max(400)).max(4).default([]), stuck: z.array(z.object({ what: z.string().max(400), why: z.string().max(400), cost: z.string().max(300).optional() })).max(5).default([]), unblockedBy: z.array(z.string().max(400)).max(4).default([]), nextTime: z.array(z.string().max(400)).max(5).default([]), lessons: z.array(z.string().max(400)).max(4).default([]) });
 const DiagnosisSchema = z.object({ cause: z.enum(STUCK_CAUSES), explanation: z.string().min(1).max(2000), evidence: z.string().max(4000).default(''), suggestion: z.string().max(3000).default(''), lesson: z.string().max(400).default('') });
 const EnvCheckSchema = z.object({ summary: z.string().max(600).default(''), problems: z.array(z.object({ command: z.string().max(300), reason: z.string().max(600), kind: z.string().max(40).default('other') })).max(10).default([]) });
 const DONE = { discover: 'discoverDone', spec: 'specDone', ideas: 'ideasDone' } as const;
@@ -1211,6 +1214,34 @@ function stuckReport(ticket: Ticket): string {
     'What was tried:',
     ...log.slice(-6).map((a) => `- Attempt ${a.n}: ${a.outcome.replace('_', ' ')}. ${a.error}${a.changed.length ? ` (changed ${a.changed.slice(0, 6).join(', ')})` : ' (changed nothing)'}`),
   ].filter(Boolean).join('\n');
+}
+
+/** At the end: an honest account of how the project went, from the measured record. Never a reason for the project to fail. */
+async function retrospective(project: Project): Promise<void> {
+  if (project.retrospective) return;
+  const b = breakdown(project);
+  const facts = [
+    `Time from start to finish: ${duration(b.elapsedSeconds)}. Of that: ${duration(b.agentSeconds)} with agents working, ${duration(b.ownerSeconds)} waiting for the owner, ${duration(b.blockedSeconds)} blocked until someone retried, ${duration(b.otherSeconds)} on the harness's own checks and housekeeping.`,
+    `Agent runs: ${project.runs.length}, of which ${project.runs.filter((r) => r.status === 'error').length} ended in an error. Tokens counted: ${b.tokens}.`,
+    `Tickets: ${project.tickets.length}. Attempts per ticket: ${project.tickets.map((t) => `${t.id} ${t.attempts}`).join(', ')}.`,
+    b.costly.length ? `The most expensive tickets:\n${b.costly.map((t) => `- ${t.id} "${t.title}": ${duration(t.seconds)} of agent time, ${t.runs} runs${t.reasons.length ? `; ${t.reasons.join('; ')}` : ''}`).join('\n')}` : '',
+    project.tickets.some((t) => t.diagnosis) ? `Tickets that got stuck and what was found:\n${project.tickets.filter((t) => t.diagnosis).map((t) => `- ${t.id}: cause ${t.diagnosis!.cause}. ${t.diagnosis!.explanation}`).join('\n')}` : 'No ticket got stuck badly enough to need a diagnosis.',
+    `Times the team stopped for the owner: ${(project.waits ?? []).filter((w) => w.kind !== 'failed').length}. Times it was blocked: ${(project.waits ?? []).filter((w) => w.kind === 'failed').length}.`,
+    project.ownerAnswers?.length ? `What the owner told the team during the build:\n${project.ownerAnswers.map((a) => `- (on ${a.ticketId}) asked: ${a.asked.replace(/\s+/g, ' ').slice(0, 200)} / answered: ${a.answer.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n')}` : 'The owner was not asked anything during the build.',
+    project.environment?.problems.length ? `Checks that could not run where developers worked: ${project.environment.problems.map((e) => e.command).join(', ')}.` : '',
+    project.lessons?.length ? `Lessons recorded on the way:\n${project.lessons.map((l) => `- ${l.text}`).join('\n')}` : '',
+    `Specification version at the end: ${project.spec?.version ?? 1}${(project.spec?.version ?? 1) > 1 ? ' (it was changed after approval)' : ''}. Testing verdict: ${project.verification?.verdict ?? 'n/a'}. Security verdict: ${project.security?.verdict ?? 'n/a'}. Readiness: ${project.readiness?.verdict ?? 'n/a'}.`,
+  ].filter(Boolean).join('\n\n');
+  try {
+    const out = await runAgentForJson(project, { role: 'advisor', task: 'retrospective', outputFile: '.harness/tmp/retrospective.json', vars: { facts } }, RetrospectiveSchema);
+    project.retrospective = { summary: out.summary, wentWell: out.wentWell, stuck: out.stuck, unblockedBy: out.unblockedBy, nextTime: out.nextTime, at: new Date().toISOString() };
+    for (const l of out.lessons) addLesson(project, l, 'the end-of-project review');
+    const list = (items: string[]) => items.map((i) => `- ${i}`).join('\n') || '- Nothing to report.';
+    fs.writeFileSync(path.join(project.workspace, 'docs/retrospective.md'), `# How this project went\n\n${out.summary}\n\n## What went well\n\n${list(out.wentWell)}\n\n## Where it got stuck\n\n${out.stuck.map((x) => `- **${x.what}** Why: ${x.why}${x.cost ? ` Cost: ${x.cost}` : ''}`).join('\n') || '- Nowhere worth reporting.'}\n\n## What moved things on\n\n${list(out.unblockedBy)}\n\n## Next time\n\n${list(out.nextTime)}\n\n## The record\n\n${facts}\n`);
+    await commitAll(project.workspace, 'docs: how the project went');
+  } catch {
+    // The project is finished either way.
+  }
 }
 
 /** Have an independent agent find out what kind of problem is stopping a ticket. Returns nothing if it could not be asked. */

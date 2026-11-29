@@ -69,6 +69,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'diagnose':
     case 'preflight':
     case 'env_check':
+    case 'retrospective':
+    case 'council_voice':
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product
     case 'persona_test':
     case 'ux_test':
@@ -111,6 +113,14 @@ export interface AgentJob {
 }
 
 export function persist(project: Project): void {
+  // Keep a record of when the project was waiting for its owner or blocked, so the time can be accounted for later.
+  const waiting = project.status === 'awaiting_approval' || project.status === 'awaiting_answers' || project.status === 'failed';
+  const open = project.waits?.at(-1);
+  const now = new Date().toISOString();
+  if (waiting && (!open || open.to || open.kind !== project.status)) {
+    if (open && !open.to) open.to = now;
+    project.waits = [...(project.waits ?? []), { kind: project.status as 'awaiting_approval' | 'awaiting_answers' | 'failed', from: now }].slice(-400);
+  } else if (!waiting && open && !open.to) open.to = now;
   saveProject(project);
   emit({ type: 'project', projectId: project.id });
 }

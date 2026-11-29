@@ -70,7 +70,9 @@ export type TaskId =
   | 'diagnose'
   | 'preflight'
   | 'env_check'
-  | 'readiness';
+  | 'readiness'
+  | 'retrospective'
+  | 'council_voice';
 
 export type ProjectStatus =
   | 'idle' // ready for the engine to take the next step
@@ -351,6 +353,15 @@ export interface Lesson {
   at: string;
 }
 
+export interface Retrospective {
+  summary: string;
+  wentWell: string[];
+  stuck: { what: string; why: string; cost?: string }[];
+  unblockedBy: string[];
+  nextTime: string[];
+  at: string;
+}
+
 export const ADVICE_ACTIONS = ['approve', 'decline', 'retry', 'rewrite_tests', 'spec_change', 'none'] as const;
 export type AdviceAction = (typeof ADVICE_ACTIONS)[number];
 
@@ -374,6 +385,8 @@ export interface AdvisorMessage {
   stateKey?: string;
   /** Which option the owner pressed. */
   chosen?: number;
+  /** The separate viewpoints the advisor heard before answering, when the owner asked for them. */
+  voices?: { voice: string; position: string; wouldChoose: string; risk: string }[];
   /** The advisor could not answer; `text` says why. */
   failed?: boolean;
 }
@@ -447,6 +460,10 @@ export interface Project {
   spec?: { version: number; hash: string };
   pendingAmendment?: { ticketId: string; proposal: string };
   lessons?: Lesson[];
+  /** When the project was waiting: for the owner, or blocked. Used to show where the time went. */
+  waits?: { kind: 'awaiting_approval' | 'awaiting_answers' | 'failed'; from: string; to?: string }[];
+  /** How the project went, written when it finished. */
+  retrospective?: Retrospective;
   /** Questions asked before building, so the build does not stop for them later. */
   preflight?: { asked: number; recorded?: boolean };
   /** Whether the project's checks can run where the developers work. */

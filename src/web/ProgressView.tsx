@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { computeProgress, type Counts, type PackageProgress } from '../shared/progress.ts';
 import type { Project } from '../shared/types.ts';
+import { ROLE_INFO } from '../shared/pipeline.ts';
+import { breakdown, duration } from '../shared/views.ts';
 import { TICKET_LABEL } from './labels.ts';
 
 const PACKAGE_LABEL: Record<PackageProgress['status'], string> = { completed: 'Completed', in_progress: 'In progress', blocked: 'Blocked', not_started: 'Not started' };
@@ -99,6 +101,55 @@ export function ProgressView({ project }: { project: Project }) {
           </details>
         ))}
       </section>
+      <WhereItWent project={project} />
     </div>
   );
 }
+
+const PARTS = [
+  ['agentSeconds', 'Agents working', '#30a46c'],
+  ['ownerSeconds', 'Waiting for you', '#e0a100'],
+  ['blockedSeconds', 'Blocked until retried', '#d43b3b'],
+  ['otherSeconds', 'Checks and housekeeping', '#8a94a6'],
+] as const;
+
+/** Where the time and the money went: the first place to look for a bottleneck. */
+function WhereItWent({ project }: { project: Project }) {
+  const b = useMemo(() => breakdown(project), [project]);
+  if (project.runs.length === 0) return null;
+  const total = Math.max(1, b.elapsedSeconds);
+  const biggest = [...PARTS].sort((x, y) => b[y[0]] - b[x[0]])[0]!;
+  return (
+    <section className="card">
+      <h3>Where the time went</h3>
+      <p className="muted small">From the start of the project until {project.status === 'done' ? 'it finished' : 'now'}: {duration(b.elapsedSeconds)}. The largest share is <strong>{biggest[1].toLowerCase()}</strong>.</p>
+      <div className="wbar tall" role="img" aria-label={PARTS.map((p) => `${p[1]}: ${duration(b[p[0]])}`).join(', ')}>
+        {PARTS.map((p) => <div key={p[0]} style={{ width: `${(b[p[0]] / total) * 100}%`, background: p[2] }} title={`${p[1]}: ${duration(b[p[0]])}`} />)}
+      </div>
+      <div className="legend spaced">{PARTS.map((p) => <span key={p[0]}><i style={{ background: p[2] }} />{p[1]}: <strong>{duration(b[p[0]])}</strong> ({Math.round((b[p[0]] / total) * 100)}%)</span>)}</div>
+
+      {b.costly.length > 0 && (
+        <>
+          <h4>The most expensive tickets</h4>
+          <ul className="findings">
+            {b.costly.map((t) => (
+              <li key={t.id}><strong>{t.id}</strong> {t.title} <span className="muted">— {duration(t.seconds)} of agent time, {t.runs} runs{t.tokens ? `, ${Math.round(t.tokens / 1000)}k tokens` : ''}.</span> {t.reasons.length > 0 ? <>Why: {t.reasons.join('; ')}.</> : <span className="muted">Nothing unusual recorded.</span>}</li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <details className="evidence">
+        <summary>By role{b.tokens ? ` · ${Math.round(b.tokens / 1000)}k tokens in total` : ''}{b.costUsd ? ` · about $${b.costUsd.toFixed(2)} as reported by the tools` : ''}</summary>
+        <table className="table">
+          <thead><tr><th>Role</th><th>Runs</th><th>Agent time</th><th>Tokens</th><th>Cost (as reported)</th></tr></thead>
+          <tbody>
+            {b.byRole.map((r) => <tr key={r.role}><td>{ROLE_INFO[r.role as keyof typeof ROLE_INFO]?.title ?? r.role}</td><td>{r.runs}</td><td>{duration(r.seconds)}</td><td>{r.tokens ? `${Math.round(r.tokens / 1000)}k` : 'n/a'}</td><td>{r.costUsd ? `$${r.costUsd.toFixed(2)}` : 'n/a'}</td></tr>)}
+          </tbody>
+        </table>
+        <p className="muted small">Tokens and cost are what each tool reports. Gemini and OpenCode report neither, and on a subscription the cost is an estimate, not a charge. Waiting times are recorded from this version of the harness onwards, so an older project shows them as zero.</p>
+      </details>
+    </section>
+  );
+}
+
