@@ -17,8 +17,19 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
   const messages = project.advisor ?? [];
   const thinking = project.runs.some((r) => r.task === 'advise' && r.status === 'running') || (messages.at(-1)?.from === 'owner' && sending);
   const waitingForAnswer = messages.at(-1)?.from === 'owner';
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [messages.length, thinking]);
+  // Only a new message moves the view, and only inside this panel: the start of a new answer is brought
+  // to the top so it can be read from its first line. Nothing else ever scrolls for the reader.
+  const body = useRef<HTMLDivElement>(null);
+  const seen = useRef(-1);
+  useEffect(() => {
+    const el = body.current;
+    if (!el || messages.length === seen.current) return;
+    const first = seen.current === -1;
+    seen.current = messages.length;
+    const last = el.querySelector<HTMLElement>('.msg:last-of-type');
+    if (first || !last || messages.at(-1)?.from === 'owner') el.scrollTop = el.scrollHeight;
+    else el.scrollTop = Math.max(0, last.offsetTop - el.offsetTop - 8);
+  }, [messages.length]);
 
   const ask = async (question: string) => {
     if (!question.trim()) return;
@@ -51,7 +62,7 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
         <div><strong>Your advisor</strong><small className="muted">Reads the whole project. Changes nothing. You decide.</small></div>
         <button type="button" className="link" onClick={onClose}>Hide</button>
       </div>
-      <div className="advisor-body">
+      <div className="advisor-body" ref={body} tabIndex={0}>
         {messages.length === 0 && (
           <div className="advisor-empty">
             <p className="muted">Ask anything about this project, at any time: what is going on, what your options are, what it would do in your place. It may suggest changing the specification; nothing happens unless you press a button.</p>
@@ -76,7 +87,6 @@ export function AdvisorPanel({ project, onChanged, onClose }: { project: Project
           </div>
         ))}
         {(thinking || waitingForAnswer) && <div className="msg advisor thinking">Reading the project and thinking… this can take a few minutes. You can keep using the page.</div>}
-        <div ref={end} />
       </div>
       {error && <p className="bad-text small advisor-error">{error}</p>}
       <form className="advisor-input" onSubmit={(e) => { e.preventDefault(); void ask(text); }}>
