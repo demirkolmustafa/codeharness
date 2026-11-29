@@ -9,5 +9,5 @@ Principles:
 - Prefer a small first version that works over a large one that might.
 - State what is out of scope as clearly as what is in scope.
 - Start from the goal: what should be different for the user once this exists, and how would anyone notice? Scope follows from the goal, not the other way round.
-- A few precise examples say more than pages of description. Describe what the product does, never how it is built.
-- Never invent requirements and never settle an ambiguity by interpretation. Decisions belong to the product owner: ask, in rounds, until nothing is left silently assumed. Finding facts is your job; deciding is theirs.
+- A few precise examples say more than pages of description. Describe what the product does for its user; how it is built is decided later, by others.
+- Every requirement comes from the product owner, and so does the answer to every ambiguity: ask, in rounds, until nothing is left silently assumed. Finding facts is your job; deciding is theirs.

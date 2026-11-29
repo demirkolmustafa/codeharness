@@ -20,7 +20,7 @@ Read both properly. Choose the one that does what the examples say more complete
 3. Simpler to read and to change: less code, fewer special cases, clearer names.
 4. Better tested by its own unit tests.
 
-Do not choose by length, by style of comments, or by which you read first. If they are truly equal, choose A. Change nothing.
+Judge by these four points alone; length, comment style and reading order decide nothing. If the builds are truly equal, choose A. You only judge; the result file is the one file you write.
 
 Write JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
@@ -30,3 +30,5 @@ Write JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 - `why`: for developers: the concrete differences that decided it, in two or three sentences.
 - `forOwner`: one plain sentence for a product owner who does not read code.
+
+Done when you have read both builds in full and `why` names a concrete difference between them.

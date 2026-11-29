@@ -10,9 +10,10 @@ Their answers to the discovery interview:
 
 {{feedback}}
 
-Write `docs/brief.md` (one page):
+Write `docs/brief.md`, one page, with these sections:
 
 - **Goal**: the change this product should bring about, stated so that someone could later check whether it happened.
+- **What success looks like**: the two or three measurable signs the owner named that would show the product is doing its job, each with how it would be measured. If the owner named none, write the two most natural ones for this product and mark them as your suggestion.
 - **Users** and the problem they have today.
 - **First version**: the three to five capabilities it must have, each tied to the goal.
 - **Not in the first version.**
@@ -22,6 +23,4 @@ Write `docs/brief.md` (one page):
 
 Write `docs/glossary.md`: the key terms of this product, one line each. Everyone on the team will use exactly these names.
 
-Change only those two files (and the questions file, if you are told to use one above).
-
-Include a short section **What success looks like**: the two or three measurable signs the owner named that would show the product is doing its job, each with how it would be measured. If the owner named none, write the two most natural ones for this product and mark them as your suggestion.
+Done when every statement in the brief can be traced to the idea or to an answer above, and every term the brief relies on is in the glossary. Change only those two files (and the questions file, if you are told to use one above).

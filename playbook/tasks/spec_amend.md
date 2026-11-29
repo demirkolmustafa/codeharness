@@ -4,9 +4,9 @@ The product owner approved this change to the specification:
 
 {{proposal}}
 
-Apply exactly this change and nothing else.
+Apply exactly this change.
 
 1. Update `docs/spec.md`, and add a line to a "Change log" section at the end saying what changed and why.
-2. Rewrite `{{outputFile}}` with the full, updated list of examples in the same JSON shape it already has. Keep existing ids stable; give new examples the next free id. Do not renumber.
+2. Rewrite `{{outputFile}}` with the full, updated list of examples in the same JSON shape it already has. Existing ids keep their numbers; a new example takes the next free id.
 
-Change only those two files.
+Done when the two files say what the approved change says, and everything the change does not mention reads exactly as before. Change only those two files.

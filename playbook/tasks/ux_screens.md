@@ -23,4 +23,6 @@ Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing 
 
 **`flows`**: how a person gets from one screen to another. `from` and `to` are screen ids; `action` says what the person does, in a few words. At most 20.
 
-Sketch what the design says. Do not invent screens or features that are not in the UX design or the examples.
+Sketch what the design says: every screen and element comes from the UX design or the examples.
+
+Done when every screen in `docs/ux.md` has a sketch with its real wording, and every screen can be reached by a flow.

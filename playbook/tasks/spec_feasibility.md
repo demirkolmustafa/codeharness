@@ -9,4 +9,6 @@ You will later design the system. Write to `{{outputFile}}`:
 3. **External dependencies** the draft would require (paid services, third-party APIs, accounts) so the product owner can decide knowingly.
 4. **Examples that cannot be automated** as written, and how to restate them.
 
-Do not choose technology yet and do not create any other file.
+The choice of technology comes later, in the architecture stage.
+
+Done when every story in the draft has been weighed under all four headings. Write only your assessment file.

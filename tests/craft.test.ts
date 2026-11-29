@@ -168,3 +168,21 @@ describe('the instructions agents are given', () => {
     expect(buildPrompt('advisor', 'diagnose', {})).toMatch(/List three to five possible causes before judging any/);
   });
 });
+
+describe('every instruction file', () => {
+  const dir = path.resolve(__dirname, '../playbook');
+  const read = (rel: string) => fs.readFileSync(path.join(dir, rel), 'utf8');
+  const tasks = fs.readdirSync(path.join(dir, 'tasks')).filter((f) => f.endsWith('.md'));
+
+  it('tells the agent when the task is finished', () => {
+    const without = tasks.filter((f) => !/Done when|\{\{include:repair\}\}/.test(read(`tasks/${f}`)));
+    expect(without).toEqual([]);
+    expect(read('reference/repair.md')).toMatch(/Done when/);
+  });
+
+  it('pulls in only shared passages that exist', () => {
+    const names = [...tasks.map((f) => `tasks/${f}`), ...fs.readdirSync(path.join(dir, 'roles')).map((f) => `roles/${f}`)].flatMap((rel) => [...read(rel).matchAll(/\{\{include:([\w-]+)\}\}/g)].map((m) => m[1]!));
+    expect(names.length).toBeGreaterThan(10);
+    for (const name of new Set(names)) expect(fs.existsSync(path.join(dir, 'reference', `${name}.md`)), name).toBe(true);
+  });
+});

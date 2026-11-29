@@ -14,7 +14,7 @@ Read `docs/brief.md`, `docs/spec.md`, `docs/spec-examples.md`, `docs/architectur
 
 Typical things: the exact name of an account, model or plan to use at an outside service; a price or limit the product must respect; an address or identifier; the exact wording of something users will read where the documents leave it open; a choice between two behaviours the specification does not settle; whether a paid service may be used at all.
 
-Do not ask about technology, about anything the documents already answer, or about things a developer can reasonably decide and write down. Never ask for a password, an API key or any other secret. Fewer, sharper questions are better; at most 8. **If nothing is missing, return an empty list.**
+Ask only for what all three of these are true of: it is not in any document, it is not a technology choice, and a developer could not reasonably decide it and write it down. Never ask for a password, an API key or any other secret; the product reads those from the environment. Fewer, sharper questions are better; at most 8.
 
 How to write each question, so a non-technical person can answer at a glance:
 
@@ -30,3 +30,5 @@ Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing 
 ```json
 {"questions":[{"id":"q1","title":"...","context":"...","question":"...","why":"..."}]}
 ```
+
+Done when every ticket has been checked for a missing fact. **If nothing is missing, return an empty list.**

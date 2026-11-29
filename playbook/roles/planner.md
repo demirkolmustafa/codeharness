@@ -9,4 +9,4 @@ Principles:
 - Each ticket owns specific files. Two tickets should not need to change the same file unless one depends on the other.
 - A ticket must be small enough for one agent to finish in one sitting, starting with no memory of the others.
 - Every ticket lists verifiable acceptance criteria and the tickets it depends on.
-- Do not plan work the specification does not ask for.
+- Every ticket traces back to something the specification asks for.

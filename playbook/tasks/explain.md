@@ -10,7 +10,7 @@ The product owner was shown the message below and pressed "Explain this more sim
 
 {{gateContext}}
 
-Read whatever you need in the project to understand what is really being asked: the files named above, `docs/brief.md`, `docs/spec.md`, `docs/glossary.md`. Change nothing.
+Read whatever you need in the project to understand what is really being asked: the files named above, `docs/brief.md`, `docs/spec.md`, `docs/glossary.md`. The result file is the one file you write.
 
 Then write the explanation. It must let the product owner decide without reading anything else.
 
@@ -26,14 +26,16 @@ How to write it, in the manner of Simplified Technical English:
 - Short sentences, about 20 words at most, one idea in each.
 - Active voice and present tense. "The developer needs the price", not "the price is required".
 - Common words. Use the same word for the same thing every time.
-- No function names, variable names, file paths or internal terms. Describe what the thing does for the user instead.
+- Describe each thing by what it does for the user, in place of its name in the code.
 - Where a technical term cannot be avoided, use it once and put it in `terms` with a meaning of one sentence.
 - No more than about 150 words in `explanation`. Lay it out as Markdown: the four parts above as bold lead-ins, each followed by one to three short list points (`- `). No paragraph longer than two sentences.
-- Do not add facts that are not in the message or the project. If something is unknown, say that it is unknown.
-- Do not change what is being asked, and do not decide for them.
+- Every fact comes from the message or the project. If something is unknown, say that it is unknown.
+- The request stays exactly what it was, and the decision stays theirs.
 
 Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
 ```json
 {"explanation":"...","terms":[{"term":"...","meaning":"..."}]}
 ```
+
+Done when a person who reads only your explanation could say what is being asked, what each choice leads to, and what to type if something must be typed.

@@ -2,7 +2,7 @@
 
 The product is built, tested and audited for security. One question is left before the product owner hands it to real people: what would go wrong on an ordinary bad day?
 
-Read `docs/brief.md` for what the product is for and who will use it, `docs/architecture.md` for how it is put together, and then the product itself. Judge it against the kind of product it is: a small tool on one person's computer needs far less than a service many people depend on. Do not demand what this product does not need, and say when a point does not apply.
+Read `docs/brief.md` for what the product is for and who will use it, `docs/architecture.md` for how it is put together, and then the product itself. Judge it against the kind of product it is: a small tool on one person's computer needs far less than a service many people depend on. Ask of it only what a product of its kind needs, and say when a point does not apply.
 
 Look for evidence, in the code and the project's own files, on each of these:
 
@@ -14,7 +14,7 @@ Look for evidence, in the code and the project's own files, on each of these:
 - **Changing it later:** can a new version be installed, and an old one put back, without losing anything?
 - **Running it:** does starting, stopping and updating it work as the guides say, for someone who did not build it?
 
-Write a report for the product owner to `docs/readiness-report.md`: a verdict in the first line, then short points under headings, in plain language, no code terms. Change no other file.
+Write a report for the product owner to `docs/readiness-report.md`: a verdict in the first line, then short points under headings, in plain language a product owner can follow.
 
 Then write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
@@ -26,3 +26,5 @@ Then write the result as JSON to `{{outputFile}}`, exactly in this shape and not
 - `summary`: two plain sentences for the product owner.
 - `severity`: `blocker` (real users would lose data, money or access, or could not use it at all), `major` (it works, but a bad day would hurt), `minor` (worth doing later).
 - `title`: the problem as the user would meet it. `detail`: what you saw that shows it. `fix`: what should be done, in one plain sentence.
+
+Done when each of the seven points above has either a finding, a sentence saying what you saw that shows it is fine, or a note that it does not apply. The report and the result file are the only files you write.

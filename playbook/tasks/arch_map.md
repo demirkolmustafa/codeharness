@@ -2,7 +2,7 @@
 
 The product owner learns by seeing. They will be shown a drawing of the system made from what you write here: boxes in five rows (the people, what they see, the logic, what is stored, outside services), lines between them, and a step-by-step walk of one action through the boxes. They do not read code.
 
-Read `docs/architecture.md`, every decision record under `docs/adr/`, `docs/ux.md`, `docs/brief.md` and `docs/spec-examples.md`. If code already exists, look at it too, so the picture shows the system as it really is. Change nothing.
+Read `docs/architecture.md`, every decision record under `docs/adr/`, `docs/ux.md`, `docs/brief.md` and `docs/spec-examples.md`. If code already exists, look at it too, so the picture shows the system as it really is. You only describe; the result file is the one file you write.
 
 Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
@@ -31,4 +31,6 @@ Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing 
 
 **`walkthroughs`**: for up to four of the approved examples that best show how the system works, the path one action takes. `example`: the example's id. `title`: the action in a few words. `steps`: 3 to 8 steps in order; each names the node where it happens and says in one plain sentence what happens there. Consecutive steps should be connected by a link.
 
-Plain language everywhere: no function names, no file names in the sentences, no jargon without a few words of explanation. Use the product's own words from the glossary.
+Plain language everywhere, in the product's own words from the glossary: say what a part does for the user, and explain any technical term in a few words. File names appear in `paths` only.
+
+Done when every module in `docs/architecture.md` is inside some box, every decision record has an entry, and every walkthrough step sits on a box that a link reaches.

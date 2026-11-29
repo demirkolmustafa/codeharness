@@ -14,7 +14,7 @@ Read `docs/brief.md` for what the product is and who uses it, `docs/security-rep
 - `high`: serious harm is possible but needs some access, a particular situation, or a second mistake.
 - `medium`: real, but the harm is limited or unlikely. `low`: worth tidying, little real risk.
 
-Do not lower a rating because fixing it is inconvenient, and do not raise one to be safe. Change nothing.
+Rate by reach and harm alone: the cost of fixing and the wish to be safe change no rating. You only judge; the result file is the one file you write.
 
 Write JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 
@@ -23,3 +23,5 @@ Write JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 ```
 
 `n` is the finding's number in the list above. `why`: one plain sentence a product owner can follow.
+
+Done when every finding in the list has a rating, and each `why` names who could do it and what they would gain.
