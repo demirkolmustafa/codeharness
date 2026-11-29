@@ -26,6 +26,7 @@ import { agentsRunning } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
 import { createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 import { checkingNow } from '../engine/checks.ts';
+import { listGuidelines, readGuideline, resetGuideline, saveGuideline } from '../engine/playbook.ts';
 
 const NewProject = z.object({
   name: z.string().trim().min(1).max(80),
@@ -115,6 +116,10 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     return { agents, accounts: listAccounts(settings, agents.filter((a) => a.available).map((a) => a.id)), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
   });
 
+  app.get('/api/guidelines', async () => listGuidelines());
+  app.get<{ Params: { kind: string; name: string } }>('/api/guidelines/:kind/:name', async (req) => readGuideline(req.params.kind, req.params.name));
+  app.put<{ Params: { kind: string; name: string } }>('/api/guidelines/:kind/:name', async (req) => saveGuideline(req.params.kind, req.params.name, z.object({ text: z.string().max(60_000) }).parse(req.body).text));
+  app.post<{ Params: { kind: string; name: string } }>('/api/guidelines/:kind/:name/reset', async (req) => resetGuideline(req.params.kind, req.params.name));
   app.put('/api/settings', async (req) => {
     const settings = SettingsBody.parse(req.body) as Settings;
     saveSettings(settings);

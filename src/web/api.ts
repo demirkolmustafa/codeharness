@@ -1,3 +1,4 @@
+import type { Guideline, GuidelineEntry } from '../shared/guidelines.ts';
 import type { NotifyStatus } from '../shared/notify.ts';
 import type { ProviderStatus } from '../shared/providers.ts';
 import type { Autonomy, IdeaDecision, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
@@ -65,6 +66,10 @@ export const api = {
   gate: (id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => call<Project>('POST', `/api/projects/${id}/gate`, { decision, feedback, selected, choices }),
   retry: (id: string, note = '', rewriteTests = false) => call<Project>('POST', `/api/projects/${id}/retry`, { note, rewriteTests }),
   artifact: (id: string, path: string) => call<{ path: string; content: string }>('GET', `/api/projects/${id}/artifact?path=${encodeURIComponent(path)}`),
+  guidelines: () => call<GuidelineEntry[]>('GET', '/api/guidelines'),
+  guideline: (kind: string, name: string) => call<Guideline>('GET', `/api/guidelines/${kind}/${name}`),
+  saveGuideline: (kind: string, name: string, text: string) => call<Guideline>('PUT', `/api/guidelines/${kind}/${name}`, { text }),
+  resetGuideline: (kind: string, name: string) => call<Guideline>('POST', `/api/guidelines/${kind}/${name}/reset`, {}),
   checking: (id: string) => call<{ checking: { name: string; step: number; of: number; startedAt: string } | null }>('GET', `/api/projects/${id}/checking`),
   runLog: (id: string, runId: string) => call<{ log: string }>('GET', `/api/projects/${id}/runs/${runId}/log`),
 };

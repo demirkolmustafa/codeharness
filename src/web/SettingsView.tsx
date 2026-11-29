@@ -1,4 +1,5 @@
 import { GlobalLessons } from './Lessons.tsx';
+import { Guidelines } from './Guidelines.tsx';
 import { TelegramSettings } from './TelegramSettings.tsx';
 import { ProviderKeys } from './ProviderKeys.tsx';
 import { useState } from 'react';
@@ -324,6 +325,8 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
       </section>
 
       <GlobalLessons />
+
+      <Guidelines />
 
       <TelegramSettings />
 
