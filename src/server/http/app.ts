@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AGENTS, AUTONOMY_LEVELS, IDEA_DECISIONS, PR_REACTIONS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
+import { AGENTS, AUTONOMY_LEVELS, DRAFT_TIMINGS, IDEA_DECISIONS, PR_REACTIONS, ROLES, VOICES, type Meta, type Settings } from '../../shared/types.ts';
 import os from 'node:os';
 import { clearLimit, isLimited, listAccounts, looksLikeLimit, markLimited, recordLimits, recordRun } from '../agents/accounts.ts';
 import { updateTool } from '../agents/catalog.ts';
@@ -64,6 +64,7 @@ const SettingsBody = z.object({
   shieldCredentials: z.boolean().default(true),
   codexSandboxNetwork: z.boolean().default(false),
   prReaction: z.enum(PR_REACTIONS).default('observe'),
+  draftTiming: z.enum(DRAFT_TIMINGS).default('early'),
   passThroughEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,60}$/)).max(40).default([]),
   agentVoice: z.enum(VOICES).default('ultracave'),
   // Only the installed tools have tiers, so this must not demand an entry for every tool.

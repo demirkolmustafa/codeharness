@@ -293,7 +293,7 @@ export interface Ticket {
    * `on`: the dependencies it was built on top of. `ready`: the draft passed its checks and review.
    * `reviewedTree`: the exact content that was reviewed, so an unchanged draft is not reviewed twice.
    */
-  draft?: { on: string[]; at: string; ready?: boolean; reviewedTree?: string; merged?: boolean; note?: string };
+  draft?: { on: string[]; at: string; ready?: boolean; reviewedTree?: string; merged?: boolean; note?: string; /** Started while its dependencies were still being built, so it has not been checked against their code. */ early?: boolean };
   /** The acceptance tests were written before the ticket's turn came. */
   testsAhead?: boolean;
   /** What an independent agent found when this ticket got stuck. Made once per ticket. */
@@ -426,6 +426,9 @@ export interface AdvisorMessage {
   /** The advisor could not answer; `text` says why. */
   failed?: boolean;
 }
+
+export const DRAFT_TIMINGS = ['off', 'checked', 'early'] as const;
+export type DraftTiming = (typeof DRAFT_TIMINGS)[number];
 
 export const PR_REACTIONS = ['off', 'observe', 'auto'] as const;
 export type PrReaction = (typeof PR_REACTIONS)[number];
@@ -622,6 +625,8 @@ export interface Settings {
   agentVoice: Voice;
   /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
   codexSandboxNetwork?: boolean;
+  /** When a ticket may be drafted before the tickets it depends on are merged: never, once they have passed their checks, or as soon as they start being built. */
+  draftTiming?: DraftTiming;
   /** After a project is published as a pull request: may the harness act on failed checks and the owner's comments by itself? `observe` only records what it would do. */
   prReaction?: PrReaction;
   /** Withhold unrelated credentials (cloud, source hosting, SSH agent, databases) from agents and test commands. */

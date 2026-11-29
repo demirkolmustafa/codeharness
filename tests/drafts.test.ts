@@ -139,6 +139,50 @@ describe('steps that do not need each other', () => {
   });
 });
 
+describe('drafting as soon as the dependency starts being built', () => {
+  async function finish(flags: string): Promise<Project> {
+    const created = await createProject({ name: 'Early', idea: `A tool that greets people. ${flags}`, autonomy: 'autonomous', demo: true });
+    let p = reload(created.id);
+    for (let i = 0; i < 400 && p.status !== 'done' && p.status !== 'failed'; i++) {
+      await whenSettled(p.id);
+      p = reload(p.id);
+      if (p.status === 'awaiting_answers') submitAnswers(p.id, Object.fromEntries(p.questions.filter((q) => q.answer === undefined).map((q) => [q.id, 'An answer'])));
+      else if (p.status === 'awaiting_approval') await decideGate(p.id, 'approve', '');
+    }
+    return p;
+  }
+
+  it('a spare agent starts the dependent ticket alongside its dependency, and it is checked only once that is merged', async () => {
+    saveSettings({ ...getSettings(), parallelAgents: 2, draftTiming: 'early' });
+    process.env.CODEHARNESS_MOCK_DELAY_MS = '60';
+    const p = await finish('[demo:apart]');
+    expect(p.error).toBeUndefined();
+    expect(p.status).toBe('done');
+    const t2 = p.runs.filter((r) => r.ticketId === 'T2');
+    expect(t2.map((r) => [r.task, r.label ?? ''])).toEqual([['acceptance', 'draft'], ['implement', 'draft'], ['review', '']]); // built once, as a draft; reviewed once, when really checked
+    // It was under way while T1 was still being built.
+    const t1End = Math.max(...p.runs.filter((r) => r.ticketId === 'T1').map((r) => new Date(r.endedAt!).getTime()));
+    expect(new Date(t2[0]!.startedAt).getTime()).toBeLessThan(t1End);
+    // The early draft itself was never treated as checked.
+    expect(p.tickets.find((t) => t.id === 'T2')!).toMatchObject({ status: 'done', draft: { on: ['T1'], early: true, merged: true } });
+    expect(p.tickets.find((t) => t.id === 'T2')!.draft!.ready).toBeUndefined();
+    expect(p.tickets.find((t) => t.id === 'T2')!.checks!.every((c) => c.ok)).toBe(true);
+  });
+
+  it('does not happen with one agent, when two tickets share files, or when the setting says to wait', async () => {
+    process.env.CODEHARNESS_MOCK_DELAY_MS = '0';
+    saveSettings({ ...getSettings(), parallelAgents: 1, draftTiming: 'early' });
+    expect((await finish('[demo:apart]')).runs.some((r) => r.label === 'draft')).toBe(false); // no spare agent
+    saveSettings({ ...getSettings(), parallelAgents: 2, draftTiming: 'early' });
+    const shared = await finish(''); // both tickets may change the test folder
+    expect(shared.tickets.find((t) => t.id === 'T2')!.draft).toBeUndefined();
+    expect(shared.runs.filter((r) => r.ticketId === 'T2' && r.task === 'acceptance').map((r) => r.label)).toEqual(['ahead of its turn']); // its tests were still written early
+    saveSettings({ ...getSettings(), parallelAgents: 2, draftTiming: 'checked' });
+    expect((await finish('[demo:apart]')).tickets.find((t) => t.id === 'T2')!.draft?.early).toBeUndefined();
+    saveSettings({ ...getSettings(), draftTiming: 'early' });
+  });
+});
+
 describe('writing tests ahead', () => {
   it('uses a spare agent to write the next ticket\'s tests while the current one is built', async () => {
     saveSettings({ ...getSettings(), parallelAgents: 2 });

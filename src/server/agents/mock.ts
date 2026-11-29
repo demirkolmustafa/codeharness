@@ -124,9 +124,9 @@ export const mockAdapter: AgentAdapter = {
       case 'plan':
         write(cwd, out, json({
           tickets: [
-            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: has('parallel') ? ['src/greet.js', 'test/greet.test.js'] : has('testinfra') ? ['src/greet.js', 'test/', 'acceptance/support/'] : ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
+            { id: 'T1', title: 'Greeting function', description: 'Implement greet(name) with input validation.', acceptance: [], dependsOn: [], module: 'greet', examples: ['E1', 'E2'], allowedPaths: has('parallel') || has('apart') ? ['src/greet.js', 'test/greet.test.js'] : has('testinfra') ? ['src/greet.js', 'test/', 'acceptance/support/'] : ['src/greet.js', 'test/'], sensitive: false, discipline: 'backend' },
             ...(has('parallel') ? [{ id: 'P1', title: 'Farewell function', description: 'Implement farewell(name). Independent of the greeting.', acceptance: [], dependsOn: [], module: 'farewell', examples: [], allowedPaths: ['src/farewell.js', 'test/farewell.test.js'], sensitive: false, discipline: 'backend' }] : []),
-            { id: 'T2', title: 'Command-line entry', description: 'main(argv) reads a name and returns the greeting.', acceptance: [], dependsOn: ['T1'], module: 'cli', examples: ['E3'], allowedPaths: ['src/cli.js', 'test/', ...(has('dependency') ? ['package.json'] : [])], sensitive: has('sensitive'), discipline: 'frontend' },
+            { id: 'T2', title: 'Command-line entry', description: 'main(argv) reads a name and returns the greeting.', acceptance: [], dependsOn: ['T1'], module: 'cli', examples: ['E3'], allowedPaths: ['src/cli.js', has('apart') ? 'test/cli.test.js' : 'test/', ...(has('dependency') ? ['package.json'] : [])], sensitive: has('sensitive'), discipline: 'frontend' },
             ...(has('devops') ? [{ id: 'T3', title: 'Reproducible run command', description: 'Add a script that runs the tool the same way everywhere.', acceptance: [], dependsOn: ['T2'], module: 'tooling', examples: [], allowedPaths: ['scripts/'], sensitive: false, discipline: 'devops' }] : []),
           ],
         }));

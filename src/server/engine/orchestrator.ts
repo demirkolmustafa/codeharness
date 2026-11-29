@@ -1141,6 +1141,7 @@ function roomForDrafts(project: Project): boolean {
  * merged or put in front of the owner before its turn. Never throws.
  */
 async function draftAhead(project: Project): Promise<void> {
+  if (draftTiming() === 'off') return;
   try {
     const limit = getSettings().parallelAgents;
     while (project.status === 'awaiting_approval' && roomForDrafts(project)) {
@@ -1178,6 +1179,54 @@ async function draftAhead(project: Project): Promise<void> {
     for (const t of project.tickets) if (t.draft && t.status === 'in_progress') t.status = 'todo';
     persist(project);
   }
+}
+
+const draftTiming = () => getSettings().draftTiming ?? 'early';
+
+/**
+ * The earliest kind of draft: a ticket is started while the tickets it depends
+ * on are still being built, by a spare agent. Their code does not exist yet, so
+ * the draft is written against the shared definitions and the architecture, and
+ * it is not checked: one go by the developer, then it waits. When its turn
+ * comes, the merged work is brought in, the checks run, and the developer
+ * repairs only what does not fit. Returns how many agents it used.
+ */
+async function earlyDrafts(project: Project, wave: Ticket[], spare: number): Promise<number> {
+  if (spare <= 0 || draftTiming() !== 'early' || !roomForDrafts(project)) return 0;
+  const inWave = new Set(wave.map((t) => t.id));
+  const picked: Ticket[] = [];
+  for (const t of project.tickets) {
+    if (picked.length >= spare) break;
+    if (t.kind === 'refactor' || t.status !== 'todo' || t.draft || t.attempts > 0 || t.feedback || inWave.has(t.id)) continue;
+    if (!t.dependsOn.some((d) => inWave.has(d)) || !t.dependsOn.every((d) => inWave.has(d) || project.tickets.find((x) => x.id === d)?.status === 'done')) continue;
+    // Two agents changing the same files at the same moment only produce conflicts.
+    if ([...wave, ...picked].some((w) => pathsOverlap(w.allowedPaths, t.allowedPaths))) continue;
+    picked.push(t);
+  }
+  for (const t of picked) {
+    t.draft = { on: t.dependsOn.filter((d) => inWave.has(d)), at: new Date().toISOString(), early: true };
+    t.status = 'in_progress';
+  }
+  if (picked.length) persist(project);
+  await mapLimit(picked, Math.max(1, picked.length), async (t) => {
+    const dir = ticketDir(project, t);
+    try {
+      await branchWorkspace(project.workspace, branchOf(t), dir);
+      const vars = ticketVars(t, project.examples, project.ownerAnswers, project);
+      await seedProtectedTests(project);
+      if (!t.acceptanceWritten && t.examples.length > 0) await writeAcceptance(project, t, dir, vars, 'draft');
+      t.attempts++;
+      const ahead = `\n\n**You are building this ahead of its turn.** Ticket(s) ${t.draft!.on.join(', ')}, which this one depends on, are being built by someone else right now, and their code is not here yet. Build your part against the shared definitions in the project and the architecture document. Where your tests need their behaviour, use a small stand-in inside the tests, never in the product code. Do not build their part. Checks that need their real code may fail for now: that is expected, and is dealt with when their work is merged. Do not ask the product owner anything in this run.`;
+      await runAgent(project, { role: t.discipline, task: 'implement', ticket: t, cwd: dir, label: 'draft', vars: { ...vars, ticketDescription: vars.ticketDescription + ahead, problem: '' } });
+      readEscalation(dir); // a question raised by a draft is dropped; it is raised again, if still needed, when the ticket is really built
+      await commitAll(dir, `${t.id}: draft ahead of ${t.draft!.on.join(', ')}`);
+    } catch {
+      t.draft!.note = 'The draft could not be finished. The ticket is built in the ordinary way when its turn comes.';
+    }
+    t.status = 'todo';
+    persist(project);
+  });
+  return picked.length;
 }
 
 /** Write the acceptance tests of tickets that have to wait for this wave, while the wave is being built. */
@@ -1218,9 +1267,10 @@ async function runWave(project: Project, wave: Ticket[]): Promise<void> {
   }
   persist(project);
 
-  const ahead = testsAhead(project, wave, getSettings().parallelAgents - wave.length);
+  const spare = getSettings().parallelAgents - wave.length;
+  // Spare agents start the tickets that wait for this wave: as drafts where that is allowed, otherwise their tests.
+  const ahead = earlyDrafts(project, wave, spare).then((used) => testsAhead(project, wave, spare - used)).catch(() => undefined);
   const results = await mapLimit(wave, wave.length, (t) => buildTicket(project, t, ticketDir(project, t), baseSha));
-  await ahead;
 
   const problems: string[] = [];
   for (const [i, ticket] of wave.entries()) {
@@ -1230,6 +1280,8 @@ async function runWave(project: Project, wave: Ticket[]): Promise<void> {
     persist(project);
   }
   const waiting = presentQueuedGate(project);
+  if (waiting) persist(project); // the owner sees what waits for them straight away
+  await ahead;
   // Finished tickets are merged and approvals are queued before a failure is reported, so nothing that succeeded is lost.
   if (problems.length > 0) throw new Error(problems.join('\n\n'));
   if (waiting) {

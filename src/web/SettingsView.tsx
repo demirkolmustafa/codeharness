@@ -4,7 +4,7 @@ import { ProviderKeys } from './ProviderKeys.tsx';
 import { useState } from 'react';
 import { ROLE_INFO } from '../shared/pipeline.ts';
 import { ROLE_ADVICE, recommendSetup } from '../shared/recommend.ts';
-import { PR_REACTIONS, AGENTS, ROLES, TIERS, VOICES, type AgentId, type Meta, type RoleAssignment, type Settings, type Tier, type TierModels, type Voice } from '../shared/types.ts';
+import { DRAFT_TIMINGS, PR_REACTIONS, AGENTS, ROLES, TIERS, VOICES, type AgentId, type Meta, type RoleAssignment, type Settings, type Tier, type TierModels, type Voice } from '../shared/types.ts';
 import { AgentBadge } from './AgentBadge.tsx';
 import { api } from './api.ts';
 
@@ -256,6 +256,21 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           </label>
         ))}
         <p className="muted small">It only ever acts on failed checks and on comments from your own GitHub account, never on other people's.</p>
+      </section>
+
+      <section className="card">
+        <h3>Starting tickets before their turn</h3>
+        <p className="muted">A ticket normally waits until the tickets it depends on are merged. It can be started earlier as a draft, which is then brought up to date. Earlier is faster, and wastes more when the dependency turns out different.</p>
+        {DRAFT_TIMINGS.map((m) => (
+          <label key={m} className={`choice ${(settings.draftTiming ?? 'early') === m ? 'selected' : ''}`}>
+            <input type="radio" name="draftTiming" checked={(settings.draftTiming ?? 'early') === m} onChange={() => edit((d) => { d.draftTiming = m; })} />
+            <span>
+              <strong>{m === 'off' ? 'Never' : m === 'checked' ? 'Once the dependency has passed its checks' : 'As soon as the dependency starts being built'}</strong>
+              <small>{m === 'off' ? 'Every ticket waits for its turn. No allowance is spent on work that may be redone.' : m === 'checked' ? 'While a finished ticket waits for your approval, the tickets that depend on it are built on top of it. Little is redone.' : 'A spare agent starts the dependent ticket alongside its dependency, working from the shared definitions. It is checked and repaired once the dependency is merged, so expect a repair round on most of these. Needs "Agents working at the same time" to be 2 or more. Drafting while you decide also stays on.'}</small>
+            </span>
+          </label>
+        ))}
+        <p className="muted small">In every case nothing drafted is merged or shown for approval before its turn, and drafting stops when an account the builders use is more than 70% full.</p>
       </section>
 
       <GlobalLessons />
