@@ -1,3 +1,4 @@
+import { StepInCard } from './StepIns.tsx';
 import { useMemo, useState } from 'react';
 import { computeProgress, type Counts, type PackageProgress } from '../shared/progress.ts';
 import type { Project } from '../shared/types.ts';
@@ -101,6 +102,7 @@ export function ProgressView({ project }: { project: Project }) {
           </details>
         ))}
       </section>
+      <StepInCard project={project} />
       <WhereItWent project={project} />
     </div>
   );

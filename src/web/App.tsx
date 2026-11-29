@@ -1,3 +1,4 @@
+import { StepInTrend } from './StepIns.tsx';
 import { ProjectCards } from './Glance.tsx';
 import { STAGE_INFO } from '../shared/pipeline.ts';
 import { useCallback, useEffect, useState } from 'react';
@@ -94,6 +95,7 @@ function Home({ meta, projects }: { meta?: Meta; projects: ProjectSummary[] }) {
         <section className="home-projects">
           <h2>{waiting.length ? `${waiting.length} project${waiting.length === 1 ? '' : 's'} waiting for you` : 'Nothing is waiting for you'}</h2>
           <ProjectCards projects={projects} />
+          <StepInTrend projects={projects} />
         </section>
       )}
       <h1>Your software team</h1>

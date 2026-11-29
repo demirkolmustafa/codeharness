@@ -542,6 +542,26 @@ export interface Run {
   diary?: DiaryLine[];
 }
 
+export const STEP_IN_KINDS = ['approval', 'questions', 'asked', 'stopped', 'blocked'] as const;
+/** One stretch of time in which the project could not go on without its owner. */
+export interface Wait {
+  kind: 'awaiting_approval' | 'awaiting_answers' | 'failed';
+  from: string;
+  to?: string;
+  /**
+   * Why the owner was needed. Planned: `approval` (a stage or ticket they chose to sign off) and `questions`
+   * (the interview). Unplanned: `asked` (the team stopped to ask), `stopped` (the harness would not decide
+   * alone, for example a failed security audit), `blocked` (the work failed and had to be restarted).
+   */
+  why?: (typeof STEP_IN_KINDS)[number];
+  /** A few words on what it was about. */
+  what?: string;
+  ticketId?: string;
+  gateId?: string;
+  /** What the owner did with an approval. */
+  outcome?: 'approved' | 'changes';
+}
+
 export interface DiaryLine {
   kind: 'try' | 'saw' | 'problem';
   text: string;
@@ -568,7 +588,7 @@ export interface Project {
   pendingAmendment?: { ticketId: string; proposal: string };
   lessons?: Lesson[];
   /** When the project was waiting: for the owner, or blocked. Used to show where the time went. */
-  waits?: { kind: 'awaiting_approval' | 'awaiting_answers' | 'failed'; from: string; to?: string }[];
+  waits?: Wait[];
   /** The most likely ways this project could go badly, found before building, each with the cheapest fix. */
   premortem?: { risks: { title: string; why: string; likelihood: 'likely' | 'possible'; harm: string; fix: string; where?: string }[]; at: string };
   /** What the owner said would show the product is working, and how each is checked. */

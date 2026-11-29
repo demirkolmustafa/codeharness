@@ -3,7 +3,8 @@ import { providerEnv } from '../agents/providers.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
-import type { DiaryLine, Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
+import { STAGE_INFO } from '../../shared/pipeline.ts';
+import type { DiaryLine, Wait, Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
 import { accountKey, fullestWindow, isLimited, limitedUntil, clearGeneralLimit, looksLikeLimit, markLimited, nextReset, recordLimits, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
@@ -157,9 +158,15 @@ export function persist(project: Project): void {
   const waiting = project.status === 'awaiting_approval' || project.status === 'awaiting_answers' || project.status === 'failed';
   const open = project.waits?.at(-1);
   const now = new Date().toISOString();
-  if (waiting && (!open || open.to || open.kind !== project.status)) {
+  // A second approval that follows the first without the project moving in between is still a second time the owner was needed.
+  const another = project.status === 'awaiting_approval' && open?.kind === 'awaiting_approval' && !open.to && open.gateId !== undefined && open.gateId !== project.gate?.id;
+  if (waiting && (!open || open.to || open.kind !== project.status || another)) {
     if (open && !open.to) open.to = now;
-    project.waits = [...(project.waits ?? []), { kind: project.status as 'awaiting_approval' | 'awaiting_answers' | 'failed', from: now }].slice(-400);
+    const gate = project.status === 'awaiting_approval' ? project.gate : undefined;
+    const why = project.status === 'failed' ? 'blocked' : project.status === 'awaiting_answers' ? 'questions' : gate?.escalation ? 'asked' : gate?.reasons?.length ? 'stopped' : 'approval';
+    const what = (project.status === 'failed' ? (project.error ?? 'The work stopped with an error.') : project.status === 'awaiting_answers' ? `Questions while at the stage "${STAGE_INFO[project.stage].title}"` : (gate?.title ?? 'An approval')).replace(/\s+/g, ' ').trim().replace(/^(.{0,160})(\s.*)?$/, (_m, head: string, rest?: string) => (rest ? `${head}…` : head));
+    const ticketId = gate?.ticketId ?? (project.status === 'failed' ? project.tickets.find((t) => t.status === 'blocked')?.id : undefined);
+    project.waits = [...(project.waits ?? []), { kind: project.status as Wait['kind'], from: now, why, what, ticketId, gateId: gate?.id } satisfies Wait].slice(-400);
   } else if (!waiting && open && !open.to) open.to = now;
   saveProject(project);
   emit({ type: 'project', projectId: project.id });

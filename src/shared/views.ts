@@ -1,6 +1,6 @@
 import { pathsOverlap } from './paths.ts';
 import { ROLE_INFO } from './pipeline.ts';
-import type { Project, Run, Ticket } from './types.ts';
+import type { Project, Run, Ticket, Wait } from './types.ts';
 
 // Three read-only views of a project, all derived from recorded facts:
 // where each ticket is in its own steps, how the plan hangs together, and
@@ -322,4 +322,75 @@ export function breakdown(project: Pick<Project, 'runs' | 'tickets' | 'waits' | 
     byRole: [...roles.values()].sort((a, b) => b.seconds - a.seconds),
     costly,
   };
+}
+
+/** Why the owner was needed, for stops recorded before the harness wrote the reason down. */
+const whyOf = (w: Wait): NonNullable<Wait['why']> => w.why ?? (w.kind === 'failed' ? 'blocked' : w.kind === 'awaiting_answers' ? 'questions' : 'approval');
+const UNPLANNED: ReadonlySet<string> = new Set(['asked', 'stopped', 'blocked']);
+
+export interface StepIn {
+  at: string;
+  why: NonNullable<Wait['why']>;
+  planned: boolean;
+  what: string;
+  ticketId?: string;
+  seconds: number;
+  sentBack: boolean;
+}
+
+export interface StepIns {
+  /** Times the owner was needed in a way the process calls for: approvals they chose to give, and the interview. */
+  planned: number;
+  /** Times the owner had to come to the rescue: the team asked, the harness would not decide alone, or the work was blocked. */
+  unplanned: number;
+  by: Record<NonNullable<Wait['why']>, number>;
+  /** Approvals the owner answered with "request changes". */
+  sentBack: number;
+  ticketsDone: number;
+  /** Finished tickets that went from the plan to the main version without the owner being needed for them at all. */
+  ticketsUntouched: number;
+  /** True when some stops were recorded before reasons were kept, so a few unplanned ones may be counted as planned. */
+  approximate: boolean;
+  events: StepIn[];
+}
+
+/** How often the owner had to step in, and whether each time was part of the plan or a rescue. */
+export function stepIns(project: Pick<Project, 'waits' | 'tickets'>, now = Date.now()): StepIns {
+  const waits = project.waits ?? [];
+  const events: StepIn[] = waits.map((w) => {
+    const why = whyOf(w);
+    return { at: w.from, why, planned: !UNPLANNED.has(why), what: w.what ?? (why === 'blocked' ? 'The work was blocked.' : why === 'questions' ? 'Questions for you' : 'An approval'), ticketId: w.ticketId, seconds: secs(w.from, w.to, now), sentBack: w.outcome === 'changes' };
+  });
+  const by = { approval: 0, questions: 0, asked: 0, stopped: 0, blocked: 0 };
+  for (const e of events) by[e.why]++;
+  const done = project.tickets.filter((t) => t.status === 'done');
+  const touched = new Set(events.map((e) => e.ticketId).filter(Boolean));
+  return {
+    planned: by.approval + by.questions,
+    unplanned: by.asked + by.stopped + by.blocked,
+    by,
+    sentBack: events.filter((e) => e.sentBack).length,
+    ticketsDone: done.length,
+    ticketsUntouched: done.filter((t) => !touched.has(t.id)).length,
+    approximate: waits.some((w) => w.why === undefined && w.kind === 'awaiting_approval'),
+    events,
+  };
+}
+
+/** The same count across every project, week by week (weeks start on Monday), newest last. */
+export function stepInsByWeek(projects: Pick<Project, 'waits' | 'tickets'>[], weeks = 6, now = Date.now()): { from: string; planned: number; unplanned: number }[] {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const out = Array.from({ length: weeks }, (_, i) => {
+    const from = new Date(start);
+    from.setDate(from.getDate() - 7 * (weeks - 1 - i));
+    return { from: from.toISOString(), planned: 0, unplanned: 0 };
+  });
+  for (const e of projects.flatMap((p) => stepIns(p, now).events)) {
+    const t = new Date(e.at).getTime();
+    const slot = out.findLast((w) => new Date(w.from).getTime() <= t);
+    if (slot && t < new Date(out.at(-1)!.from).getTime() + 7 * 86_400_000) slot[e.planned ? 'planned' : 'unplanned']++;
+  }
+  return out;
 }

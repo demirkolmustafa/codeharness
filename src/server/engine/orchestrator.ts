@@ -424,6 +424,8 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
   if (project.status !== 'awaiting_approval' || !gate) throw new Error('This project is not waiting for an approval.');
   if (explaining.has(id)) throw new Error('An explanation is still being written. Wait for it, then decide.');
   const ticket = gate.ticketId ? project.tickets.find((t) => t.id === gate.ticketId) : undefined;
+  const waited = project.waits?.at(-1);
+  if (waited && !waited.to) waited.outcome = decision === 'approve' ? 'approved' : 'changes';
   project.gate = undefined;
   if (gate.stage === 'ideas' && project.ideas && !project.ideas.decided) {
     // Sorting the ideas: every one gets a decision. Anything the owner did not touch is kept for later, never built by default.
