@@ -5,7 +5,7 @@ import type { Project } from '../src/shared/types.ts';
 import { HOME, loadProject } from '../src/server/core/store.ts';
 import { createProject, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
 import { describe, plain } from '../src/server/notify/describe.ts';
-import { connectTelegram, consider, handleUpdate, notifyStatus, pump, setFetcherForTests } from '../src/server/notify/notifier.ts';
+import { connectTelegram, consider, handleUpdate, notifyStatus, pump, setFetcherForTests, whenConsulted } from '../src/server/notify/notifier.ts';
 import { readNotify, updateNotify } from '../src/server/notify/store.ts';
 
 const TOKEN = '123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -140,4 +140,62 @@ group('telegram notices', () => {
     expect(sent().at(-1)!.text).toMatch(/cannot be decided from here/);
     expect(loadProject(p.id)!.runs.length).toBe(before);
   });
+
+  it('puts a message to the advisor and sends its answer and options back, with buttons only for what a phone may decide', async () => {
+    await paired();
+    const p = await projectAtFirstApproval();
+    const others = (await import('../src/server/core/store.ts')).listProjects().filter((x) => x.id !== p.id && x.status !== 'done');
+    await handleUpdate({ update_id: 20, message: { message_id: 30, chat: { id: 555 }, text: '/status' } });
+    expect(sent().at(-1)!.text).toMatch(/Any other message you send me is put to your advisor/);
+
+    // With other projects open, it has to ask which one is meant; alone, it goes straight ahead.
+    await handleUpdate({ update_id: 21, message: { message_id: 31, chat: { id: 555 }, text: 'What should I do here?' } });
+    if (others.length > 0) {
+      const which = sent().at(-1)!;
+      expect(which.text).toBe('Which project is this about?');
+      const rows = which.reply_markup.inline_keyboard as { text: string; callback_data: string }[][];
+      const mine = rows.findIndex((r) => r[0]!.text === 'Greeter' && readNotify().pendingQuestion!.projects[Number(r[0]!.callback_data.split(':')[1])] === p.id);
+      expect(mine).toBeGreaterThanOrEqual(0);
+      await handleUpdate({ update_id: 22, callback_query: { id: 'cbp', data: rows[mine]![0]!.callback_data, message: { message_id: 1, chat: { id: 555 } } } });
+    }
+    expect(sent().some((m) => /^Asking your advisor about Greeter/.test(m.text))).toBe(true);
+    await whenConsulted();
+    const answer = sent().at(-1)!;
+    expect(answer.text).toMatch(/^Greeter: your advisor\n\nWHAT IS GOING ON[\s\S]*YOUR OPTIONS\n\n1\. Go on as proposed \u2014 recommended/);
+    expect(answer.text).toContain('The team would be told: \u201cProceed.\u201d');
+    const buttons = (answer.reply_markup.inline_keyboard as { text: string; callback_data: string }[][]).map((r) => r[0]!);
+    expect(buttons.map((b) => b.text)).toEqual(['1. Approve: Go on as proposed', '4. Send back: Send it back']); // the two that are not possible here have no button
+    expect(buttons.every((b) => Buffer.byteLength(b.callback_data) <= 64)).toBe(true);
+    expect(loadProject(p.id)!.advisor!.map((m) => m.from)).toEqual(['owner', 'advisor']); // the same conversation as in the harness
+
+    // Pressing an option carries it out once.
+    const stage = loadProject(p.id)!.stage;
+    await handleUpdate({ update_id: 23, callback_query: { id: 'cbo', data: buttons[0]!.callback_data, message: { message_id: 77, chat: { id: 555 } } } });
+    await whenSettled(p.id);
+    expect(sent().at(-1)!.text).toBe('Done: Go on as proposed. The team continues.');
+    expect(loadProject(p.id)!.stage).not.toBe(stage);
+    await handleUpdate({ update_id: 24, callback_query: { id: 'cbo2', data: buttons[0]!.callback_data, message: { message_id: 77, chat: { id: 555 } } } });
+    expect(sent().at(-1)!.text).toMatch(/cannot be decided from here|did not work/);
+  });
+
+  it('never lets the phone carry out an advisor option on a hard stop or with approvals switched off', async () => {
+    await paired();
+    const p = await projectAtFirstApproval();
+    updateNotify((s) => { s.allowApprove = false; });
+    consider(p.id);
+    await pump();
+    const notice = readNotify().outbox.at(-1)!;
+    expect(sent().at(-1)!.reply_markup.inline_keyboard).toEqual([[{ text: 'Ask my advisor', callback_data: `ad:${notice.id}` }]]);
+    await handleUpdate({ update_id: 30, callback_query: { id: 'cba', data: `ad:${notice.id}`, message: { message_id: notice.messageId!, chat: { id: 555 } } } });
+    await whenConsulted();
+    const answer = sent().at(-1)!;
+    expect(answer.text).toContain('(decide this one on your computer)');
+    expect(answer.reply_markup).toBeUndefined();
+    const advice = loadProject(p.id)!.advisor!.at(-1)!;
+    const stage = loadProject(p.id)!.stage;
+    await handleUpdate({ update_id: 31, callback_query: { id: 'cbf', data: `op:${advice.id}:0`, message: { message_id: 1, chat: { id: 555 } } } }); // a forged button
+    expect(sent().at(-1)!.text).toMatch(/cannot be decided from here/);
+    expect(loadProject(p.id)!.stage).toBe(stage);
+  });
 });
+

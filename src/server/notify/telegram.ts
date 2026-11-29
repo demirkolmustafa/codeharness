@@ -31,12 +31,13 @@ export class Telegram {
   }
 
   getMe = () => this.call<{ username?: string; first_name?: string }>('getMe', {});
-  send = (chatId: number, text: string, opts: { buttons?: Button[]; replyTo?: number; forceReply?: boolean } = {}) =>
+  /** `buttons` is one row, or several rows when given as a list of lists. */
+  send = (chatId: number, text: string, opts: { buttons?: Button[] | Button[][]; replyTo?: number; forceReply?: boolean } = {}) =>
     this.call<{ message_id: number }>('sendMessage', {
       chat_id: chatId,
       text: text.slice(0, 4000),
       ...(opts.replyTo ? { reply_to_message_id: opts.replyTo } : {}),
-      ...(opts.buttons ? { reply_markup: { inline_keyboard: [opts.buttons] } } : opts.forceReply ? { reply_markup: { force_reply: true } } : {}),
+      ...(opts.buttons?.length ? { reply_markup: { inline_keyboard: Array.isArray(opts.buttons[0]) ? opts.buttons : [opts.buttons] } } : opts.forceReply ? { reply_markup: { force_reply: true } } : {}),
     });
   updates = (offset: number | undefined, waitSeconds: number) => this.call<TgUpdate[]>('getUpdates', { offset, timeout: waitSeconds, allowed_updates: ['message', 'callback_query'] }, (waitSeconds + 10) * 1000);
   answer = (callbackId: string, text: string) => this.call<boolean>('answerCallbackQuery', { callback_query_id: callbackId, text: text.slice(0, 190) });

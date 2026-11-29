@@ -38,6 +38,8 @@ export interface NotifyState {
   outbox: Notice[];
   /** Messages of ours that wait for a typed reply: message id -> what the reply means. */
   awaiting: Record<string, { noticeId: string; kind: 'changes' | 'answer' }>;
+  /** A question for the advisor that waits for the owner to say which project it is about. */
+  pendingQuestion?: { text: string; projects: string[] };
 }
 
 const file = () => path.join(HOME, 'notify.json');
@@ -45,7 +47,7 @@ const file = () => path.join(HOME, 'notify.json');
 export function readNotify(): NotifyState {
   try {
     const s = JSON.parse(fs.readFileSync(file(), 'utf8')) as Partial<NotifyState>;
-    return { allowApprove: s.allowApprove ?? true, notified: s.notified ?? {}, outbox: s.outbox ?? [], awaiting: s.awaiting ?? {}, telegram: s.telegram };
+    return { allowApprove: s.allowApprove ?? true, notified: s.notified ?? {}, outbox: s.outbox ?? [], awaiting: s.awaiting ?? {}, telegram: s.telegram, pendingQuestion: s.pendingQuestion };
   } catch {
     return { allowApprove: true, notified: {}, outbox: [], awaiting: {} };
   }

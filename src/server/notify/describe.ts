@@ -11,6 +11,7 @@ export interface Described {
 export const plain = (markdown: string): string =>
   markdown
     .replace(/^#{1,6}\s+(.*)$/gm, (_, h: string) => h.toUpperCase())
+    .replace(/^\*\*([^*]+)\*\*:?[ \t]*$/gm, (_, h: string) => h.toUpperCase()) // a line that is only a bold lead-in is a heading too
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
@@ -45,8 +46,9 @@ export function describe(project: Project, allowApprove: boolean): Described | u
             ? 'This one has choices to tick. Open the harness on your computer to decide.'
             : 'This one needs the full picture. Open the harness on your computer to decide.'
           : 'Use the buttons below, or open the harness for the details.';
+    const advisorHint = mode === 'answer' ? '\n\nTo ask your advisor first, send me a separate message (not a reply to this one).' : '';
     const questions = g.escalation?.questions?.length ? `\n\n${g.escalation.questions.map((q, i) => `${i + 1}. ${q.question}${q.example ? ` (for example: ${q.example})` : ''}`).join('\n')}` : '';
-    return { key, mode, text: `${head}\n${g.title}\n\n${clip(plain(g.simple?.explanation ?? g.summary), 2600)}${questions}\n\n${tail}` };
+    return { key, mode, text: `${head}\n${g.title}\n\n${clip(plain(g.simple?.explanation ?? g.summary), 2600)}${questions}\n\n${tail}${advisorHint}` };
   }
   if (project.status === 'awaiting_answers') {
     const open = project.questions.filter((q) => q.answer === undefined);
