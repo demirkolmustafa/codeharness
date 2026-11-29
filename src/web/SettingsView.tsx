@@ -310,7 +310,7 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <input type="number" min={1} max={240} value={settings.runTimeoutMinutes} onChange={(e) => edit((d) => { d.runTimeoutMinutes = Number(e.target.value); })} />
           </label>
           <label className="field">
-            <span>Agents working at the same time</span>
+            <span title="How many tickets may be built side by side. Spare agents write the next tickets' tests ahead, and while a finished ticket waits for your approval, the tickets that depend on it are drafted on top of it. That extra work stops when an account the builders use is more than 70% full.">Agents working at the same time</span>
             <input type="number" min={1} max={8} value={settings.parallelAgents} onChange={(e) => edit((d) => { d.parallelAgents = Number(e.target.value); })} />
           </label>
           <label className="field">

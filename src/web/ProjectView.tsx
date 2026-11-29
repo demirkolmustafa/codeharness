@@ -72,7 +72,7 @@ export function ProjectView({ id }: { id: string }) {
         {(project.status === 'running' || project.status === 'idle') && <TeamBoard project={project} compact />}
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
-        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={`${project.gate.stage}${project.gate.ticketId ?? ''}${project.runs.filter((r) => r.task !== 'explain' && r.task !== 'advise').length}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
+        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={project.gate.id ?? `${project.gate.stage}${project.gate.ticketId ?? ''}${project.gate.title}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
         {project.status === 'failed' && (
           <div>
             <h3>The team is blocked</h3>
@@ -441,6 +441,8 @@ function Tickets({ tickets, examples, runs, asking }: { tickets: Ticket[]; examp
               {tickets.filter((t) => t.status === col).map((t) => (
                 <button key={t.id} type="button" className={`ticket ${openId === t.id ? 'open' : ''}`} aria-expanded={openId === t.id} onClick={() => setOpenId(openId === t.id ? undefined : t.id)}>
                   <strong>{t.id}</strong> {t.title} <span className="pill off">{t.kind === 'refactor' ? 'refactoring' : t.discipline}</span>{t.sensitive && <span className="pill sev-medium">sensitive</span>}
+                  {t.draft && t.status !== 'done' && !t.draft.merged && <span className="pill draft" title={t.draft.note ?? `Started before ${t.draft.on.join(', ')} was merged, on top of its checked work. Nothing of it reaches the main version before its turn.`}>{t.status === 'in_progress' ? `being drafted ahead of ${t.draft.on.join(', ')}` : t.draft.ready ? 'draft ready' : t.draft.on.length ? 'draft started' : 'not drafted'}</span>}
+                  {t.testsAhead && <span className="pill draft" title="A spare agent wrote this ticket's acceptance tests while other tickets were being built.">tests written ahead</span>}
                   {asking.includes(t.id) && <span className="pill sev-medium">has a question for you</span>}
                   <StepStrip ticket={t} runs={runs} asking={asking.includes(t.id)} />
                 </button>

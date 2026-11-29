@@ -12,6 +12,13 @@ Cut the work into tickets following your principles. Write them as JSON to `{{ou
 {"tickets":[{"id":"T1","title":"...","description":"...","dependsOn":[],"module":"...","examples":["E1"],"allowedPaths":["src/greeting/","tests/greeting/"],"sensitive":false,"discipline":"backend"}]}
 ```
 
+Plan for work to happen side by side. {{agents}} agent(s) build at the same time, and a ticket can start only when everything in its `dependsOn` is finished, so the longest chain of tickets that depend on one another sets how long the whole build takes.
+
+- **Agree the connection points first.** Where two parts of the system must talk to each other, make an early ticket (normally the first, together with the test tooling) that creates the shared definitions they connect through, as real code with no behaviour in it: the names, the shapes of the data passed, the function or message signatures, exactly as `docs/architecture.md` describes them. Later tickets then depend on that one ticket instead of on each other, and can be built at the same time.
+- **Depend only on what is truly needed.** List a ticket in `dependsOn` only if this ticket cannot be built or tested without that ticket's finished behaviour. Needing only its shared definition is not a dependency on it.
+- **Keep chains short and files apart.** Prefer several tickets that hang off the shared definitions over a long line of tickets each waiting for the one before. Two tickets that may change the same file cannot be built at the same time, so give tickets separate files and folders wherever the architecture allows.
+- Do not buy width with waste: a slice must still be thin, working and testable on its own.
+
 Rules:
 - Ids are `T1`, `T2`, ... in build order. `dependsOn` lists ids that must be finished first.
 - `examples`: the example ids this ticket makes pass. **Every example must belong to exactly one ticket.** A ticket with more than four examples is too big; split it.

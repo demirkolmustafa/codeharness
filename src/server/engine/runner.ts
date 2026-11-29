@@ -115,6 +115,7 @@ export interface AgentJob {
 }
 
 export function persist(project: Project): void {
+  if (project.gate && !project.gate.id) project.gate.id = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   // Keep a record of when the project was waiting for its owner or blocked, so the time can be accounted for later.
   const waiting = project.status === 'awaiting_approval' || project.status === 'awaiting_answers' || project.status === 'failed';
   const open = project.waits?.at(-1);

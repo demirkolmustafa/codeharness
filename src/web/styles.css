@@ -535,3 +535,4 @@ abbr.term:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px;
 .score p { margin: .5rem 0; font-size: .92rem; }
 .score-counts { display: flex; flex-wrap: wrap; gap: .3rem .9rem; font-size: .82rem; color: var(--muted); } .score-counts .has { color: var(--ink); font-weight: 600; }
 .score ul { margin: .5rem 0 0; padding-left: 1.1rem; font-size: .88rem; }
+.pill.draft { background: transparent; border: 1px dashed #8e6ff7; color: #8e6ff7; }

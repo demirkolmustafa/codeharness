@@ -39,7 +39,7 @@ const tail = (text: string, max: number) => (text.length > max ? `(earlier outpu
 
 /** The exact state the advice is about. Advice for a state that has passed cannot be acted on. */
 export function stateKey(p: Project): string {
-  return [p.status, p.stage, p.gate?.ticketId ?? '', p.gate?.title ?? '', (p.error ?? '').slice(0, 80), p.spec?.version ?? 0].join('|');
+  return [p.status, p.stage, p.gate?.id ?? `${p.gate?.ticketId ?? ''}:${p.gate?.title ?? ''}`, (p.error ?? '').slice(0, 80), p.spec?.version ?? 0].join('|');
 }
 
 /** The ticket the owner is most likely asking about: the one waiting for them, stuck, or being built. */

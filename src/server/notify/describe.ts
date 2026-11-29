@@ -35,7 +35,8 @@ export function describe(project: Project, allowApprove: boolean): Described | u
   const head = `${project.name}${project.demo ? ' (demo)' : ''}`;
   if (project.status === 'awaiting_approval' && project.gate) {
     const g = project.gate;
-    const key = `approval:${g.stage}:${g.ticketId ?? ''}:${g.title}:${project.runs.filter((r) => r.task !== 'explain' && r.task !== 'advise').length}`;
+    // The approval's own identity: other work may go on while it waits, and must not make it look like a new one.
+    const key = `approval:${g.id ?? `${g.stage}:${g.ticketId ?? ''}:${g.title}`}`;
     const choosing = (g.stage === 'ideas' && project.ideas && !project.ideas.decided) || (g.stage === 'improve' && !g.ticketId && project.refactoring && !project.refactoring.decided);
     const mode: NoticeMode = g.escalation?.kind === 'question' ? 'answer' : g.escalation || g.reasons?.length || choosing || !allowApprove ? 'view' : 'approve';
     const tail =

@@ -1,4 +1,5 @@
-import { breakdown, duration } from '../../shared/views.ts';
+import { fullestWindow } from '../agents/accounts.ts';
+import { planShape, breakdown, duration } from '../../shared/views.ts';
 import { addGlobalLesson, loadGlobalLessons } from '../core/lessons.ts';
 import { sentences } from '../../shared/readable.ts';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,7 @@ import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, screensDir, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
 import { captureScreens, failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
-import { addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
+import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
 import { ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
 
@@ -628,12 +629,21 @@ async function step(project: Project): Promise<void> {
     }
     case 'plan': {
       await checkoutMain(ws);
-      const out = await runAgentForJson(project, { role: 'planner', task: 'plan', outputFile: '.harness/tmp/tickets.json', vars: { feedback: feedbackBlock(project.feedback.plan), examples: examplesText(project.examples) } }, ticketsSchema(project.examples.map((e) => e.id)));
+      const out = await runAgentForJson(project, { role: 'planner', task: 'plan', outputFile: '.harness/tmp/tickets.json', vars: { feedback: feedbackBlock(project.feedback.plan), examples: examplesText(project.examples), agents: String(getSettings().parallelAgents) } }, ticketsSchema(project.examples.map((e) => e.id)));
       const ids = new Set(out.tickets.map((t) => t.id));
       project.tickets = out.tickets.map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => ids.has(d) && d !== t.id), sensitive: t.sensitive || looksSensitive(t), status: 'todo', attempts: 0 }));
       const list = project.tickets.map((t) => `- **${t.id}** ${t.title} — examples ${t.examples.join(', ') || 'none'}${t.dependsOn.length ? `, after ${t.dependsOn.join(', ')}` : ''}${t.sensitive ? ' — **sensitive**' : ''} — ${t.discipline}`).join('\n');
       finishStage(project, 'plan', { title: 'Ticket plan', summary: `${gateText(
         ['What this is', [`The work was cut into ${plural(project.tickets.length, 'ticket')}. Each one delivers a small working piece.`, 'Every approved example is assigned to a ticket.', project.tickets.some((t) => t.sensitive) && `${plural(project.tickets.filter((t) => t.sensitive).length, 'ticket')} marked sensitive (login, permissions, payments or personal data). Each of those will stop for your approval.`]],
+        ['How much can be built at the same time', (() => {
+          const shape = planShape(project.tickets);
+          const agents = getSettings().parallelAgents;
+          return [
+            `At most ${shape.widest} ticket(s) can be built side by side. The harness is set to ${agents} agent(s) at a time${agents < shape.widest ? ', so raising that number under Agents & settings would make this plan faster' : agents > shape.widest ? ', which is more than this plan can use' : ''}.`,
+            `The longest chain of tickets that must follow one another is ${shape.longestChain.length} long (${shape.longestChain.join(' → ')}). That chain sets the shortest possible time, however many agents work.`,
+            'While a finished ticket waits for your approval, the tickets that depend on it are started as drafts, so your approval time is not lost.',
+          ];
+        })()],
         ['What to check', ['Does the order make sense: does something you can try arrive early?', 'Is anything you expected missing from the list?']],
         ['What your approval does', ['The team starts building, ticket by ticket.']],
       )}\n\n### The tickets\n\n${list}`, artifacts: [] });
@@ -1051,7 +1061,10 @@ export function pickWave(tickets: Ticket[], limit: number): Ticket[] {
 
 async function buildStage(project: Project): Promise<void> {
   const ws = project.workspace;
-  if (presentQueuedGate(project)) return;
+  if (presentQueuedGate(project)) {
+    persist(project);
+    return draftAhead(project); // the owner decides in their own time; the team does not sit idle meanwhile
+  }
   if (project.pendingAmendment) await amendSpec(project);
   if (project.tickets.some((t) => t.status !== 'done') && (await prepareBuild(project))) return;
   const wave = pickWave(project.tickets, getSettings().parallelAgents);
@@ -1071,6 +1084,123 @@ async function buildStage(project: Project): Promise<void> {
   advance(project);
 }
 
+/** The QA engineer writes a ticket's acceptance tests, and those files become off limits to developers. */
+async function writeAcceptance(project: Project, ticket: Ticket, dir: string, vars: Record<string, string>, label?: string): Promise<void> {
+  const beforeTests = await shaOf(dir, 'HEAD');
+  await runAgent(project, { role: 'tester', task: 'acceptance', ticket, vars, cwd: dir, label });
+  await commitAll(dir, `${ticket.id}: acceptance tests`);
+  // The test files the QA engineer just created are now off limits to every developer.
+  const written = (await addedBetween(dir, beforeTests, await shaOf(dir, 'HEAD'))).filter((f) => f.startsWith('acceptance/'));
+  project.protectedTests = [...new Set([...(project.protectedTests ?? []), ...written])];
+  ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('Acceptance tests passed before'));
+  if (ticket.attempts === 0 && (await verifyAt(project, dir, ['acceptance'])).ok) {
+    ticket.warnings.push('Acceptance tests passed before any code was written. They may not really test the behaviour; look at them before trusting this ticket.');
+  }
+  ticket.acceptanceWritten = true;
+  ticket.testProblem = undefined;
+  ticket.testsSha = await shaOf(dir, 'HEAD');
+  persist(project);
+}
+
+/** A ticket whose work is finished and checked, and only waits for the owner or for its turn to be merged. */
+function settled(project: Project, id: string): 'done' | 'ready' | 'no' {
+  const t = project.tickets.find((x) => x.id === id);
+  if (!t) return 'no';
+  if (t.status === 'done') return 'done';
+  const asking = [project.gate, ...(project.pendingGates ?? [])].some((g) => g?.ticketId === id && g.escalation);
+  if (t.status === 'awaiting_approval' && t.evidence && !asking) return 'ready';
+  return t.draft?.ready && t.status === 'todo' ? 'ready' : 'no';
+}
+
+/** Tickets that could be drafted now: everything they depend on is finished and checked, but not all of it is merged. */
+export function pickDrafts(project: Project, limit: number): Ticket[] {
+  const picked: Ticket[] = [];
+  for (const t of project.tickets) {
+    if (picked.length >= limit) break;
+    if (t.kind === 'refactor' || t.status !== 'todo' || t.draft || t.attempts > 0 || t.feedback) continue;
+    const deps = t.dependsOn.map((d) => settled(project, d));
+    if (deps.length === 0 || deps.includes('no') || deps.every((d) => d === 'done')) continue;
+    if (picked.some((w) => pathsOverlap(w.allowedPaths, t.allowedPaths))) continue;
+    picked.push(t);
+  }
+  return picked;
+}
+
+/** Drafting spends allowance on work that may be redone, so it stops when any account the builders use is getting full. */
+function roomForDrafts(project: Project): boolean {
+  if (project.demo) return true;
+  const settings = getSettings();
+  const builders = (['backend', 'frontend', 'devops', 'tester', 'reviewer'] as const).map((r) => settings.roles[r]);
+  return builders.every((a) => (fullestWindow(a) ?? 0) < 0.7);
+}
+
+/**
+ * While a finished ticket waits for the owner, start the tickets that depend on
+ * it, as drafts built on top of its unmerged work. When the owner approves and
+ * it is merged, each draft only has to be brought up to date. Nothing drafted is
+ * merged or put in front of the owner before its turn. Never throws.
+ */
+async function draftAhead(project: Project): Promise<void> {
+  try {
+    const limit = getSettings().parallelAgents;
+    while (project.status === 'awaiting_approval' && roomForDrafts(project)) {
+      const drafts = pickDrafts(project, limit);
+      if (drafts.length === 0) return;
+      const baseSha = await shaOf(project.workspace, 'main');
+      const started: Ticket[] = [];
+      for (const t of drafts) {
+        const on = t.dependsOn.filter((d) => settled(project, d) === 'ready');
+        const fits = await branchWorkspaceFrom(project.workspace, branchOf(t), ticketDir(project, t), on.map((d) => branchOf(project.tickets.find((x) => x.id === d)!)));
+        if (!fits) {
+          t.draft = { on, at: new Date().toISOString(), note: 'The tickets it depends on could not be combined, so it was not drafted.' };
+          continue;
+        }
+        t.draft = { on, at: new Date().toISOString() };
+        t.status = 'in_progress';
+        started.push(t);
+      }
+      persist(project);
+      if (started.length === 0) return;
+      const results = await mapLimit(started, started.length, (t) => buildTicket(project, t, ticketDir(project, t), baseSha, true));
+      for (const [i, t] of started.entries()) {
+        const result = results[i]!;
+        // Whatever came of it, the ticket goes back to waiting for its turn. A request to the owner raised by a draft is dropped: it will be raised again, if still needed, when the ticket is really built.
+        t.draft!.ready = result.status === 'fulfilled' && !result.value.escalation;
+        if (!t.draft!.ready) t.draft!.note = result.status === 'rejected' ? 'The draft did not pass its checks yet. It will be continued when its turn comes.' : 'The draft stopped on a question. It will be asked when its turn comes.';
+        t.status = 'todo';
+        t.lastFailure = undefined;
+        t.evidence = undefined;
+      }
+      persist(project);
+    }
+  } catch {
+    // Drafting is a way to save time. It is never a reason for the project to stop.
+    for (const t of project.tickets) if (t.draft && t.status === 'in_progress') t.status = 'todo';
+    persist(project);
+  }
+}
+
+/** Write the acceptance tests of tickets that have to wait for this wave, while the wave is being built. */
+async function testsAhead(project: Project, wave: Ticket[], spare: number): Promise<void> {
+  if (spare <= 0 || !roomForDrafts(project)) return;
+  const inWave = new Set(wave.map((t) => t.id));
+  const next = project.tickets
+    .filter((t) => t.kind !== 'refactor' && t.status === 'todo' && !t.acceptanceWritten && t.examples.length > 0 && !t.draft && t.attempts === 0 && !inWave.has(t.id))
+    .filter((t) => t.dependsOn.every((d) => inWave.has(d) || project.tickets.find((x) => x.id === d)?.status === 'done'))
+    .slice(0, spare);
+  await mapLimit(next, Math.max(1, next.length), async (t) => {
+    try {
+      const dir = ticketDir(project, t);
+      await branchWorkspace(project.workspace, branchOf(t), dir);
+      await writeAcceptance(project, t, dir, ticketVars(t, project.examples, project.ownerAnswers, project), 'ahead of its turn');
+      t.testsAhead = true;
+      persist(project);
+    } catch {
+      // The tests are simply written when the ticket's turn comes.
+    }
+  });
+}
+
 /**
  * Build several tickets at the same time, each in its own copy of the code,
  * then deal with the results one after another: merging is never done in
@@ -1088,7 +1218,9 @@ async function runWave(project: Project, wave: Ticket[]): Promise<void> {
   }
   persist(project);
 
+  const ahead = testsAhead(project, wave, getSettings().parallelAgents - wave.length);
   const results = await mapLimit(wave, wave.length, (t) => buildTicket(project, t, ticketDir(project, t), baseSha));
+  await ahead;
 
   const problems: string[] = [];
   for (const [i, ticket] of wave.entries()) {
@@ -1097,9 +1229,13 @@ async function runWave(project: Project, wave: Ticket[]): Promise<void> {
     else problems.push(result.reason instanceof Error ? result.reason.message : String(result.reason));
     persist(project);
   }
-  presentQueuedGate(project);
+  const waiting = presentQueuedGate(project);
   // Finished tickets are merged and approvals are queued before a failure is reported, so nothing that succeeded is lost.
   if (problems.length > 0) throw new Error(problems.join('\n\n'));
+  if (waiting) {
+    persist(project);
+    await draftAhead(project);
+  }
 }
 
 type Points = (string | false | undefined | null)[];
@@ -1238,30 +1374,42 @@ function stuckReport(ticket: Ticket): string {
  */
 export async function drawVisuals(project: Project, which: { map?: boolean; sketches?: boolean } = { map: true, sketches: true }): Promise<void> {
   const ids = (list: { id: string }[]) => new Set(list.map((x) => x.id));
-  if (which.sketches) {
+  const ws = project.workspace;
+  const sha = await shaOf(ws, 'main');
+  const inCopy = async <T,>(name: string, work: (dir: string) => Promise<T>): Promise<T | undefined> => {
+    const dir = workDir(project.id, name);
     try {
-      const out = await runAgentForJson(project, { role: 'ux_designer', task: 'ux_screens', outputFile: '.harness/tmp/screens.json', vars: {} }, SketchesSchema);
-      const known = ids(out.screens);
-      project.sketches = { ...out, flows: out.flows.filter((f) => known.has(f.from) && known.has(f.to) && f.from !== f.to), at: new Date().toISOString() };
+      await checkoutClean(ws, sha, dir);
+      return await work(dir);
     } catch {
-      /* no sketches */
+      return undefined; // a picture that cannot be made is simply absent
+    } finally {
+      await removeClean(ws, dir).catch(() => undefined);
     }
+  };
+  const drawSketches = () => (which.sketches ? inCopy('sketches', (dir) => runAgentForJson(project, { role: 'ux_designer', task: 'ux_screens', cwd: dir, outputFile: '.harness/tmp/screens.json', vars: {} }, SketchesSchema)) : Promise.resolve(undefined));
+  const drawMap = () => (which.map ? inCopy('arch-map', (dir) => runAgentForJson(project, { role: 'architect', task: 'arch_map', cwd: dir, outputFile: '.harness/tmp/arch-map.json', vars: {} }, ArchMapSchema)) : Promise.resolve(undefined));
+  // Side by side when more than one agent may work at a time, otherwise one after the other.
+  const together = getSettings().parallelAgents > 1;
+  const sketchRun = drawSketches();
+  const sketches = together ? undefined : await sketchRun;
+  const map = await drawMap();
+  const drawn = together ? await sketchRun : sketches;
+  if (drawn) {
+    const sketches = drawn;
+    const known = ids(sketches.screens);
+    project.sketches = { ...sketches, flows: sketches.flows.filter((f) => known.has(f.from) && known.has(f.to) && f.from !== f.to), at: new Date().toISOString() };
   }
-  if (which.map) {
-    try {
-      const out = await runAgentForJson(project, { role: 'architect', task: 'arch_map', outputFile: '.harness/tmp/arch-map.json', vars: {} }, ArchMapSchema);
-      const known = ids(out.nodes);
-      // Lines and steps that point at a box that does not exist are dropped, not drawn to nowhere.
-      project.archMap = {
-        ...out,
-        links: out.links.filter((l) => known.has(l.from) && known.has(l.to) && l.from !== l.to),
-        decisions: out.decisions.map((d) => ({ ...d, node: d.node && known.has(d.node) ? d.node : undefined })),
-        walkthroughs: out.walkthroughs.map((w) => ({ ...w, steps: w.steps.filter((st) => known.has(st.node)) })).filter((w) => w.steps.length > 0),
-        at: new Date().toISOString(),
-      };
-    } catch {
-      /* no map */
-    }
+  if (map) {
+    const known = ids(map.nodes);
+    // Lines and steps that point at a box that does not exist are dropped, not drawn to nowhere.
+    project.archMap = {
+      ...map,
+      links: map.links.filter((l) => known.has(l.from) && known.has(l.to) && l.from !== l.to),
+      decisions: map.decisions.map((d) => ({ ...d, node: d.node && known.has(d.node) ? d.node : undefined })),
+      walkthroughs: map.walkthroughs.map((w) => ({ ...w, steps: w.steps.filter((st) => known.has(st.node)) })).filter((w) => w.steps.length > 0),
+      at: new Date().toISOString(),
+    };
   }
   persist(project);
 }
@@ -1388,29 +1536,23 @@ function escalationGate(project: Project, ticket: Ticket, escalation: Escalation
  * when the ticket has passed its checks and review, or the developer has a
  * question for the owner. Throws if the ticket could not be completed.
  */
-async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSha: string): Promise<TicketOutcome> {
+async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSha: string, drafting = false): Promise<TicketOutcome> {
   const max = getSettings().maxFixAttempts;
+  // Work done ahead of its turn (a draft, or tests written early) started from an older state. Bring in what has
+  // been merged since. If the two do not fit, the developer's job is to reconcile them, not to start again.
+  if (!drafting && (ticket.draft || ticket.testsAhead) && !ticket.draft?.merged) {
+    await commitAll(dir, `${ticket.id}: work in progress`);
+    const fits = await mergeMainInto(dir);
+    if (ticket.draft) ticket.draft.merged = true;
+    ticket.testsAhead = undefined;
+    if (!fits) ticket.feedback = `${ticket.feedback ? `${ticket.feedback}\n\n` : ''}This ticket was drafted before the tickets it depends on were finished, and they ended up different from what the draft was built on. Your draft is on this branch. Bring it up to date with the main branch (run \`git merge main\` and resolve the conflicts, keeping what the merged tickets now do), change only what no longer fits, and make the checks pass.`;
+  }
   const vars = ticketVars(ticket, project.examples, project.ownerAnswers, project);
 
   // Acceptance tests come first and from a different agent than the developer,
   // so "done" is defined by someone who does not have to make it pass.
   await seedProtectedTests(project);
-  if (!ticket.acceptanceWritten && ticket.examples.length > 0) {
-    const beforeTests = await shaOf(dir, 'HEAD');
-    await runAgent(project, { role: 'tester', task: 'acceptance', ticket, vars, cwd: dir });
-    await commitAll(dir, `${ticket.id}: acceptance tests`);
-    // The test files the QA engineer just created are now off limits to every developer.
-    const written = (await addedBetween(dir, beforeTests, await shaOf(dir, 'HEAD'))).filter((f) => f.startsWith('acceptance/'));
-    project.protectedTests = [...new Set([...(project.protectedTests ?? []), ...written])];
-    ticket.warnings = (ticket.warnings ?? []).filter((w) => !w.startsWith('Acceptance tests passed before'));
-    if (ticket.attempts === 0 && (await verifyAt(project, dir, ['acceptance'])).ok) {
-      ticket.warnings.push('Acceptance tests passed before any code was written. They may not really test the behaviour; look at them before trusting this ticket.');
-    }
-    ticket.acceptanceWritten = true;
-    ticket.testProblem = undefined;
-    ticket.testsSha = await shaOf(dir, 'HEAD');
-    persist(project);
-  }
+  if (!ticket.acceptanceWritten && ticket.examples.length > 0) await writeAcceptance(project, ticket, dir, vars, drafting ? 'draft' : undefined);
 
   // Resuming: if earlier work on this ticket is already committed and nobody
   // asked for changes, check that work first instead of paying a developer to redo it.
@@ -1429,7 +1571,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       tries++;
       ticket.attempts++;
       if (problem) await writeHandoff(project, ticket, dir, problem);
-      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : 'implement', ticket, cwd: dir, vars: { ...vars, problem: problem ?? '' } });
+      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : 'implement', ticket, cwd: dir, label: drafting ? 'draft' : undefined, vars: { ...vars, problem: problem ?? '' } });
 
       const escalation = readEscalation(dir);
       if (escalation) {
@@ -1463,7 +1605,17 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         const failing = v.results.filter((c) => !c.ok);
         Object.assign(attempt, { outcome: 'checks_failed', failed: failing.map((c) => ({ name: c.name, command: c.command, exitCode: c.exitCode })), error: `Failed: ${failing.map((c) => c.name).join(', ')}. ${failureLines(failing[0]?.output ?? '', 2).join(' · ') || lastMeaningfulLine(failing[0]?.output ?? '')}` });
       } else {
-        ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, cwd: dir, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
+        // A draft that was reviewed and has not changed since is not reviewed again.
+        const reviewed = !drafting && ticket.draft?.reviewedTree === tree && ticket.review?.verdict === 'approve';
+        // The two reviewers of a sensitive ticket work at the same time, each in a copy of their own.
+        const secondCopy = workDir(project.id, `review2-${ticket.id}`);
+        const startSecond = () => checkoutClean(dir, shaAtReview, secondCopy).then(() => runAgentForJson(project, { role: 'security', task: 'review', label: 'second review', ticket, cwd: secondCopy, outputFile: `.harness/tmp/review2-${ticket.id}.json`, vars }, ReviewSchema)).finally(() => removeClean(dir, secondCopy).catch(() => undefined));
+        const shaAtReview = await shaOf(dir, 'HEAD');
+        const wantSecond = ticket.sensitive && !reviewed;
+        const secondRun = wantSecond && getSettings().parallelAgents > 1 ? startSecond() : undefined;
+        secondRun?.catch(() => undefined); // its failure is dealt with where it is awaited
+        if (!reviewed) ticket.review = await runAgentForJson(project, { role: 'reviewer', task: 'review', ticket, cwd: dir, outputFile: `.harness/tmp/review-${ticket.id}.json`, vars }, ReviewSchema);
+        if (!ticket.review) throw new Error('The review is missing.');
         const serious = ticket.review.findings.filter((f) => f.severity !== 'minor');
         if (ticket.review.verdict === 'changes' && serious.length > 0) {
           problem = `The code reviewer requested changes:\n\n${serious.map((f) => `- [${f.severity}] ${f.file ?? ''} ${f.summary}`).join('\n')}`;
@@ -1472,7 +1624,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
         } else {
           // A sensitive ticket (login, permissions, payments, personal data) needs two reviewers to agree. The second
           // is the security auditor's role, which the owner can put on a different model, so the two do not share blind spots.
-          const second = ticket.sensitive ? await runAgentForJson(project, { role: 'security', task: 'review', label: 'second review', ticket, cwd: dir, outputFile: `.harness/tmp/review2-${ticket.id}.json`, vars }, ReviewSchema) : undefined;
+          const second = secondRun ? await secondRun : wantSecond ? await startSecond() : reviewed ? ticket.secondReview : undefined;
           ticket.secondReview = second;
           const objections = second?.verdict === 'changes' ? second.findings.filter((f) => f.severity !== 'minor') : [];
           if (objections.length > 0) {
@@ -1481,6 +1633,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
             Object.assign(attempt, { outcome: 'review_changes', error: `The second reviewer asked for changes: ${objections.map((f) => f.summary).join('; ').slice(0, 300)}` });
           } else {
             accepted = v;
+            if (drafting && ticket.draft) ticket.draft.reviewedTree = tree;
             (ticket.attemptLog ??= []).push(attempt);
             break;
           }
@@ -1497,6 +1650,8 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
 
   if (!accepted) {
     // Before the owner is disturbed, an independent agent works out what kind of problem this is. Once per ticket.
+    // A draft that does not work out is simply picked up again when its turn comes; nobody is asked about it.
+    if (drafting) throw new Error(`The draft of ${ticket.id} did not pass yet.`);
     const found = ticket.diagnosis ? undefined : await diagnose(project, ticket, dir, vars, problem ?? '');
     if (found) {
       ticket.diagnosis = { cause: found.cause, explanation: found.explanation, evidence: found.evidence, suggestion: found.suggestion, at: new Date().toISOString() };
@@ -1818,11 +1973,31 @@ async function securityStage(project: Project): Promise<void> {
     delete project.feedback.security; // the fix is committed; an interrupted stage must not apply it twice
     persist(project);
   }
+  const readyCopy = workDir(project.id, 'readiness');
+  // The readiness check reads the product and writes one report. Its report is held back until the other
+  // reports are committed, so that it cannot disturb what they were made from.
+  const startReadiness = async (): Promise<{ result: z.infer<typeof ReadinessSchema>; report: string } | undefined> => {
+    try {
+      await checkoutClean(ws, await shaOf(ws, 'HEAD'), readyCopy);
+      const result = await runAgentForJson(project, { role: 'devops', task: 'readiness', cwd: readyCopy, outputFile: '.harness/tmp/readiness.json', vars: {} }, ReadinessSchema);
+      const file = path.join(readyCopy, 'docs/readiness-report.md');
+      return { result, report: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '' };
+    } catch {
+      return undefined; // the readiness check is advice; failing to produce it must not stop the project
+    } finally {
+      await removeClean(ws, readyCopy).catch(() => undefined);
+    }
+  };
   const scan = await runScanners(ws);
   const scannerResults = [...scan.notes.map((n) => `- ${n}`), ...scan.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`), scan.findings.length === 0 ? '- Scanners reported no findings.' : ''].join('\n');
   // The audit is saved once done, so an interruption during the penetration test does not repeat it.
   const saved = (project.progress ??= {});
   const earlier = saved.audit?.tree === (await treeOf(ws, 'HEAD')) ? SecuritySchema.safeParse(saved.audit.result) : undefined;
+  // An interrupted stage keeps a readiness check that was made from the same content as the audit it kept.
+  const keptReady = earlier?.success ? (saved.readiness as { result: z.infer<typeof ReadinessSchema>; report: string } | undefined) : undefined;
+  if (!earlier?.success) saved.readiness = undefined;
+  // With more than one agent allowed, the readiness check runs beside the audit and the penetration test.
+  const besides = !keptReady && getSettings().parallelAgents > 1 ? startReadiness().then((r) => { saved.readiness = r; return r; }) : undefined;
   let audit: z.infer<typeof SecuritySchema>;
   if (earlier?.success) {
     audit = earlier.data;
@@ -1833,20 +2008,24 @@ async function securityStage(project: Project): Promise<void> {
     persist(project);
   }
   const auditResults = audit.findings.map((f) => `- [${f.severity}] ${f.title} (${f.file ?? 'n/a'})`).join('\n') || '- The audit reported no findings.';
-  const pentest = await runAgentForJson(project, { role: 'pentester', task: 'pentest', outputFile: '.harness/tmp/pentest.json', vars: { auditResults } }, SecuritySchema);
+  let pentest: z.infer<typeof SecuritySchema>;
+  try {
+    pentest = await runAgentForJson(project, { role: 'pentester', task: 'pentest', outputFile: '.harness/tmp/pentest.json', vars: { auditResults } }, SecuritySchema);
+  } catch (err) {
+    await besides; // do not leave an agent running behind a stage that has stopped
+    persist(project);
+    throw err;
+  }
   const findings: SecurityFinding[] = [...scan.findings, ...audit.findings.map((f) => ({ ...f, source: 'agent' as const })), ...pentest.findings.map((f) => ({ ...f, source: 'pentest' as const }))];
   const failing = findings.some((f) => f.severity === 'critical' || f.severity === 'high');
   project.security = { verdict: failing ? 'fail' : 'pass', summary: `**Audit:** ${audit.summary}\n\n**Penetration test:** ${pentest.summary}\n\n${scan.notes.join(' ')}`, findings };
   await commitAll(ws, 'docs: security audit and penetration test reports');
   // Safe is not the same as ready: would it survive an ordinary bad day with real users?
-  try {
-    const ready = await runAgentForJson(project, { role: 'devops', task: 'readiness', outputFile: '.harness/tmp/readiness.json', vars: {} }, ReadinessSchema);
-    const blockers = ready.findings.filter((f) => f.severity === 'blocker').length;
-    project.readiness = { verdict: blockers > 0 ? 'not_ready' : 'ready', summary: ready.summary, findings: ready.findings };
-    await commitAll(ws, 'docs: readiness report');
-  } catch {
-    project.readiness = undefined; // the audit is advice; failing to produce it must not stop the project
-  }
+  const ready = keptReady ?? (besides ? await besides : await startReadiness());
+  saved.readiness = ready;
+  project.readiness = ready ? { verdict: ready.result.findings.some((f) => f.severity === 'blocker') ? 'not_ready' : 'ready', summary: ready.result.summary, findings: ready.result.findings } : undefined;
+  if (ready?.report) fs.writeFileSync(path.join(ws, 'docs/readiness-report.md'), ready.report);
+  await commitAll(ws, 'docs: readiness report');
   const notReady = project.readiness?.verdict === 'not_ready';
   delete project.feedback.security;
 

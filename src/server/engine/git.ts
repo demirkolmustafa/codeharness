@@ -155,6 +155,31 @@ export function branchWorkspace(cwd: string, branch: string, dir: string): Promi
   });
 }
 
+/**
+ * Give a branch a working copy that contains the work of other branches that
+ * are not merged yet, so a ticket can be drafted on top of the tickets it
+ * depends on. Returns false, leaving nothing behind, if those branches do not
+ * fit together.
+ */
+export function branchWorkspaceFrom(cwd: string, branch: string, dir: string, bases: string[]): Promise<boolean> {
+  return queued(cwd, async () => {
+    await forget(cwd, dir);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const exists = (await git(cwd, ['branch', '--list', branch])).trim() !== '';
+    await git(cwd, exists ? ['worktree', 'add', '--force', dir, branch] : ['worktree', 'add', '--force', '-b', branch, dir, bases[0] ?? 'main']);
+    for (const base of exists ? bases : bases.slice(1)) {
+      const res = await runProcess('git', ['merge', '--no-edit', base], { cwd: dir, timeoutMs: 120_000 });
+      if (res.exitCode !== 0) {
+        await runProcess('git', ['merge', '--abort'], { cwd: dir, timeoutMs: 60_000 });
+        await forget(cwd, dir);
+        if (!exists) await git(cwd, ['branch', '-D', branch], true);
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
 /** Bring the main branch's latest state into the branch checked out in `dir`. Returns false, leaving the copy untouched, if the two conflict. */
 export async function mergeMainInto(dir: string): Promise<boolean> {
   const res = await runProcess('git', ['merge', '--no-edit', 'main'], { cwd: dir, timeoutMs: 120_000 });

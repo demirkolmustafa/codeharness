@@ -288,6 +288,14 @@ export interface Ticket {
   status: TicketStatus;
   attempts: number;
   acceptanceWritten?: boolean;
+  /**
+   * Work done on this ticket before the tickets it depends on were merged.
+   * `on`: the dependencies it was built on top of. `ready`: the draft passed its checks and review.
+   * `reviewedTree`: the exact content that was reviewed, so an unchanged draft is not reviewed twice.
+   */
+  draft?: { on: string[]; at: string; ready?: boolean; reviewedTree?: string; merged?: boolean; note?: string };
+  /** The acceptance tests were written before the ticket's turn came. */
+  testsAhead?: boolean;
   /** What an independent agent found when this ticket got stuck. Made once per ticket. */
   diagnosis?: Diagnosis;
   /** Why this ticket's acceptance tests have to be written again, for the QA engineer who will do it. */
@@ -324,6 +332,8 @@ export interface SecurityResult {
 }
 
 export interface Gate {
+  /** Set when the approval is first saved. Tells one approval from the next, whatever else happens meanwhile. */
+  id?: string;
   stage: StageId;
   ticketId?: string;
   title: string;
@@ -518,6 +528,7 @@ export interface Project {
     verifiedTrees?: string[];
     testing?: { tree: string; reports: Record<string, unknown> };
     audit?: { tree: string; result: unknown };
+    readiness?: unknown;
   };
   security?: SecurityResult;
   /** Would the product survive an ordinary bad day with real users? */
