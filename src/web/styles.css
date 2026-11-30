@@ -744,3 +744,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
   .spinner { animation-duration: .9s !important; }
 }
+
+.iv-multi-hint { margin: 0 0 .1rem; font-size: .85rem; color: var(--muted); }
+.iv-switch { display: inline-block; margin: .1rem 1rem .4rem 0; font-size: .9rem; }

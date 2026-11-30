@@ -112,6 +112,8 @@ export interface Question {
   question: string;
   why?: string;
   options?: string[];
+  /** More than one of the options can be true at once, so the owner may tick several. */
+  multiple?: boolean;
   recommended?: string;
   answer?: string;
   /** Which round of the interview this was asked in, and at which stage. */

@@ -54,6 +54,7 @@ export const mockAdapter: AgentAdapter = {
             { id: 'q1', title: 'Main user', question: 'Who is the main user of this product?', why: 'It decides which features matter first.', options: ['Just me', 'A small team', 'The public'], recommended: 'Just me' },
             { id: 'q2', title: 'The one essential job', question: 'What is the single most important thing it must do?', why: 'The first version is built around this.' },
             { id: 'q3', title: 'Sensitive data', question: 'Does it store personal or sensitive data?', why: 'It changes the security requirements.', options: ['Yes', 'No', 'Not sure'], recommended: 'No' },
+            ...(has('multi') ? [{ id: 'q4', title: 'Where it runs', question: 'Where should it run?', why: 'Each place is extra work.', options: ['On my computer', 'On a phone', 'On a website'], multiple: true, recommended: 'On my computer' }] : []),
           ] : ctx.round === 2 ? [
             { id: 'q1', title: 'Tone of the greeting', context: 'You said who the main user is.', question: 'Should the greeting address them formally or casually?', why: 'It follows from your earlier answer and changes the wording of every greeting.', options: ['Casual ("Hello, Ada!")', 'Formal ("Good day, Ada.")'], recommended: 'Casual ("Hello, Ada!")' },
           ] : [],

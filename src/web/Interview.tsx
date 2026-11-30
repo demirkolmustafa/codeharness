@@ -8,20 +8,32 @@ const UNSURE_TEXT = "I don't know. Choose the most sensible option and tell me w
 interface Draft {
   /** The chosen option's text, OTHER, UNSURE, or '' when nothing is chosen yet. */
   choice: string;
+  /** When several answers may apply: the options ticked, and whether "something else" is ticked too. */
+  multi: boolean;
+  picks: string[];
+  other: boolean;
   note: string;
   noteOpen: boolean;
 }
 
 function startDraft(q: Question): Draft {
   const options = q.options ?? [];
-  if (options.length === 0) return { choice: OTHER, note: q.recommended ?? '', noteOpen: true };
-  return { choice: q.recommended && options.includes(q.recommended) ? q.recommended : '', note: '', noteOpen: false };
+  const suggested = q.recommended && options.includes(q.recommended) ? q.recommended : '';
+  if (options.length === 0) return { choice: OTHER, multi: false, picks: [], other: false, note: q.recommended ?? '', noteOpen: true };
+  return { choice: suggested, multi: !!q.multiple, picks: suggested ? [suggested] : [], other: false, note: '', noteOpen: false };
 }
 
 /** The text sent back for one question, or '' if it has not been answered. */
 function answerOf(d: Draft): string {
   const note = d.note.trim();
   if (d.choice === UNSURE) return UNSURE_TEXT;
+  if (d.multi) {
+    // Several answers: each on a line of its own, so whoever reads them sees a list and not one long sentence.
+    const all = [...d.picks, ...(d.other && note ? [note] : [])];
+    if (all.length === 0) return '';
+    const list = all.length === 1 ? all[0]! : all.map((a) => `- ${a}`).join('\n');
+    return !d.other && note ? `${list}\nNote: ${note}` : list;
+  }
   if (d.choice === OTHER) return note;
   if (!d.choice) return '';
   return note ? `${d.choice}\nNote: ${note}` : d.choice;
@@ -92,7 +104,30 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
               <p className={q.title ? 'iv-question' : 'iv-question solo'}>{q.question}</p>
               {q.why && <p className="iv-why"><span>Why it matters</span> {q.why}</p>}
 
-              {options.length > 0 && (
+              {options.length > 0 && d.multi && (
+                <div className="iv-options" role="group" aria-label={q.title ?? q.question}>
+                  <p className="iv-multi-hint">Tick every one that applies.</p>
+                  {options.map((o) => {
+                    const on = d.choice !== UNSURE && d.picks.includes(o);
+                    return (
+                      <label key={o} className={`iv-opt ${on ? 'on' : ''}`}>
+                        <input type="checkbox" checked={on} onChange={() => set(q.id, { choice: '', picks: on ? d.picks.filter((x) => x !== o) : [...(d.choice === UNSURE ? [] : d.picks), o] })} />
+                        <span className="iv-opt-text">{o}</span>
+                        {o === q.recommended && <span className="iv-rec">Suggested</span>}
+                      </label>
+                    );
+                  })}
+                  <label className={`iv-opt quiet ${d.other && d.choice !== UNSURE ? 'on' : ''}`}>
+                    <input type="checkbox" checked={d.other && d.choice !== UNSURE} onChange={() => set(q.id, { choice: '', other: !d.other, noteOpen: !d.other || d.noteOpen })} />
+                    <span className="iv-opt-text">Something else</span>
+                  </label>
+                  <label className={`iv-opt quiet ${d.choice === UNSURE ? 'on' : ''}`}>
+                    <input type="checkbox" checked={d.choice === UNSURE} onChange={() => set(q.id, d.choice === UNSURE ? { choice: '' } : { choice: UNSURE, picks: [], other: false })} />
+                    <span className="iv-opt-text">I don't know, you decide and tell me</span>
+                  </label>
+                </div>
+              )}
+              {options.length > 0 && !d.multi && (
                 <div className="iv-options" role="radiogroup" aria-label={q.title ?? q.question}>
                   {options.map((o) => (
                     <label key={o} className={`iv-opt ${d.choice === o ? 'on' : ''}`}>
@@ -111,18 +146,23 @@ export function Interview({ project, onSubmit }: { project: Project; onSubmit: (
                   </label>
                 </div>
               )}
+              {options.length > 1 && (
+                <button type="button" className="link iv-switch" onClick={() => set(q.id, d.multi ? { multi: false, choice: d.picks[0] ?? '', other: false } : { multi: true, picks: d.choice && d.choice !== OTHER && d.choice !== UNSURE ? [d.choice] : [], other: d.choice === OTHER, choice: d.choice === UNSURE ? UNSURE : '' })}>
+                  {d.multi ? 'Only one applies' : 'More than one applies'}
+                </button>
+              )}
 
-              {d.choice !== UNSURE && (d.noteOpen || d.choice === OTHER) ? (
+              {d.choice !== UNSURE && (d.noteOpen || d.choice === OTHER || (d.multi && d.other)) ? (
                 <textarea
                   rows={options.length === 0 ? 3 : 2}
                   value={d.note}
                   autoFocus={options.length > 0}
                   onChange={(e) => set(q.id, { note: e.target.value })}
-                  placeholder={d.choice === OTHER ? 'Your answer, in your own words' : 'Anything to add to your choice (optional)'}
-                  aria-label={d.choice === OTHER ? 'Your answer' : 'Note'}
+                  placeholder={d.choice === OTHER || (d.multi && d.other) ? 'Your answer, in your own words' : 'Anything to add to your choice (optional)'}
+                  aria-label={d.choice === OTHER || (d.multi && d.other) ? 'Your answer' : 'Note'}
                 />
               ) : (
-                d.choice && d.choice !== UNSURE && <button type="button" className="iv-link" onClick={() => set(q.id, { noteOpen: true })}>Add a note to this answer</button>
+                (d.multi ? d.picks.length > 0 : d.choice) && d.choice !== UNSURE && <button type="button" className="iv-link" onClick={() => set(q.id, { noteOpen: true })}>Add a note to this answer</button>
               )}
               {options.length === 0 && (
                 <label className="iv-unsure">

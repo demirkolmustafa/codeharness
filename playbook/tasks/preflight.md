@@ -23,6 +23,7 @@ How to write each question, so a non-technical person can answer at a glance:
 - `question`: the question itself in one plain sentence of at most 25 words.
 - `why`: one sentence on what goes wrong or stops without it.
 - `options`: only when there is a real choice: 2 to 4 answers, each at most 12 words. Leave it out for a fact they must type.
+- `multiple`: only with `options`: `true` when several of them can be true at once, so the owner may tick more than one.
 - `recommended`: only with `options`: exactly one of them, copied word for word.
 
 Write the result as JSON to `{{outputFile}}`, exactly in this shape and nothing else:

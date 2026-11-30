@@ -32,6 +32,7 @@ const QuestionsSchema = z.object({
         question: z.string().min(1),
         why: z.string().optional(),
         options: z.array(z.string()).max(6).optional(),
+        multiple: z.boolean().optional().catch(undefined),
         recommended: z.string().optional(),
       }),
     )
