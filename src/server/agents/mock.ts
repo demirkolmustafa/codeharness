@@ -28,6 +28,9 @@ export const mockAdapter: AgentAdapter = {
       req.onOutput('Error: usage limit reached for this account.\n');
       return { exitCode: 1, timedOut: false };
     }
+    // Handed a browser, the simulated agent takes a picture with it, as a real one would.
+    const shots = req.mcp?.find((m) => m.name === 'browser')?.args.at(req.mcp[0]!.args.indexOf('--output-dir') + 1);
+    if (shots) write(shots, `page-${req.task}.png`, 'demo-picture');
     // A tester starts its diary as it starts work, so the page has something to show while it runs.
     if (req.task === 'persona_test') write(cwd, '.harness/tmp/diary.md', `TRY: Asking for a greeting as ${ctx.persona}.\n`);
     await new Promise((r) => setTimeout(r, Number(process.env.CODEHARNESS_MOCK_DELAY_MS ?? 600)));

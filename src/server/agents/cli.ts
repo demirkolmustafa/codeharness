@@ -1,6 +1,6 @@
 import { readCodexLimits } from './codexLimits.ts';
 import type { AgentConfig, AgentId, AgentStatus } from '../../shared/types.ts';
-import type { AgentAdapter, AgentRunRequest, AgentRunResult, LimitInfo } from './adapter.ts';
+import type { AgentAdapter, AgentRunRequest, AgentRunResult, LimitInfo, McpServer } from './adapter.ts';
 import type { Usage } from '../../shared/types.ts';
 import { inspect } from './catalog.ts';
 import { runProcess } from './process.ts';
@@ -13,7 +13,7 @@ interface CliSpec {
   hint: string;
   /** Build the headless invocation. `pointer` is a one-line prompt that points at the instruction file. */
   /** `extra` are the owner's extra arguments, placed where this tool accepts options. */
-  build(pointer: string, model: string, extra: string[]): { args: string[]; stdin?: string };
+  build(pointer: string, model: string, extra: string[], mcp?: McpServer[]): { args: string[]; stdin?: string };
   /** For tools with machine-readable output: turns it into a readable log, usage and limit data. */
   parser?: () => OutputParser;
 }
@@ -158,14 +158,17 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     label: 'Claude Code',
     defaultCommand: 'claude',
     hint: 'Install Claude Code and sign in by running `claude` once in a terminal.',
-    build: (pointer, model, extra) => ({
+    build: (pointer, model, extra, mcp = []) => ({
       args: [
         ...extra,
         '-p',
         '--output-format', 'stream-json',
         '--verbose',
         '--permission-mode', 'acceptEdits',
-        '--allowedTools', 'Bash,Read,Edit,Write,Glob,Grep',
+        // Flags checked against `claude --help`: --mcp-config takes JSON files or strings; MCP tools are allowed by the rule mcp__<server>__*.
+        '--allowedTools', ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...mcp.map((m) => `mcp__${m.name}__*`)].join(','),
+        ...(mcp.length ? ['--mcp-config', JSON.stringify({ mcpServers: Object.fromEntries(mcp.map((m) => [m.name, { command: m.command, args: m.args, env: m.env }])) })] : []),
+        ...(mcp.some((m) => m.forbidden?.length) ? ['--disallowedTools', mcp.flatMap((m) => (m.forbidden ?? []).map((t) => `mcp__${m.name}__${t}`)).join(',')] : []),
         ...(model ? ['--model', model] : []),
       ],
       stdin: pointer,
@@ -176,13 +179,15 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     label: 'OpenAI Codex',
     defaultCommand: 'codex',
     hint: 'Install the Codex CLI and sign in by running `codex` once in a terminal.',
-    build: (pointer, model, extra) => ({
+    build: (pointer, model, extra, mcp = []) => ({
       args: [
         'exec',
         '--sandbox', 'workspace-write',
         '--skip-git-repo-check',
         '--color', 'never',
         '--json',
+        // The shape Codex itself writes for `codex mcp add`: [mcp_servers.<name>] command, args, and an env table. Given per run with -c, so nothing is left in the owner's own configuration.
+        ...mcp.flatMap((m) => ['-c', `mcp_servers.${m.name}.command=${JSON.stringify(m.command)}`, '-c', `mcp_servers.${m.name}.args=${JSON.stringify(m.args)}`, '-c', `mcp_servers.${m.name}.env={${Object.entries(m.env).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')}}`]),
         ...(model ? ['-m', model] : []),
         ...extra, // before the "-" that means "read the instructions from standard input"
         '-',
@@ -231,7 +236,7 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
       const pointer =
         `Read the file ${req.promptFile} in the current directory and carry out the instructions in it completely. ` +
         `Work only inside the current directory. Do not ask questions; make reasonable choices and finish the task.`;
-      const built = spec.build(pointer, req.model, config.extraArgs);
+      const built = spec.build(pointer, req.model, config.extraArgs, req.mcp);
       const parser = spec.parser?.();
       const res = await runProcess(command, built.args, {
         cwd: req.cwd,

@@ -37,6 +37,9 @@ function known(kind: string, name: string): asserts kind is GuidelineKind {
   if (!(GUIDELINE_KINDS as readonly string[]).includes(kind) || !SAFE_NAME.test(name) || !fs.existsSync(path.join(PLAYBOOK_DIR, kind, `${name}.md`))) throw new Error('There is no such guideline.');
 }
 
+/** One shared passage, with the owner's edits if any, for the harness to add to an instruction itself. */
+export const reference = (name: string, vars: Record<string, string> = {}) => fill(part('reference', name), vars).trim();
+
 export const listGuidelines = (): GuidelineEntry[] => GUIDELINE_KINDS.flatMap((kind) => names(kind).map((name) => entry(kind, name)));
 
 export function readGuideline(kind: string, name: string) {

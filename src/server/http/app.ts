@@ -22,10 +22,14 @@ import { explainFailure } from '../agents/explain.ts';
 import { detectAgents, getAdapter, getSettings } from '../agents/registry.ts';
 import { subscribe } from '../core/events.ts';
 import { screensDir, HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
-import { agentsRunning, diaryOf } from '../engine/runner.ts';
+import { agentsRunning, diaryOf, persist, shotsOf } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
 import { addRequest, editRequest, createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 import { checkingNow } from '../engine/checks.ts';
+import { DEFAULT_TOOLS, cleanHost } from '../../shared/tools.ts';
+import { BROWSER_PROFILE, checkBrowserTool, chromePath } from '../tools/browser.ts';
+import { shotsDir } from '../core/store.ts';
+import { spawn } from 'node:child_process';
 import { listGuidelines, readGuideline, resetGuideline, saveGuideline } from '../engine/playbook.ts';
 
 const NewProject = z.object({
@@ -71,6 +75,7 @@ const SettingsBody = z.object({
   mutationTesting: z.boolean().default(true),
   twoPartReview: z.boolean().default(true),
   marketResearch: z.boolean().default(true),
+  tools: z.object({ browser: z.object({ enabled: z.boolean(), roles: z.array(z.enum(ROLES)).max(20), profile: z.enum(['clean', 'signed_in']), show: z.boolean() }) }).default(DEFAULT_TOOLS),
   research: z.boolean().default(true),
   designTwice: z.boolean().default(true),
   secondOpinions: z.boolean().default(true),
@@ -115,6 +120,33 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const settings = getSettings();
     const agents = await detectAgents(settings, req.query.refresh === '1');
     return { agents, accounts: listAccounts(settings, agents.filter((a) => a.available).map((a) => a.id)), settings, home: HOME, workspacesDir: WORKSPACES_DIR };
+  });
+
+  // ---------- tools agents can be handed ----------
+  app.post('/api/tools/browser/check', async () => checkBrowserTool(getSettings().tools?.browser ?? DEFAULT_TOOLS.browser));
+  app.post('/api/tools/browser/open', async () => {
+    const chrome = chromePath();
+    if (!chrome) throw new Error('Google Chrome was not found on this computer. Install it, then try again: the signed-in testing browser uses Chrome.');
+    fs.mkdirSync(BROWSER_PROFILE, { recursive: true });
+    // Its own profile folder, so it shares nothing with the owner's everyday browser. Left running for the owner to sign in and close.
+    spawn(chrome, [`--user-data-dir=${BROWSER_PROFILE}`, '--no-first-run', '--no-default-browser-check'], { detached: true, stdio: 'ignore' }).unref();
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/change-hosts', async (req) => {
+    const body = z.object({ hosts: z.array(z.string().max(300)).max(20) }).parse(req.body);
+    const project = mustLoad(req.params.id);
+    const bad = body.hosts.filter((h) => h.trim() && !cleanHost(h));
+    if (bad.length) throw new Error(`These are not site names: ${bad.join(', ')}. Write a name such as example.com.`);
+    project.changeHosts = [...new Set(body.hosts.map((h) => cleanHost(h)).filter((h): h is string => !!h))];
+    persist(project);
+    return project;
+  });
+  app.get<{ Params: { id: string; runId: string; file: string } }>('/api/projects/:id/runs/:runId/shots/:file', async (req, reply) => {
+    const { id, runId, file } = req.params;
+    if (!isValidId(id) || !isValidId(runId) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(png|jpe?g)$/.test(file)) return reply.code(404).send({ error: 'Not found' });
+    const abs = path.join(shotsDir(id, runId), file);
+    if (!fs.existsSync(abs)) return reply.code(404).send({ error: 'Not found' });
+    return reply.type(file.endsWith('.png') ? 'image/png' : 'image/jpeg').header('Cache-Control', 'no-cache').send(fs.readFileSync(abs));
   });
 
   app.get('/api/guidelines', async () => listGuidelines());
@@ -366,7 +398,7 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
 
   app.get<{ Params: { id: string; runId: string } }>('/api/projects/:id/runs/:runId/diary', async (req, reply) => {
     if (!isValidId(req.params.id) || !isValidId(req.params.runId)) return reply.code(404).send({ error: 'Not found' });
-    return { diary: diaryOf(mustLoad(req.params.id), req.params.runId) };
+    return { diary: diaryOf(mustLoad(req.params.id), req.params.runId), shots: shotsOf(req.params.id, req.params.runId) };
   });
 
   // Live updates (Server-Sent Events).

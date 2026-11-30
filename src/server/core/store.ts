@@ -104,6 +104,11 @@ export function verifyDir(projectId: string): string {
 
 /** Where one piece of parallel work (a ticket, a tester) has its own copy of the code. Outside the workspace on purpose. */
 /** Where pictures of the product taken for a ticket are kept. */
+/** Pictures an agent took with its browser during one run. */
+export function shotsDir(projectId: string, runId: string): string {
+  return path.join(projectDir(projectId), 'runs', `${runId}-shots`);
+}
+
 export function screensDir(projectId: string, ticketId: string): string {
   return path.join(projectDir(projectId), 'screens', ticketId.toLowerCase().replace(/[^a-z0-9-]+/g, '-'));
 }

@@ -1,3 +1,4 @@
+import { ChangeHosts } from './Tools.tsx';
 import { FeatureMap, MarketFindings } from './MarketView.tsx';
 import { ProofCard } from './Proof.tsx';
 import { RequestsCard } from './Requests.tsx';
@@ -131,6 +132,7 @@ export function ProjectView({ id }: { id: string }) {
       {tab === 'progress' && <Scorecard project={project} />}
       {tab === 'progress' && <ProgressView project={project} />}
       {tab === 'progress' && <section className="card"><h3>The team</h3><p className="muted small">One card per role. A pulsing mark means that role is working right now.</p><TeamBoard project={project} /></section>}
+      {tab === 'progress' && <ChangeHosts project={project} onChanged={load} />}
       {tab === 'progress' && <LessonsCard project={project} onChanged={load} />}
       {tab === 'product' && <ProductView project={project} onChanged={load} />}
       {tab === 'architecture' && <ArchitectureView project={project} onChanged={load} />}
@@ -240,10 +242,12 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
         <span className="spinner" />
         <span className="who">{ROLE_INFO[run.role].title}{run.label ? `: ${run.label}` : ''}</span>
         {run.ticketId && <span className="pill off">{run.ticketId}</span>}
+        {run.tools?.includes('browser') && <span className="pill ok" title="The harness handed this agent a real browser for this run.">with a real browser</span>}
         <span className="muted small">{run.agent}{run.profile ? ` · ${run.profile}` : ''}{run.model ? ` · ${run.model}` : ''} · {secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`}</span>
         {said ? <span className={`last plain ${said.kind}`}><strong>{DIARY_WORDS[said.kind]}</strong> {said.text}</span> : <span className="last">{last}</span>}
       </summary>
       <DiaryList lines={diary} live />
+      <Shots id={id} runId={run.id} shots={diary.shots} />
       <details className="tech" open={diary.length === 0}><summary className="muted small">Technical output</summary><LogView id={id} runId={run.id} live /></details>
     </details>
   );
@@ -622,11 +626,11 @@ function FragmentRow({ run, id, open, toggle }: { run: Run; id: string; open: bo
 const DIARY_WORDS: Record<DiaryLine['kind'], string> = { try: 'Trying:', saw: 'Saw:', problem: 'Problem:' };
 
 /** What an agent wrote, in plain words, about what it is trying and seeing. Asked for again every few seconds while it works. */
-function useDiary(id: string, runId: string, live: boolean): DiaryLine[] {
-  const [lines, setLines] = useState<DiaryLine[]>([]);
+function useDiary(id: string, runId: string, live: boolean): DiaryLine[] & { shots?: string[] } {
+  const [lines, setLines] = useState<DiaryLine[] & { shots?: string[] }>([]);
   useEffect(() => {
     let on = true;
-    const ask = () => api.runDiary(id, runId).then((r) => { if (on) setLines(r.diary); }).catch(() => undefined);
+    const ask = () => api.runDiary(id, runId).then((r) => { if (on) setLines(Object.assign([...r.diary], { shots: r.shots })); }).catch(() => undefined);
     ask();
     const poll = live ? setInterval(ask, 4000) : undefined;
     return () => { on = false; if (poll) clearInterval(poll); };
@@ -644,8 +648,20 @@ function DiaryList({ lines, live }: { lines: DiaryLine[]; live: boolean }) {
   );
 }
 
+/** The pictures an agent took with its browser, so the owner sees what it saw. */
+function Shots({ id, runId, shots }: { id: string; runId: string; shots?: string[] }) {
+  if (!shots?.length) return null;
+  return (
+    <div className="shots">
+      <p className="muted small">What it saw in its browser ({shots.length} picture(s), newest last). Select one to see it full size.</p>
+      <div className="shot-row">{shots.map((f) => <a key={f} href={`/api/projects/${id}/runs/${runId}/shots/${f}`} target="_blank" rel="noreferrer"><img src={`/api/projects/${id}/runs/${runId}/shots/${f}`} alt="A picture the agent took of its browser" loading="lazy" /></a>)}</div>
+    </div>
+  );
+}
+
 function Diary({ id, runId, live }: { id: string; runId: string; live: boolean }) {
-  return <DiaryList lines={useDiary(id, runId, live)} live={live} />;
+  const lines = useDiary(id, runId, live);
+  return <><DiaryList lines={lines} live={live} /><Shots id={id} runId={runId} shots={lines.shots} /></>;
 }
 
 function LogView({ id, runId, live }: { id: string; runId: string; live: boolean }) {

@@ -73,7 +73,10 @@ export const api = {
   addRequest: (id: string, kind: 'fault' | 'new', text: string) => call<Project>('POST', `/api/projects/${id}/requests`, { kind, text }),
   editRequest: (id: string, request: string, action: 'remove' | 'up' | 'down') => call<Project>('POST', `/api/projects/${id}/requests/${request}`, { action }),
   checking: (id: string) => call<{ checking: { name: string; step: number; of: number; startedAt: string } | null }>('GET', `/api/projects/${id}/checking`),
-  runDiary: (id: string, runId: string) => call<{ diary: DiaryLine[] }>('GET', `/api/projects/${id}/runs/${runId}/diary`),
+  checkBrowserTool: () => call<{ ok: boolean; message: string }>('POST', '/api/tools/browser/check', {}),
+  openTestingBrowser: () => call<{ ok: boolean }>('POST', '/api/tools/browser/open', {}),
+  setChangeHosts: (id: string, hosts: string[]) => call<Project>('POST', `/api/projects/${id}/change-hosts`, { hosts }),
+  runDiary: (id: string, runId: string) => call<{ diary: DiaryLine[]; shots: string[] }>('GET', `/api/projects/${id}/runs/${runId}/diary`),
   runLog: (id: string, runId: string) => call<{ log: string }>('GET', `/api/projects/${id}/runs/${runId}/log`),
 };
 

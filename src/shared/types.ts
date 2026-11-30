@@ -1,3 +1,4 @@
+import type { ToolId, ToolSettings } from './tools.ts';
 // Domain vocabulary shared by the server and the web UI.
 // Keep this file free of imports so both sides can use it.
 
@@ -553,6 +554,10 @@ export interface Run {
   /** Which account profile ran this, if not the default. */
   profile?: string;
   usage?: Usage;
+  /** The tools this run was handed, beyond files and commands. */
+  tools?: ToolId[];
+  /** Pictures the agent took with its browser, newest last. */
+  shots?: string[];
   /** What the agent said it was trying and what it saw, in plain words, as it went. */
   diary?: DiaryLine[];
 }
@@ -673,6 +678,8 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  /** Sites other than this computer where agents with a browser may change things, because the owner unlocked them for this project. */
+  changeHosts?: string[];
   market?: Market;
   /** What the owner said when sending the market research back to be done again. */
   marketNote?: string;
@@ -790,6 +797,8 @@ export interface Settings {
   agentVoice: Voice;
   /** Let Codex reach the network from inside its own sandbox, so it can run tests that open a local port or a browser. */
   codexSandboxNetwork?: boolean;
+  /** Abilities beyond files and commands that chosen roles are handed, such as a real browser. */
+  tools?: ToolSettings;
   /** Look at similar products, open-source projects and user complaints before the specification is written. */
   marketResearch?: boolean;
   /** Two separate reviews per ticket: one against the specification, one against the project's standards. */

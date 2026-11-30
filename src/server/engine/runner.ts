@@ -4,13 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
 import { STAGE_INFO } from '../../shared/pipeline.ts';
+import { CAN_WITHHOLD_ACTIONS, DEFAULT_TOOLS, TOOL_AGENTS } from '../../shared/tools.ts';
+import { browserServer } from '../tools/browser.ts';
+import { reference } from './playbook.ts';
+import type { McpServer } from '../agents/adapter.ts';
 import type { DiaryLine, Wait, Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
 import { accountKey, fullestWindow, isLimited, limitedUntil, clearGeneralLimit, looksLikeLimit, markLimited, nextReset, recordLimits, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
 import { agentEnv } from '../agents/env.ts';
-import { appendRunLog, journal, saveProject } from '../core/store.ts';
+import { shotsDir, appendRunLog, journal, saveProject } from '../core/store.ts';
 import { commitAll, enforcePathRule, headSha, protectScratch, uncommitTo, type PathRule } from './git.ts';
 import { buildPrompt } from './playbook.ts';
 
@@ -21,6 +25,26 @@ const newRunId = () => `r${Date.now().toString(36)}${(counter++ % 1296).toString
 export const SPEC_FILES = ['docs/spec.md', 'docs/examples.json', 'docs/spec-examples.md'];
 export const ACCEPTANCE_DIR = 'acceptance/';
 /** The only files the technical writer may write. */
+/** The pictures an agent took with its browser in one run, oldest first. At most the last twelve are shown. */
+export function shotsOf(projectId: string, runId: string): string[] {
+  try {
+    return fs.readdirSync(shotsDir(projectId, runId)).filter((f) => /\.(png|jpe?g)$/.test(f)).sort().slice(-12);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The signed-in browser profile can be open in one browser at a time, so the
+ * agents that are handed it take turns. Each waits for the one before.
+ */
+let browserTurn: Promise<unknown> = Promise.resolve();
+export function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const mine = browserTurn.then(work, work);
+  browserTurn = mine.catch(() => undefined);
+  return mine;
+}
+
 const DIARY_FILE = '.harness/tmp/diary.md';
 /** Where each agent that is working right now works, so its diary can be read while it runs. Kept in memory only. */
 const runDirs = new Map<string, string>();
@@ -315,7 +339,20 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
   runDirs.set(run.id, dir);
   const promptFile = `.harness/tmp/prompt-${run.id}.md`;
   const vars = { projectName: project.name, idea: project.idea, outputFile: job.outputFile ?? '', ...job.vars };
-  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
+  // Tools beyond files and commands: handed only to the roles the owner chose, and only to coding tools the harness knows how to hand them to.
+  const browser = settings.tools?.browser ?? DEFAULT_TOOLS.browser;
+  const wanted = browser.enabled && browser.roles.includes(job.role);
+  const withBrowser = wanted && TOOL_AGENTS.browser.includes(assignment.agent) && (browser.profile === 'clean' || CAN_WITHHOLD_ACTIONS.includes(assignment.agent));
+  if (wanted && !withBrowser) log(`[harness] This role is set to get a browser, but ${assignment.agent} cannot be handed ${browser.profile === 'signed_in' && TOOL_AGENTS.browser.includes(assignment.agent) ? 'the signed-in one safely' : 'one by the harness yet'}. It works without.\n`);
+  const mcp: McpServer[] = withBrowser ? [browserServer(browser, shotsDir(project.id, run.id), project.changeHosts ?? [])] : [];
+  if (withBrowser) run.tools = ['browser'];
+  const briefing = withBrowser
+    ? reference('tool-browser', {
+        browserProfile: browser.profile === 'signed_in' ? 'This browser is signed in to the accounts the product owner prepared for testing. Treat them as someone else\'s property: use them to see what a signed-in person sees, and leave them as you found them.' : 'This browser starts clean and signed out, and is thrown away when you finish. A page that needs a sign-in cannot be reached with it; say so in your report.',
+        changeHosts: (project.changeHosts ?? []).length ? ` and on these sites, which the product owner unlocked for this project: ${project.changeHosts!.join(', ')}` : '',
+      })
+    : '';
+  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (briefing ? `\n---\n\n${briefing}\n` : '') + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
   if (job.outputFile) {
     fs.rmSync(path.join(dir, job.outputFile), { force: true });
     fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
@@ -333,8 +370,11 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
   journal(project.id, { id: run.id, phase: 'intent', action: 'agent_run', role: job.role, task: job.task, ticket: job.ticket?.id, dir, startedFrom: before });
 
   try {
-    const result = await adapter.run({
+    // One agent at a time in the signed-in browser; everyone else runs straight away.
+    const takeTurn = withBrowser && browser.profile === 'signed_in' ? inTurn : <T,>(work: () => Promise<T>) => work();
+    const result = await takeTurn(() => adapter.run({
       cwd: dir,
+      mcp,
       promptFile,
       task: job.task,
       model: assignment.model,
@@ -348,7 +388,7 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
       },
       onOutput: log,
       ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, answers: (project.ownerAnswers ?? []).map((a) => a.answer), outputFile: job.outputFile, round: job.round, persona: job.persona },
-    });
+    }));
     run.usage = result.usage;
     recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);
 
@@ -388,6 +428,8 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
     throw err;
   } finally {
     inUse.set(key, Math.max(0, (inUse.get(key) ?? 1) - 1));
+    const shots = shotsOf(project.id, run.id);
+    if (shots.length) run.shots = shots;
     const diary = readDiary(dir);
     if (diary.length) run.diary = diary;
     runDirs.delete(run.id);

@@ -1,3 +1,4 @@
+import { ToolsCard } from './Tools.tsx';
 import { GlobalLessons } from './Lessons.tsx';
 import { Guidelines } from './Guidelines.tsx';
 import { TelegramSettings } from './TelegramSettings.tsx';
@@ -332,6 +333,8 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
       </section>
 
       <GlobalLessons />
+
+      <ToolsCard settings={settings} edit={edit} />
 
       <Guidelines />
 
