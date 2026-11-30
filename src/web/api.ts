@@ -60,6 +60,7 @@ export const api = {
   globalLessons: () => call<{ id: string; text: string; from: string }[]>('GET', '/api/lessons'),
   removeGlobalLesson: (lesson: string) => call<{ id: string; text: string; from: string }[]>('POST', `/api/lessons/${lesson}/remove`, {}),
   askAdvisor: (id: string, message: string, council = false) => call<Project>('POST', `/api/projects/${id}/advisor`, { message, council }),
+  explainBlock: (id: string) => call<Project>('POST', `/api/projects/${id}/blocked/explain`, {}),
   actOnAdvice: (id: string, messageId: string, option: number) => call<Project>('POST', `/api/projects/${id}/advisor/act`, { messageId, option }),
   drawVisuals: (id: string) => call<Project>('POST', `/api/projects/${id}/visuals`, {}),
   explainGate: (id: string) => call<Project>('POST', `/api/projects/${id}/gate/explain`, {}),

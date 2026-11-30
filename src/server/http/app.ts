@@ -1,5 +1,5 @@
 import { loadGlobalLessons, removeGlobalLesson } from '../core/lessons.ts';
-import { actOnAdvice, askAdvisor } from '../engine/advisor.ts';
+import { actOnAdvice, askAdvisor, explainBlockNow } from '../engine/advisor.ts';
 import crypto from 'node:crypto';
 import { readLimits } from '../agents/claudeUsage.ts';
 import { readCodexLimits, useCodexReset } from '../agents/codexLimits.ts';
@@ -324,6 +324,7 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const body = z.object({ message: z.string().max(6000), council: z.boolean().default(false) }).parse(req.body);
     return askAdvisor(req.params.id, body.message, body.council);
   });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/blocked/explain', async (req) => explainBlockNow(req.params.id));
   app.post<{ Params: { id: string } }>('/api/projects/:id/advisor/act', async (req) => {
     const body = z.object({ messageId: z.string().max(40), option: z.number().int().min(0).max(10) }).parse(req.body);
     return actOnAdvice(req.params.id, body.messageId, body.option);

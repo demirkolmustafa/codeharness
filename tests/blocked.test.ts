@@ -3,8 +3,8 @@ import type { Project } from '../src/shared/types.ts';
 import { stepIns } from '../src/shared/views.ts';
 import { getSettings } from '../src/server/agents/registry.ts';
 import { loadProject, saveSettings } from '../src/server/core/store.ts';
-import { actOnAdvice, blockFacts } from '../src/server/engine/advisor.ts';
-import { createProject, decideGate, retry, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
+import { actOnAdvice, blockFacts, explainBlockNow, whenExplained } from '../src/server/engine/advisor.ts';
+import { createProject, decideGate, recoverInterrupted, retry, submitAnswers, whenSettled } from '../src/server/engine/orchestrator.ts';
 
 const reload = (id: string) => loadProject(id) as Project;
 async function drive(id: string): Promise<Project> {
@@ -84,13 +84,38 @@ describe('when the team is blocked', () => {
     expect(p.selfRepairs).toHaveLength(2); // the owner's retry reset it, so the team tried its own way out once more
   });
 
-  it('only records the plain facts when the owner has switched explanations off', async () => {
+  it('always records the plain facts, and writes the explanation when the owner asks for it', async () => {
     saveSettings({ ...getSettings(), blockedReports: false });
-    const p = await run('[demo:stuck]');
+    let p = await run('[demo:stuck]');
     saveSettings({ ...getSettings(), blockedReports: true });
     expect(p.status).toBe('failed');
     expect(p.runs.some((r) => r.task === 'blocked_report')).toBe(false);
-    expect(p.blocked).toBeUndefined();
-    expect(blockFacts(p).headline).toMatch(/^Ticket T1/);
+    // No advisor was involved, and the owner is still told what stopped and where.
+    expect(p.blocked).toMatchObject({ status: 'none', stage: 'build', ticketId: 'T1' });
+    expect(p.blocked!.headline).toMatch(/^Ticket T1, "Greeting function", is not finished/);
+    // Asked by hand, the advisor explains, and tries nothing by itself: the owner is here to choose.
+    explainBlockNow(p.id);
+    expect(reload(p.id).blocked!.status).toBe('thinking');
+    await whenExplained(p.id);
+    p = reload(p.id);
+    expect(p.blocked).toMatchObject({ status: 'ready', why: 'The greeting does not yet read as the approved example says it must.' });
+    expect(p.status).toBe('failed');
+    expect(p.selfRepairs).toBeUndefined();
+    expect(() => explainBlockNow((reload(p.id)).id)).not.toThrow();
+    await whenExplained(p.id);
+  });
+
+  it('treats a restart of the harness as a restart, not as a puzzle', async () => {
+    const stuck = await run('[demo:stuck]');
+    const runs = stuck.runs.length;
+    // As after a restart mid-step: the project is found "running" with nobody working on it.
+    const raw = reload(stuck.id);
+    Object.assign(raw, { status: 'running', error: undefined, blocked: undefined });
+    await recoverInterrupted([raw]);
+    const p = reload(stuck.id);
+    expect(p.status).toBe('failed');
+    expect(p.blocked).toMatchObject({ interrupted: true, status: 'none', failing: [] });
+    expect(p.blocked!.headline).toMatch(/^The harness was restarted while the team was working on the stage "Build"\. Nothing is wrong with your product/);
+    expect(p.runs.length).toBe(runs); // no advisor run is spent on it
   });
 });

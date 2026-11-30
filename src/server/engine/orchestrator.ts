@@ -1,3 +1,4 @@
+import { blockFacts } from './blockfacts.ts';
 import { chooseMutants, isProductCode, mutationRun, type Mutant } from './mutation.ts';
 import { fullestWindow } from '../agents/accounts.ts';
 import { planShape, breakdown, duration } from '../../shared/views.ts';
@@ -277,6 +278,8 @@ async function work(project: Project): Promise<void> {
     } catch (err) {
       project.status = 'failed';
       project.error = err instanceof Error ? err.message : String(err);
+      // What stopped and where is written down at once, from what the harness itself knows, so the owner is never shown a block without a reason.
+      project.blocked = { at: new Date().toISOString(), ...blockFacts(project), status: 'none' };
     }
     persist(project);
   }
@@ -317,6 +320,7 @@ export async function recoverInterrupted(projects: Project[]): Promise<void> {
     }
     p.status = 'failed';
     p.error = `The harness was stopped while this step was running. ${notes.join(' ')} Press Retry to continue from the last saved point; work that already finished is not repeated.`.replace(/\s+/g, ' ');
+    p.blocked = { at: new Date().toISOString(), ...blockFacts(p), status: 'none' };
     persist(p);
   }
 }

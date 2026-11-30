@@ -9,17 +9,37 @@ const ACTION_WORDS: Record<string, string> = { retry: 'Do this', rewrite_tests: 
  * why, and the choices, each as a card with a button. The raw output is still
  * there, folded away, for anyone who wants it.
  */
-export function BlockedPanel({ project, onAct, busy, children }: { project: Project; onAct: (messageId: string, option: number) => void; busy: boolean; children: ReactNode }) {
+export function BlockedPanel({ project, onAct, onRetry, onExplain, busy, children }: { project: Project; onAct: (messageId: string, option: number) => void; onRetry: () => void; onExplain: () => void; busy: boolean; children: ReactNode }) {
   const b = project.blocked;
   const message = b?.messageId ? project.advisor?.find((m) => m.id === b.messageId) : undefined;
   const options = message?.options ?? [];
   const ticket = b?.ticketId ? project.tickets.find((t) => t.id === b.ticketId) : undefined;
   const acted = message?.chosen !== undefined;
+  // What the harness recorded, in its own words, for a block that has no report: the first thing it said, without the log that follows.
+  const recorded = (project.error ?? '').trim().split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').slice(0, 500);
+  const interrupted = b?.interrupted || /^The harness was stopped while this step was running/.test(recorded);
+
+  if (interrupted) {
+    return (
+      <div className="blocked">
+        <h3>The team was interrupted</h3>
+        <p className="blocked-headline">The harness was restarted while the team was working on the stage "{STAGE_INFO[project.stage].title}".</p>
+        <ul>
+          <li>Nothing is wrong with your product.</li>
+          <li>Work that had finished is kept. The step that was cut off is started again.</li>
+          <li>The team does not start by itself after a restart, so that agents never run without you knowing.</li>
+        </ul>
+        <p><button type="button" className="btn primary" onClick={onRetry}>Continue from where it stopped</button></p>
+        <details className="evidence tech-only"><summary>Technical details</summary><pre className="log short">{project.error}</pre></details>
+      </div>
+    );
+  }
+
 
   return (
     <div className="blocked">
       <h3>The team is blocked</h3>
-      <p className="blocked-headline">{b?.headline ?? 'The work stopped and could not go on by itself.'}</p>
+      <p className="blocked-headline">{b?.headline ?? (recorded || 'The work stopped and could not go on by itself.')}</p>
 
       {b && (
         <div className="blocked-where" role="img" aria-label={`Stopped at the stage ${STAGE_INFO[b.stage].title}${ticket ? `, on ticket ${ticket.id}` : ''}${b.check ? `, at the ${b.check} check` : ''}`}>
@@ -60,7 +80,13 @@ export function BlockedPanel({ project, onAct, busy, children }: { project: Proj
         </>
       )}
 
-      {b?.status === 'none' && <p className="muted">Your advisor could not write an explanation this time. The buttons below still work, and you can ask it again.</p>}
+      {(!b || b.status === 'none') && (
+        <div className="blocked-ask">
+          {b && recorded && recorded !== b.headline && <p><strong>What the harness recorded:</strong> {recorded}</p>}
+          <p className="muted">Your advisor has not explained this one yet. It can read the project and tell you, in plain words, why the team stopped and what your choices are. That takes a few minutes and one run of its model.</p>
+          <p><button type="button" className="btn primary" onClick={onExplain}>Explain why, and what I can do</button></p>
+        </div>
+      )}
 
       <details className="evidence" open={!b || b.status === 'none'}>
         <summary>Other things you can do</summary>

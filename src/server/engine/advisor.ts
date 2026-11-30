@@ -7,6 +7,8 @@ import { failureLines } from './checks.ts';
 import { checkoutClean, removeClean, shaOf } from './git.ts';
 import { branchOf, decideGate, isAdvising, isLive, mustLoad, onBlocked, requestTestRewrite, retry, setAdvising } from './orchestrator.ts';
 import { getSettings } from '../agents/registry.ts';
+import { blockFacts } from './blockfacts.ts';
+export { blockFacts };
 import { persist, runAgentForJson } from './runner.ts';
 
 // The owner's advisor: an independent, read-only agent that can be asked about
@@ -247,31 +249,6 @@ const ReportSchema = z.object({
 /** What the team may do by itself: these change nothing the owner approved. Changing the specification, approving or declining never qualifies. */
 const SAFE_ALONE: ReadonlySet<AdviceAction> = new Set(['retry', 'rewrite_tests']);
 
-/** What the harness knows the moment work stops, with no agent involved: where it stopped and which lines name the failure. */
-export function blockFacts(p: Project): Pick<Blocked, 'stage' | 'ticketId' | 'headline' | 'failing' | 'check'> {
-  const t = p.tickets.find((x) => x.status === 'blocked');
-  const stage = STAGE_INFO[p.stage].title;
-  if (t) {
-    const failing = (t.checks ?? []).filter((c) => !c.ok);
-    const lines = failing.flatMap((c) => failureLines(c.output, 3)).slice(0, 4);
-    const review = !failing.length && t.attemptLog?.at(-1)?.outcome === 'review_changes';
-    return {
-      stage: p.stage,
-      ticketId: t.id,
-      check: failing[0]?.name,
-      failing: lines,
-      headline: failing.length
-        ? `Ticket ${t.id}, "${t.title}", is not finished: after ${t.attempts} attempt(s), ${failing.length === 1 ? `its ${failing[0]!.name} check still fails` : `${failing.length} of its checks still fail (${failing.map((c) => c.name).join(', ')})`}.`
-        : review
-          ? `Ticket ${t.id}, "${t.title}", is not finished: after ${t.attempts} attempt(s), the reviewer still asks for changes.`
-          : `Ticket ${t.id}, "${t.title}", is not finished after ${t.attempts} attempt(s).`,
-    };
-  }
-  const error = (p.error ?? 'No reason was recorded.').trim();
-  const first = error.split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').slice(0, 300);
-  return { stage: p.stage, failing: failureLines(error, 4), headline: `The work stopped at the stage "${stage}". ${first}` };
-}
-
 const blockKey = (p: Project) => `${p.stage}:${p.tickets.find((t) => t.status === 'blocked')?.id ?? ''}`;
 
 /**
@@ -280,11 +257,13 @@ const blockKey = (p: Project) => `${p.stage}:${p.tickets.find((t) => t.status ==
  * advisor's recommendation changes nothing the owner approved, let the team
  * try it once by itself before the owner is needed at all.
  */
-async function explainBlock(id: string): Promise<(() => void) | undefined> {
+async function explainBlock(id: string, asked = false): Promise<(() => void) | undefined> {
   const settings = getSettings();
-  if (settings.blockedReports === false || isAdvising(id)) return undefined;
+  if ((settings.blockedReports === false && !asked) || isAdvising(id)) return undefined;
   const project = mustLoad(id);
   if (project.status !== 'failed') return undefined;
+  // A restart is not a puzzle: there is nothing to work out, the owner only has to let the team continue.
+  if (blockFacts(project).interrupted && !asked) return undefined;
   const key = blockKey(project);
   const tried = (project.autoTried ?? []).filter((t) => t.key === key);
   project.blocked = { at: new Date().toISOString(), ...blockFacts(project), status: 'thinking', tried: tried.length ? tried.map(({ title, at }) => ({ title, at })) : undefined };
@@ -303,7 +282,7 @@ async function explainBlock(id: string): Promise<(() => void) | undefined> {
     Object.assign(now.blocked, { status: 'ready', why: out.why, checked: out.checked, unsure: out.unsure || undefined, messageId: message.id });
     const pick = options.findIndex((o) => o.recommended);
     const choice = options[pick];
-    if (settings.selfRepair !== false && tried.length === 0 && choice && SAFE_ALONE.has(choice.action)) {
+    if (!asked && settings.selfRepair !== false && tried.length === 0 && choice && SAFE_ALONE.has(choice.action)) {
       // One try, by the team itself, at the advisor's own recommendation. The owner sees afterwards what was done.
       const at = new Date().toISOString();
       now.autoTried = [...(now.autoTried ?? []), { key, title: choice.title, at }];
@@ -324,3 +303,17 @@ async function explainBlock(id: string): Promise<(() => void) | undefined> {
 }
 
 onBlocked(explainBlock);
+
+const explaining = new Map<string, Promise<unknown>>();
+/** Resolves when an explanation the owner asked for has been written (used by tests). */
+export const whenExplained = (id: string): Promise<unknown> => explaining.get(id) ?? Promise.resolve();
+
+/** The owner asks why the team is blocked. The advisor writes the same report it writes unasked; it tries nothing by itself, because the owner is here to choose. */
+export function explainBlockNow(id: string): Project {
+  if (isAdvising(id)) throw new Error('The advisor is already at work. Wait for it to finish.');
+  const project = mustLoad(id);
+  if (project.status !== 'failed') throw new Error('The team is not blocked.');
+  const work = explainBlock(id, true).finally(() => explaining.delete(id));
+  explaining.set(id, work);
+  return mustLoad(id);
+}

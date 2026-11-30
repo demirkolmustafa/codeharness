@@ -516,6 +516,8 @@ export interface Blocked {
   /** The lines of check output that name what failed. */
   failing: string[];
   check?: string;
+  /** The work was cut off by a restart of the harness; nothing failed. */
+  interrupted?: boolean;
   /** `thinking` while the advisor reads; `ready` with a report; `none` if no report could be written. */
   status: 'thinking' | 'ready' | 'none';
   why?: string;

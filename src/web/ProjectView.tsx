@@ -87,8 +87,8 @@ export function ProjectView({ id }: { id: string }) {
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
         {project.status === 'awaiting_approval' && project.gate && <GatePanel key={project.gate.id ?? `${project.gate.stage}${project.gate.ticketId ?? ''}${project.gate.title}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch, more) => act(() => api.gate(id, d, f, sel, ch, more))} onExplain={() => act(() => api.explainGate(id))} />}
         {project.status === 'failed' && (
-          <BlockedPanel project={project} busy={project.blocked?.status === 'thinking'} onAct={(messageId, option) => act(() => api.actOnAdvice(id, messageId, option))}>
-            <p className="muted">Retrying continues from the last saved point: work that already finished is checked, not redone. If it keeps failing, open the Activity tab and read the last run's log.</p>
+          <BlockedPanel project={project} busy={project.blocked?.status === 'thinking'} onAct={(messageId, option) => act(() => api.actOnAdvice(id, messageId, option))} onRetry={() => act(() => api.retry(id, ''))} onExplain={() => act(() => api.explainBlock(id))}>
+            <p className="muted">Retrying continues from the last saved point: work that already finished is checked, not redone. If it keeps failing, switch on "Show technical details" and open the History tab to read the last run's log.</p>
             <label className="field">
               <span>Anything the team should know before it tries again? (optional)</span>
               <textarea rows={2} value={retryNote} onChange={(e) => setRetryNote(e.target.value)} placeholder="For example: the test is right, fix the product. Or: stop changing the test file." />
