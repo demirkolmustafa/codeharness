@@ -80,6 +80,7 @@ export type TaskId =
   | 'severity_check'
   | 'threat_model'
   | 'premortem'
+  | 'vision'
   | 'market_products'
   | 'market_opensource'
   | 'market_practice'
@@ -400,6 +401,8 @@ export interface Gate {
   escalation?: Escalation;
   /** Set when this stop is for the owner to sort the features found on the market. */
   market?: boolean;
+  /** Set when this stop asks the owner to confirm or correct what the analyst understood. */
+  vision?: boolean;
   /** Set when this approval is about how a request changes the specification, before any ticket for it is planned. */
   change?: string;
   /** The same message rewritten in simpler words, when the owner asked for that. */
@@ -596,8 +599,11 @@ export interface Market {
   /** False when a researcher could not reach the internet, so nothing below was verified. */
   checked: boolean;
   notes: string[];
-  products: { name: string; url?: string; what: string; pricing?: string }[];
-  features: { id: string; name: string; what: string; prevalence: 'standard' | 'common' | 'rare'; products: string[]; suggested: IdeaDecision; why?: string; decision?: IdeaDecision }[];
+  products: { name: string; url?: string; what: string; who?: string; pricing?: string; strengths: string[]; weaknesses: string[] }[];
+  /** Weaknesses of similar products that the owner said theirs should do better. */
+  better?: { product: string; text: string }[];
+  /** `own`: a feature the owner added themselves, which no product in the research has. */
+  features: { id: string; name: string; what: string; prevalence: 'standard' | 'common' | 'rare' | 'own'; products: string[]; suggested: IdeaDecision; why?: string; decision?: IdeaDecision }[];
   differ?: string;
   pricing?: string;
   complaints: { text: string; about?: string; source?: string; decision?: string }[];
@@ -716,6 +722,10 @@ export interface Project {
   /** Sites other than this computer where agents with a browser may change things, because the owner unlocked them for this project. */
   changeHosts?: string[];
   market?: Market;
+  /** The owner said this product has no competitors worth looking at, so the market research is skipped. */
+  skipMarket?: boolean;
+  /** What the analyst understood the owner to want, said back to them. `text` is what the owner confirmed, in their own wording. */
+  vision?: { draft: string; text?: string; confirmed: boolean; note?: string };
   /** What the owner said when sending the market research back to be done again. */
   marketNote?: string;
   /** What the owner has asked for since the first version, in the order it will be built. */
@@ -838,6 +848,8 @@ export interface Settings {
   blockedReports?: boolean;
   /** Let the team carry out the advisor's recommendation once by itself, when that changes nothing the owner approved. */
   selfRepair?: boolean;
+  /** After the interview, say back to the owner what was understood, for them to confirm or edit. */
+  confirmVision?: boolean;
   /** Look at similar products, open-source projects and user complaints before the specification is written. */
   marketResearch?: boolean;
   /** Two separate reviews per ticket: one against the specification, one against the project's standards. */

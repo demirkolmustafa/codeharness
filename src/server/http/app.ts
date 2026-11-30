@@ -36,6 +36,7 @@ const NewProject = z.object({
   name: z.string().trim().min(1).max(80),
   idea: z.string().trim().min(1).max(20_000),
   autonomy: z.enum(AUTONOMY_LEVELS),
+  skipMarket: z.boolean().default(false),
   demo: z.boolean().default(false),
 });
 
@@ -75,6 +76,7 @@ const SettingsBody = z.object({
   mutationTesting: z.boolean().default(true),
   twoPartReview: z.boolean().default(true),
   marketResearch: z.boolean().default(true),
+  confirmVision: z.boolean().default(true),
   blockedReports: z.boolean().default(true),
   selfRepair: z.boolean().default(true),
   tools: z.object({ browser: z.object({ enabled: z.boolean(), roles: z.array(z.enum(ROLES)).max(20), profile: z.enum(['clean', 'signed_in']), show: z.boolean() }) }).default(DEFAULT_TOOLS),
@@ -369,8 +371,8 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/gate', async (req) => {
-    const body = z.object({ decision: z.enum(['approve', 'changes']), feedback: z.string().max(10_000).default(''), selected: z.array(z.string().max(20)).max(20).optional(), choices: z.record(z.string().max(20), z.enum(IDEA_DECISIONS)).optional() }).parse(req.body);
-    return decideGate(req.params.id, body.decision, body.feedback, body.selected, body.choices);
+    const body = z.object({ decision: z.enum(['approve', 'changes']), feedback: z.string().max(10_000).default(''), selected: z.array(z.string().max(20)).max(20).optional(), choices: z.record(z.string().max(20), z.enum(IDEA_DECISIONS)).optional(), more: z.object({ features: z.array(z.string().max(200)).max(20).optional(), better: z.array(z.string().max(20)).max(40).optional() }).optional() }).parse(req.body);
+    return decideGate(req.params.id, body.decision, body.feedback, body.selected, body.choices, body.more);
   });
 
   app.post<{ Params: { id: string } }>('/api/projects/:id/retry', async (req) => {

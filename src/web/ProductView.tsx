@@ -1,4 +1,4 @@
-import { FeatureMap, MarketFindings } from './MarketView.tsx';
+import { Competitors, FeatureMap, MarketFindings } from './MarketView.tsx';
 import { useState } from 'react';
 import type { Example, Project, ScreenSketches } from '../shared/types.ts';
 import { api } from './api.ts';
@@ -136,6 +136,7 @@ export function ProductView({ project, onChanged }: { project: Project; onChange
         <section className="card">
           <h3>The market</h3>
           <p className="muted small">What similar products do, found before the specification was written, and how you sorted their features. The full record is in <code>docs/market.md</code>.</p>
+          <Competitors market={project.market} />
           <FeatureMap market={project.market} />
           <MarketFindings market={project.market} />
         </section>

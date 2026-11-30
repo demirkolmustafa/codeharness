@@ -304,6 +304,13 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>After your first answers, three researchers look at similar products, open-source projects the team could build on, and what users complain about. You then sort the features they found into now, later or not for us, and the analyst's further questions build on that. Adds three agent runs per project, once. It needs a tool that can reach the internet; if it cannot, everything it shows you is marked as not verified.</small>
           </span>
         </label>
+        <label className={`choice ${settings.confirmVision !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.confirmVision !== false} onChange={(e) => edit((d) => { d.confirmVision = e.target.checked; })} />
+          <span>
+            <strong>Ask "did I understand your vision correctly?"</strong>
+            <small>After the questions and before the brief, the analyst says back in a few sentences what it understood: who it is for, what it does, what sets it apart, what it leaves out. You confirm it or edit the words. Adds one agent run and one stop per project.</small>
+          </span>
+        </label>
         <label className={`choice ${settings.designTwice !== false ? 'selected' : ''}`}>
           <input type="checkbox" checked={settings.designTwice !== false} onChange={(e) => edit((d) => { d.designTwice = e.target.checked; })} />
           <span>

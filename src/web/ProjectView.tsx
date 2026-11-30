@@ -3,7 +3,7 @@ import { WhereItWent } from './ProgressView.tsx';
 import type { Tab } from './Glance.tsx';
 import { BlockedPanel, SelfRepairNote } from './Blocked.tsx';
 import { ChangeHosts } from './Tools.tsx';
-import { FeatureMap, MarketFindings } from './MarketView.tsx';
+import { Competitors, FeatureMap, MarketFindings, OwnFeatures } from './MarketView.tsx';
 import { ProofCard } from './Proof.tsx';
 import { RequestsCard } from './Requests.tsx';
 import { Journey, Scorecard, TeamBoard } from './Glance.tsx';
@@ -84,7 +84,7 @@ export function ProjectView({ id }: { id: string }) {
         {(project.status === 'running' || project.status === 'idle') && <SelfRepairNote project={project} />}
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
-        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={project.gate.id ?? `${project.gate.stage}${project.gate.ticketId ?? ''}${project.gate.title}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
+        {project.status === 'awaiting_approval' && project.gate && <GatePanel key={project.gate.id ?? `${project.gate.stage}${project.gate.ticketId ?? ''}${project.gate.title}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch, more) => act(() => api.gate(id, d, f, sel, ch, more))} onExplain={() => act(() => api.explainGate(id))} />}
         {project.status === 'failed' && (
           <BlockedPanel project={project} busy={project.blocked?.status === 'thinking'} onAct={(messageId, option) => act(() => api.actOnAdvice(id, messageId, option))}>
             <p className="muted">Retrying continues from the last saved point: work that already finished is checked, not redone. If it keeps failing, open the Activity tab and read the last run's log.</p>
@@ -289,13 +289,17 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
   );
 }
 
-function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>) => void; onExplain: () => void; onAsk: (question: string) => void }) {
+function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; onDecide: (decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>, more?: { features?: string[]; better?: string[] }) => void; onExplain: () => void; onAsk: (question: string) => void }) {
   const gate = project.gate!;
   const explaining = project.runs.some((r) => r.task === 'explain' && r.status === 'running');
   const sorting = gate.stage === 'ideas' && project.ideas && !project.ideas.decided;
   const [fate, setFate] = useState<Record<string, IdeaDecision>>({});
   const mapping = gate.market && project.market && !project.market.decided;
   const [placed, setPlaced] = useState<Record<string, IdeaDecision>>({});
+  const [better, setBetter] = useState<string[]>([]);
+  const [mine, setMine] = useState<string[]>([]);
+  const confirming = gate.vision && project.vision && !project.vision.confirmed;
+  const [vision, setVision] = useState(project.vision?.draft ?? '');
   const unsorted = sorting ? project.ideas!.items.filter((i) => !fate[i.id]).length : 0;
   const choosing = gate.stage === 'improve' && !gate.ticketId && project.refactoring && !project.refactoring.decided;
   const [picked, setPicked] = useState<string[]>(() => (project.refactoring?.candidates ?? []).filter((c) => c.value === 'high' && c.risk !== 'high').map((c) => c.id));
@@ -333,7 +337,20 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
         <button type="button" className="link" disabled={explaining} onClick={onExplain}>{explaining ? 'Writing a simpler explanation…' : gate.simple ? 'Explain it again' : 'Explain this more simply'}</button>
         <button type="button" className="link" onClick={() => onAsk(`I am being asked to decide on "${gate.title}". Help me understand it, tell me my options and what you recommend.`)}>Ask the advisor about this</button>
       </p>
-      {mapping && <><FeatureMap market={project.market!} choices={placed} onChoose={(fid, d) => setPlaced((x) => ({ ...x, [fid]: d }))} /><MarketFindings market={project.market!} /></>}
+      {mapping && (
+        <>
+          <Competitors market={project.market!} better={better} onBetter={(wid) => setBetter((b) => (b.includes(wid) ? b.filter((x) => x !== wid) : [...b, wid]))} />
+          <FeatureMap market={project.market!} choices={placed} onChoose={(fid, d) => setPlaced((x) => ({ ...x, [fid]: d }))} />
+          <OwnFeatures list={mine} onChange={setMine} />
+          <MarketFindings market={project.market!} />
+        </>
+      )}
+      {confirming && (
+        <label className="field vision-edit">
+          <span>What the analyst understood. Change any word that is not right.</span>
+          <textarea rows={10} value={vision} onChange={(e) => setVision(e.target.value)} />
+        </label>
+      )}
       {gate.stage === 'plan' && <PlanView tickets={project.tickets} />}
       {esc && !asking && (
         <div className="ask">
@@ -463,8 +480,9 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
       )}
       <div className="actions">
         {sorting && <button className="btn primary" disabled={unsorted > 0} onClick={() => onDecide('approve', '', undefined, fate)}>{unsorted > 0 ? `${unsorted} still to decide` : 'Confirm these decisions'}</button>}
-        {mapping && <button className="btn primary" onClick={() => onDecide('approve', '', undefined, { ...Object.fromEntries(project.market!.features.map((f) => [f.id, f.suggested])), ...placed })}>Confirm these choices</button>}
-        {!sorting && !mapping && !asking && <button className="btn primary" disabled={wantsInfo && (unanswered > 0 || !answerText)} onClick={() => onDecide('approve', esc ? answerText : '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : wantsInfo ? (unanswered > 0 ? `${unanswered} still to answer` : 'Send my answer') : esc ? (note.trim() ? 'Approve and send this note' : 'Approve the request') : 'Approve and continue'}</button>}
+        {mapping && <button className="btn primary" onClick={() => onDecide('approve', '', undefined, { ...Object.fromEntries(project.market!.features.map((f) => [f.id, f.suggested])), ...placed }, { features: mine, better })}>Confirm these choices</button>}
+        {confirming && <button className="btn primary" disabled={vision.trim().length < 20} onClick={() => onDecide('approve', vision)}>{vision.trim() === (project.vision?.draft ?? '').trim() ? 'Yes, this is my vision' : 'Confirm my wording'}</button>}
+        {!sorting && !mapping && !confirming && !asking && <button className="btn primary" disabled={wantsInfo && (unanswered > 0 || !answerText)} onClick={() => onDecide('approve', esc ? answerText : '', choosing ? picked : undefined)}>{choosing ? (picked.length ? `Carry out ${picked.length} selected` : 'Skip, change nothing') : wantsInfo ? (unanswered > 0 ? `${unanswered} still to answer` : 'Send my answer') : esc ? (note.trim() ? 'Approve and send this note' : 'Approve the request') : 'Approve and continue'}</button>}
         {!sorting && !asking && <button className="btn" onClick={() => setAsking(true)}>{choosing ? 'Ask for a different review' : wantsInfo ? 'I cannot answer this' : esc ? 'Decline' : 'Request changes'}</button>}
         {asking && <button className="btn primary" disabled={!feedback.trim()} onClick={() => onDecide('changes', feedback)}>{wantsInfo ? 'Send this instead' : gate.escalation ? 'Decline with this answer' : 'Send feedback'}</button>}
         {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}

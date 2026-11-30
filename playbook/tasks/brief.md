@@ -12,6 +12,8 @@ Their answers to the discovery interview:
 
 {{market}}
 
+{{vision}}
+
 Write `docs/brief.md`, one page, with these sections:
 
 - **Goal**: the change this product should bring about, stated so that someone could later check whether it happened.

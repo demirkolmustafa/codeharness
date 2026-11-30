@@ -58,7 +58,7 @@ describe('looking at the market before the specification', () => {
     p = await drive(id, atBrief);
     expect(p.market!.features.map((f) => f.decision)).toEqual(['later', 'now', 'no']); // untouched rows keep the suggestion the owner saw
     const doc = fs.readFileSync(path.join(p.workspace, 'docs/market.md'), 'utf8');
-    expect(doc).toMatch(/The researchers read each source themselves[\s\S]*\*\*HelloBot\*\* \(\[source\]\(https:\/\/hellobot\.example\)\)[\s\S]*\| Several languages \|[^\n]*\| In the first version \|[\s\S]*\| Animated greeting \|[^\n]*\| Not for us \|[\s\S]*greet-kit[\s\S]*Licence: MIT/);
+    expect(doc).toMatch(/The researchers read each source themselves[\s\S]*### HelloBot \(\[source\]\(https:\/\/hellobot\.example\)\)[\s\S]*\| Several languages \|[^\n]*\| Build now \|[\s\S]*\| Animated greeting \|[^\n]*\| Leave out \|[\s\S]*greet-kit[\s\S]*Licence: MIT/);
     const later = p.runs.filter((r) => r.task === 'questions').at(-1)!;
     const prompt = fs.readFileSync(path.join(p.workspace, `.harness/tmp/prompt-${later.id}.md`), 'utf8');
     expect(prompt).toMatch(/chose FOR THE FIRST VERSION:\n- Several languages[\s\S]*put off for LATER[\s\S]*- Greeting by name[\s\S]*REFUSED[\s\S]*- Animated greeting[\s\S]*It greets me with the wrong name/);

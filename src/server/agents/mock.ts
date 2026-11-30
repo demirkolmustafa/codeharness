@@ -295,10 +295,13 @@ export const mockAdapter: AgentAdapter = {
         if (has('hopelessfix')) write(cwd, 'src/greet.js', greetJs('name is required', 'Hi ${name}'));
         break;
       }
+      case 'vision':
+        write(cwd, out, json({ vision: 'It is for people who want to greet someone by name.\n\nIt will give a greeting from the command line.\n\nUnlike HelloBot, it needs no account.\n\nIt will not send anything over the internet.' }));
+        break;
       case 'market_products':
         // Scenario: a researcher that fails; the others still report.
         if (has('lostproducts')) return { exitCode: 1, timedOut: false };
-        write(cwd, out, json({ checked: has('online'), note: has('online') ? '' : 'No internet access; from memory.', products: [{ name: 'HelloBot', url: has('online') ? 'https://hellobot.example' : 'not a link', what: 'Greets visitors on a website.', pricing: 'Free for one site, then monthly.' }, { name: 'Greetly', what: 'Sends greetings by email.', pricing: '' }], features: [
+        write(cwd, out, json({ checked: has('online'), note: has('online') ? '' : 'No internet access; from memory.', products: [{ name: 'HelloBot', url: has('online') ? 'https://hellobot.example' : 'not a link', what: 'Greets visitors on a website.', who: 'Owners of small websites.', pricing: 'Free for one site, then monthly.', strengths: ['Set up in a minute.'], weaknesses: ['Needs an account.', 'Greets with the wrong name after a change.'] }, { name: 'Greetly', what: 'Sends greetings by email.', pricing: '', strengths: ['Many languages.'], weaknesses: ['No way to try it without paying.'] }], features: [
           { name: 'Greeting by name', what: 'A person is greeted with their own name.', prevalence: 'standard', products: ['HelloBot', 'Greetly', 'Made-up product'], suggested: 'now', why: 'It is the one essential job you named.' },
           { name: 'Several languages', what: 'The greeting can be given in other languages.', prevalence: 'common', products: ['HelloBot'], suggested: 'later', why: 'Useful, but the product works without it.' },
           { name: 'Animated greeting', what: 'The greeting moves across the screen.', prevalence: 'rare', products: ['Greetly'], suggested: 'no', why: 'It does not serve your goal.' },

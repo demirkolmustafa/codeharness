@@ -665,3 +665,14 @@ details.fold { border: 1px solid var(--line); border-radius: 10px; padding: .1re
 details.fold > summary { cursor: pointer; padding: .6rem 0; font-weight: 600; }
 details.fold > .card { border: 0; padding: 0 0 .6rem; margin: 0; box-shadow: none; background: none; }
 details.fold > .card > h3:first-child { display: none; }
+
+.competitors { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: .8rem; margin: .6rem 0 1rem; }
+.competitor { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; }
+.competitor h4 { margin: 0 0 .3rem; } .competitor p { margin: .25rem 0; } .competitor ul { margin: .2rem 0 .5rem; padding-left: 1.1rem; }
+.comp-k { display: block; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; margin-top: .5rem; }
+.comp-k.good { color: var(--ok); } .comp-k.weak { color: var(--bad); }
+.competitor ul.tickable { list-style: none; padding-left: 0; } .competitor ul.tickable label { display: flex; gap: .45rem; align-items: baseline; cursor: pointer; }
+.competitor ul.tickable small { color: var(--muted); }
+.own-features { border: 1px dashed var(--line); border-radius: 10px; padding: .7rem .9rem; margin: .6rem 0 1rem; }
+.own-features ul { margin: .3rem 0; padding-left: 1.1rem; } .own-add { display: flex; gap: .5rem; } .own-add input { flex: 1; }
+.vision-edit textarea { font-size: 1rem; line-height: 1.5; }

@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import type { IdeaDecision, Market } from '../shared/types.ts';
 
-const CHOICES: [IdeaDecision, string][] = [['now', 'First version'], ['later', 'Later'], ['no', 'Not for us']];
-const COMMON: Record<Market['features'][number]['prevalence'], string> = { standard: 'nearly all have it', common: 'about half have it', rare: 'one or two have it' };
+const CHOICES: [IdeaDecision, string][] = [['now', 'Build now'], ['later', 'Later'], ['no', 'Leave out']];
+const COMMON: Record<Market['features'][number]['prevalence'], string> = { standard: 'nearly all have it', common: 'about half have it', rare: 'one or two have it', own: 'your own idea' };
 
 const Source = ({ url }: { url?: string }) => (url ? <> <a href={url} target="_blank" rel="noreferrer noopener">source</a></> : null);
 
@@ -55,6 +56,58 @@ export function FeatureMap({ market, choices, onChoose }: { market: Market; choi
   );
 }
 
+/**
+ * One card per similar product: what it is, who it is for, how it charges, what
+ * it does well and where it falls short. With `onBetter`, each weakness can be
+ * ticked: "mine should do this better".
+ */
+export function Competitors({ market, better, onBetter }: { market: Market; better?: string[]; onBetter?: (id: string) => void }) {
+  if (market.products.length === 0) return null;
+  const chosen = new Set((market.better ?? []).map((b) => `${b.product}|${b.text}`));
+  return (
+    <div className="competitors">
+      {market.products.map((p, i) => (
+        <div key={p.name} className="competitor">
+          <h4>{p.name}<Source url={p.url} /></h4>
+          <p>{p.what}</p>
+          {p.who && <p className="muted small"><strong>For:</strong> {p.who}</p>}
+          {p.pricing && <p className="muted small"><strong>Charges:</strong> {p.pricing}</p>}
+          {p.strengths.length > 0 && <><span className="comp-k good">Does well</span><ul>{p.strengths.map((x) => <li key={x}>{x}</li>)}</ul></>}
+          {p.weaknesses.length > 0 && (
+            <>
+              <span className="comp-k weak">Falls short</span>
+              <ul className={onBetter ? 'tickable' : ''}>
+                {p.weaknesses.map((x, w) => {
+                  const id = `W${i + 1}.${w + 1}`;
+                  if (!onBetter) return <li key={x}>{x}{chosen.has(`${p.name}|${x}`) && <span className="pill ok">yours must do better</span>}</li>;
+                  return <li key={x}><label><input type="checkbox" checked={better?.includes(id) ?? false} onChange={() => onBetter(id)} /> <span>{x}<small> Tick if yours should do this better.</small></span></label></li>;
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Features the owner adds themselves: things no similar product has. */
+export function OwnFeatures({ list, onChange }: { list: string[]; onChange: (next: string[]) => void }) {
+  const [text, setText] = useState('');
+  const add = () => { const name = text.replace(/\s+/g, ' ').trim(); if (name.length > 1 && !list.includes(name)) onChange([...list, name].slice(0, 20)); setText(''); };
+  return (
+    <div className="own-features">
+      <strong>Features of your own</strong>
+      <p className="muted small">Something you want that none of these products has? Add it here. It joins the list as "Build now", and the analyst will ask you about it in detail.</p>
+      {list.length > 0 && <ul>{list.map((f) => <li key={f}>{f} <button type="button" className="link" onClick={() => onChange(list.filter((x) => x !== f))}>Remove</button></li>)}</ul>}
+      <div className="own-add">
+        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} placeholder="For example: remind the customer the day before" maxLength={200} />
+        <button type="button" className="btn" disabled={text.trim().length < 2} onClick={add}>Add</button>
+      </div>
+    </div>
+  );
+}
+
 /** Everything the researchers found besides the feature map. */
 export function MarketFindings({ market }: { market: Market }) {
   return (
@@ -62,13 +115,7 @@ export function MarketFindings({ market }: { market: Market }) {
       {!market.checked && <p className="banner warn"><strong>Not checked against current sources.</strong> A researcher had no internet access, so this is from the agents' memory. Products, prices and features here may be out of date or wrong.</p>}
       {market.differ && <div className="market-box"><h4>Where your idea differs</h4><p>{market.differ}</p></div>}
       <div className="market-grid">
-        {market.products.length > 0 && (
-          <div className="market-box">
-            <h4>Similar products ({market.products.length})</h4>
-            <ul>{market.products.map((p) => <li key={p.name}><strong>{p.name}</strong><Source url={p.url} />: {p.what}{p.pricing && <span className="muted small"> Charges: {p.pricing}</span>}</li>)}</ul>
-            {market.pricing && <p className="muted small"><strong>How such products charge:</strong> {market.pricing}</p>}
-          </div>
-        )}
+        {market.pricing && <div className="market-box"><h4>How such products charge</h4><p>{market.pricing}</p></div>}
         {market.complaints.length > 0 && (
           <div className="market-box">
             <h4>What their users complain about ({market.complaints.length})</h4>

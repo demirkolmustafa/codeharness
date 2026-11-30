@@ -192,12 +192,13 @@ function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'project';
 }
 
-export async function createProject(input: { name: string; idea: string; autonomy: Autonomy; demo: boolean }): Promise<Project> {
+export async function createProject(input: { name: string; idea: string; autonomy: Autonomy; demo: boolean; skipMarket?: boolean }): Promise<Project> {
   const id = `${slugify(input.name)}-${Date.now().toString(36)}`;
   const project: Project = {
     id,
     name: input.name,
     idea: input.idea,
+    skipMarket: input.skipMarket || undefined,
     autonomy: input.autonomy,
     demo: input.demo,
     workspace: path.join(WORKSPACES_DIR, id),
@@ -435,7 +436,7 @@ export async function explainGate(id: string): Promise<Project> {
   }
 }
 
-export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>): Promise<Project> {
+export async function decideGate(id: string, decision: 'approve' | 'changes', feedback: string, selected?: string[], choices?: Record<string, IdeaDecision>, more?: { features?: string[]; better?: string[] }): Promise<Project> {
   notWhileAdvising(id);
   const project = mustLoad(id);
   const gate = project.gate;
@@ -485,6 +486,16 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
     if (decision === 'approve') {
       // Every feature gets a decision. What the owner did not touch keeps the researcher's suggestion, which they saw.
       for (const f of project.market.features) f.decision = choices?.[f.id] ?? f.suggested;
+      // The owner's own features join the list, to be built now: they typed them in because they want them.
+      const mine = [...new Set((more?.features ?? []).map((n) => n.replace(/\s+/g, ' ').trim()).filter((n) => n.length > 1))].slice(0, 20);
+      project.market.features.push(...mine.map((name, i) => ({ id: `M${i + 1}`, name, what: 'Added by the product owner; no product in the research has it.', prevalence: 'own' as const, products: [], suggested: 'now' as const, decision: 'now' as const })));
+      // Weaknesses of other products that the owner wants theirs to do better. Ids are W<product>.<weakness>, counted from 1.
+      project.market.better = (more?.better ?? []).flatMap((wid) => {
+        const [p, w] = wid.slice(1).split('.').map(Number);
+        const product = project.market!.products[(p ?? 0) - 1];
+        const text = product?.weaknesses[(w ?? 0) - 1];
+        return product && text ? [{ product: product.name, text }] : [];
+      });
       project.market.decided = true;
       writeMarketDoc(project);
       await commitAll(project.workspace, 'docs: the market, and how its features were sorted');
@@ -492,6 +503,15 @@ export async function decideGate(id: string, decision: 'approve' | 'changes', fe
       if (!feedback.trim()) throw new Error('Please say what the research missed or got wrong.');
       project.marketNote = feedback;
       project.market = undefined;
+    }
+    project.status = 'idle';
+  } else if (gate.vision && project.vision) {
+    if (decision === 'approve') {
+      // The owner's wording stands. If they edited the text, theirs replaces the analyst's.
+      Object.assign(project.vision, { text: feedback.trim() || project.vision.draft, confirmed: true, note: undefined });
+    } else {
+      if (!feedback.trim()) throw new Error('Please say what was misunderstood, or correct the text and confirm it.');
+      project.vision = { draft: '', confirmed: false, note: feedback };
     }
     project.status = 'idle';
   } else if (gate.change) {
@@ -615,10 +635,16 @@ async function step(project: Project): Promise<void> {
       if (!project.clarify.discoverDone && !project.feedback.discover) {
         // Once the owner has said what they want, look at what exists; every later question can then draw on it.
         if (await marketStep(project)) return;
-        if (await askNextRound(project, 'discover', 'questions', { market: marketBlock(project) })) return;
+        // With research ahead, the very first questions are only about who else does this and who it is for; the detail comes after.
+        const first = !project.questions.some((q) => q.stage === 'discover') && getSettings().marketResearch !== false && !project.skipMarket;
+        const focus = first
+          ? '## This first round is only about competitors and users\n\nBefore anything else, similar products will be researched. Ask two or three questions, and only these: which similar products or projects the owner already knows (free text; say that "none" is a fine answer); who exactly the product is for; and what they dislike about the products that exist. Leave every other question for later rounds, which will be able to draw on the research.'
+          : '';
+        if (await askNextRound(project, 'discover', 'questions', { market: marketBlock(project), focus })) return;
       }
+      if (!project.feedback.discover && (await visionStep(project))) return;
       clearOpenItems(ws);
-      await runAgent(project, { role: 'analyst', task: 'brief', vars: { market: marketBlock(project), answers: answersText(project, 'discover'), feedback: feedbackBlock(project.feedback.discover), openPolicy: openPolicy(project, 'discover') } });
+      await runAgent(project, { role: 'analyst', task: 'brief', vars: { vision: project.vision?.confirmed ? `## What the product owner confirmed\n\nThe owner read this statement of what they want and confirmed it, in these words. The brief must agree with it; where it and anything else conflict, it wins:\n\n> ${(project.vision.text ?? '').replace(/\n/g, '\n> ')}` : '', market: marketBlock(project), answers: answersText(project, 'discover'), feedback: feedbackBlock(project.feedback.discover), openPolicy: openPolicy(project, 'discover') } });
       requireFile(ws, 'docs/brief.md', 'analyst');
       // Anything the analyst had to assume while writing goes back to the owner as another round.
       if (reopenForAssumptions(project, 'discover', ['docs/brief.md'])) {
@@ -2064,7 +2090,7 @@ const link = z.string().max(500).optional().transform((u) => (u && /^https?:\/\/
 const researched = { checked: z.boolean().default(false), note: short(800) };
 const ProductsSchema = z.object({
   ...researched,
-  products: z.array(z.object({ name: z.string().min(1).max(120), url: link, what: short(400), pricing: short(400) })).max(8).default([]),
+  products: z.array(z.object({ name: z.string().min(1).max(120), url: link, what: short(400), who: short(300), pricing: short(400), strengths: z.array(z.string().max(300)).max(4).default([]), weaknesses: z.array(z.string().max(300)).max(4).default([]) })).max(5).default([]),
   features: z.array(z.object({ name: z.string().min(1).max(120), what: short(400), prevalence: z.enum(['standard', 'common', 'rare']).catch('common'), products: z.array(z.string().max(120)).max(8).default([]), suggested: z.enum(IDEA_DECISIONS).catch('later'), why: short(400) })).max(24).default([]),
   differ: short(900),
   pricing: short(600),
@@ -2086,7 +2112,7 @@ const PracticeSchema = z.object({
 async function marketStep(project: Project): Promise<boolean> {
   const settings = getSettings();
   const answered = project.questions.filter((q) => q.stage === 'discover');
-  if (settings.marketResearch === false || answered.length === 0 || answered.some((q) => q.answer === undefined)) return false;
+  if (settings.marketResearch === false || project.skipMarket || answered.length === 0 || answered.some((q) => q.answer === undefined)) return false;
   if (!project.market) {
     const ws = project.workspace;
     const sha = await shaOf(ws, 'HEAD');
@@ -2111,7 +2137,7 @@ async function marketStep(project: Project): Promise<boolean> {
       // Verified only if every researcher that answered says it read its sources.
       checked: came.length > 0 && came.every((x) => x.checked),
       notes: came.map((x) => x.note).filter(Boolean),
-      products: products?.products ?? [],
+      products: (products?.products ?? []).map((p) => ({ ...p, who: p.who || undefined, pricing: p.pricing || undefined })),
       features: (products?.features ?? []).map((f, i) => ({ ...f, id: `F${i + 1}`, products: f.products.filter((p) => names.has(p)), why: f.why || undefined })),
       differ: products?.differ || undefined,
       pricing: products?.pricing || undefined,
@@ -2132,9 +2158,39 @@ async function marketStep(project: Project): Promise<boolean> {
   if (m.decided) return false;
   project.gate = { stage: 'discover', market: true, title: 'What similar products do: choose what yours should', summary: gateText(
     ['What this is', [`Before the specification is written, three researchers looked at what already exists: ${plural(m.products.length, 'similar product')}, ${plural(m.reusable.length, 'open-source project')} the team could build on, and ${plural(m.complaints.length, 'thing')} users of such products complain about.`, m.checked ? 'They read the products\' own pages; each entry has its address.' : '**Nothing here was checked against current sources**, because a researcher had no internet access. Treat it as the agents\' memory, which may be out of date or wrong.']],
-    ['What to do', [`Below is a map of ${plural(m.features.length, 'feature')}. For each one, choose: in the first version, later, or not for us.`, 'A suggestion is marked on each row; change any you disagree with.', 'A small first version that works beats a large one that might: "later" is a good answer.']],
+    ['What to do', [`Read the cards: each similar product, with what it does well and where it falls short. Tick any weakness yours should do better.`, `Then the map of ${plural(m.features.length, 'feature')}: for each, choose "Build now", "Later" or "Leave out". A suggestion is marked on each row; change any you disagree with.`, 'Add features of your own that nobody else has, in the box under the map.', 'A small first version that works beats a large one that might: "Later" is a good answer.']],
     ['Where your idea differs', m.differ ? sentences(m.differ).slice(0, 3) : []],
-    ['What your choices do', ['The analyst\'s next questions go deeper into what you chose for the first version, and leave the rest alone.', 'Nothing is built because another product has it. Only what you choose here, and later approve as examples, is built.']],
+    ['What your choices do', ['The analyst\'s next questions go into the detail of what you chose to build now, and leave the rest alone.', 'After those questions you are shown, in a few sentences, what the analyst understood your vision to be, to confirm or correct.', 'Nothing is built because another product has it. Only what you choose here, and later approve as examples, is built.']],
+  ), artifacts: [] };
+  project.status = 'awaiting_approval';
+  return true;
+}
+
+const VisionSchema = z.object({ vision: z.string().min(20).max(1600) });
+
+/**
+ * After the interview and before the brief: say back to the owner, in a few
+ * sentences, what was understood, and have them confirm or correct it. Their
+ * confirmed wording then governs the brief. Returns true if the project now
+ * waits for the owner.
+ */
+async function visionStep(project: Project): Promise<boolean> {
+  if (getSettings().confirmVision === false || project.vision?.confirmed) return false;
+  if (!project.vision?.draft) {
+    try {
+      const said = project.vision?.note ? `\n\nYou said this back to them once already, and they answered: "${project.vision.note}". Correct your understanding accordingly.` : '';
+      const out = await runAgentForJson(project, { role: 'analyst', task: 'vision', outputFile: '.harness/tmp/vision.json', vars: { answers: answersText(project, 'discover') + said, market: marketBlock(project) } }, VisionSchema);
+      project.vision = { draft: out.vision.trim(), confirmed: false };
+    } catch {
+      project.vision = { draft: '', confirmed: true }; // it could not be written; the brief is still put in front of the owner
+      return false;
+    }
+    persist(project);
+  }
+  project.gate = { stage: 'discover', vision: true, title: 'Did I understand your vision correctly?', summary: gateText(
+    ['What this is', ['Before the brief is written, the analyst says back to you what it understood from your answers and your choices.', 'A misunderstanding caught here costs one sentence. Caught after building, it costs days.']],
+    ['What to do', ['Read the text below. Change any word that is not right: it is yours to edit.', 'Then confirm. If it is far off, choose "Request changes" and say what was misunderstood.']],
+    ['What your confirmation does', ['Your wording governs the brief and everything built from it.']],
   ), artifacts: [] };
   project.status = 'awaiting_approval';
   return true;
@@ -2145,11 +2201,12 @@ function marketBlock(project: Project): string {
   const m = project.market;
   if (!m || (m.products.length === 0 && m.complaints.length === 0 && m.practices.length === 0 && m.reusable.length === 0)) return '';
   const of = (d: string) => m.features.filter((f) => (f.decision ?? f.suggested) === d);
-  const line = (f: Market['features'][number]) => `- ${f.name}: ${f.what} (${f.prevalence} among similar products)`;
+  const line = (f: Market['features'][number]) => (f.prevalence === 'own' ? `- ${f.name} (the owner's own idea; no similar product has it, so ask what exactly it should do)` : `- ${f.name}: ${f.what} (${f.prevalence} among similar products)`);
   return [
     '## What the market research found',
     m.checked ? 'Researchers read the sources themselves.' : 'NOT VERIFIED: the researchers had no internet access, so this is from memory. Do not present any of it to the product owner as fact.',
-    m.products.length ? `Similar products:\n${m.products.map((p) => `- ${p.name}: ${p.what}${p.pricing ? ` Charges: ${p.pricing}` : ''}`).join('\n')}` : '',
+    m.products.length ? `Similar products:\n${m.products.map((p) => `- ${p.name}: ${p.what}${p.who ? ` For: ${p.who}.` : ''}${p.pricing ? ` Charges: ${p.pricing}` : ''}${p.strengths.length ? `\n  Does well: ${p.strengths.join('; ')}` : ''}${p.weaknesses.length ? `\n  Falls short: ${p.weaknesses.join('; ')}` : ''}`).join('\n')}` : '',
+    m.better?.length ? `The product owner said theirs must do these BETTER than the product named. Treat each as a requirement and ask what "better" means where it is not obvious:\n${m.better.map((b) => `- ${b.text} (${b.product})`).join('\n')}` : '',
     of('now').length ? `Features the product owner chose FOR THE FIRST VERSION:\n${of('now').map(line).join('\n')}` : '',
     of('later').length ? `Features the product owner put off for LATER (not in the first version):\n${of('later').map(line).join('\n')}` : '',
     of('no').length ? `Features the product owner REFUSED (do not raise them again):\n${of('no').map(line).join('\n')}` : '',
@@ -2165,15 +2222,16 @@ function writeMarketDoc(project: Project): void {
   const m = project.market;
   if (!m) return;
   const src = (u?: string) => (u ? ` ([source](${u}))` : '');
-  const words = { now: 'In the first version', later: 'Later', no: 'Not for us' };
+  const words = { now: 'Build now', later: 'Later', no: 'Leave out' };
   const text = [
     `# The market for ${project.name}`,
     `Researched ${m.at.slice(0, 10)}. ${m.checked ? 'The researchers read each source themselves.' : '**Not checked against current sources: no internet access was available. Everything below is from the agents\' memory and may be out of date or wrong.**'}`,
     m.notes.length ? `Notes from the researchers:\n${m.notes.map((n) => `- ${n}`).join('\n')}` : '',
     m.differ ? `## Where this product differs\n\n${m.differ}` : '',
-    m.products.length ? `## Similar products\n\n${m.products.map((p) => `- **${p.name}**${src(p.url)}: ${p.what}${p.pricing ? ` Charges: ${p.pricing}` : ''}`).join('\n')}` : '',
+    m.products.length ? `## Similar products\n\n${m.products.map((p) => [`### ${p.name}${src(p.url)}`, `${p.what}${p.who ? ` For: ${p.who}.` : ''}${p.pricing ? ` Charges: ${p.pricing}` : ''}`, p.strengths.length ? `**Does well**\n${p.strengths.map((x) => `- ${x}`).join('\n')}` : '', p.weaknesses.length ? `**Falls short**\n${p.weaknesses.map((x) => `- ${x}`).join('\n')}` : ''].filter(Boolean).join('\n\n')).join('\n\n')}` : '',
+    m.better?.length ? `## What this product must do better\n\n${m.better.map((b) => `- ${b.text} (${b.product})`).join('\n')}` : '',
     m.pricing ? `## How such products charge\n\n${m.pricing}` : '',
-    m.features.length ? `## Features, and what the product owner decided\n\n| Feature | What it is | How common | Which products | Decision |\n|---|---|---|---|---|\n${m.features.map((f) => `| ${cell(f.name)} | ${cell(f.what)} | ${f.prevalence} | ${cell(f.products.join(', ') || 'not recorded')} | ${words[f.decision ?? f.suggested]} |`).join('\n')}` : '',
+    m.features.length ? `## Features, and what the product owner decided\n\n| Feature | What it is | How common | Which products | Decision |\n|---|---|---|---|---|\n${m.features.map((f) => `| ${cell(f.name)} | ${cell(f.what)} | ${f.prevalence === 'own' ? 'your own idea' : f.prevalence} | ${cell(f.products.join(', ') || (f.prevalence === 'own' ? 'none' : 'not recorded'))} | ${words[f.decision ?? f.suggested]} |`).join('\n')}` : '',
     m.complaints.length ? `## What users complain about\n\n${m.complaints.map((c) => `- ${c.text}${c.about ? ` (${c.about})` : ''}${src(c.source)}`).join('\n')}` : '',
     m.practices.length ? `## Good practice\n\n${m.practices.map((c) => `- ${c.text}${src(c.source)}`).join('\n')}` : '',
     m.reusable.length ? `## Open-source projects the team could build on\n\n${m.reusable.map((r) => `- **${r.name}**${src(r.url)}: ${r.does} Licence: ${r.licence || 'not found'}. ${r.maintained ?? ''}${r.caution ? ` Caution: ${r.caution}` : ''}`).join('\n')}` : '',

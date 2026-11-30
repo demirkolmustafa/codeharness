@@ -8,6 +8,7 @@ export function NewProject({ meta }: { meta?: Meta }) {
   const [idea, setIdea] = useState('');
   const [autonomy, setAutonomy] = useState<Autonomy>('every_stage');
   const [demo, setDemo] = useState(false);
+  const [skipMarket, setSkipMarket] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -20,7 +21,7 @@ export function NewProject({ meta }: { meta?: Meta }) {
     setBusy(true);
     setError('');
     try {
-      const p = await api.create({ name, idea, autonomy, demo });
+      const p = await api.create({ name, idea, autonomy, demo, skipMarket });
       window.location.hash = `#/p/${p.id}`;
     } catch (err) {
       setError((err as Error).message);
@@ -56,6 +57,13 @@ export function NewProject({ meta }: { meta?: Meta }) {
           <ul>{HARD_STOPS.map((h) => <li key={h}>{h}</li>)}</ul>
         </details>
       </fieldset>
+      <label className={`choice ${skipMarket ? 'selected' : ''}`}>
+        <input type="checkbox" checked={skipMarket} onChange={(e) => setSkipMarket(e.target.checked)} />
+        <span>
+          <strong>This has no competitors to look at</strong>
+          <small>For an internal tool or a personal script. Normally the team first asks which similar products you know, researches them, and has you choose features from what it finds. Tick this to skip that and go straight to the questions about what you want.</small>
+        </span>
+      </label>
       <label className={`choice ${demo ? 'selected' : ''}`}>
         <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
         <span>
