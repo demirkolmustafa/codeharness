@@ -66,7 +66,7 @@ export function BlockedPanel({ project, onAct, busy, children }: { project: Proj
         <summary>Other things you can do</summary>
         {children}
       </details>
-      <details className="evidence">
+      <details className="evidence tech-only">
         <summary>Technical details</summary>
         {b && b.failing.length > 0 && <><p className="muted small">The lines of output that name the failure:</p><ul className="blocked-lines">{b.failing.map((l) => <li key={l}><code>{l}</code></li>)}</ul></>}
         <pre className="log short">{project.error}</pre>

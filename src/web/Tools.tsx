@@ -99,12 +99,12 @@ export function ToolsCard({ settings, edit }: { settings: Settings; edit: (fn: (
 }
 
 /** The sites, other than this computer, where agents with a browser may change things for this project. */
-export function ChangeHosts({ project, onChanged }: { project: Project; onChanged: () => void }) {
+export function ChangeHosts({ project, onChanged, always }: { project: Project; onChanged: () => void; always?: boolean }) {
   const [text, setText] = useState((project.changeHosts ?? []).join(', '));
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const used = project.runs.some((r) => r.tools?.includes('browser'));
-  if (!used && !(project.changeHosts ?? []).length) return null;
+  if (!used && !(project.changeHosts ?? []).length) return always ? <p className="muted">Nothing to set for this project yet. If agents are handed a real browser, the sites where they may change things are chosen here.</p> : null;
   const save = () => api.setChangeHosts(project.id, text.split(/[,\s]+/).filter(Boolean)).then((p) => { setText((p.changeHosts ?? []).join(', ')); setNote('Saved. It applies from the next agent that is handed a browser.'); setError(''); onChanged(); }).catch((e: Error) => { setError(e.message); setNote(''); });
   return (
     <section className="card">

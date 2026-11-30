@@ -1,3 +1,6 @@
+import { StepInCard } from './StepIns.tsx';
+import { WhereItWent } from './ProgressView.tsx';
+import type { Tab } from './Glance.tsx';
 import { BlockedPanel, SelfRepairNote } from './Blocked.tsx';
 import { ChangeHosts } from './Tools.tsx';
 import { FeatureMap, MarketFindings } from './MarketView.tsx';
@@ -23,7 +26,10 @@ import { PlanView, StepStrip, TimelineView } from './TicketViews.tsx';
 export function ProjectView({ id }: { id: string }) {
   const [detail, setDetail] = useState<ProjectDetail>();
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'progress' | 'product' | 'architecture' | 'documents' | 'tickets' | 'activity'>('progress');
+  const [tab, setTab] = useState<Tab>('overview');
+  // Logs, commands and file paths are hidden unless the owner asks for them. The choice is remembered on this computer.
+  const [technical, setTechnical] = useState(() => { try { return localStorage.getItem('codeharness.technical') === '1'; } catch { return false; } });
+  const showTechnical = (on: boolean) => { setTechnical(on); try { localStorage.setItem('codeharness.technical', on ? '1' : '0'); } catch { /* remembered for this visit only */ } };
   const [retryNote, setRetryNote] = useState('');
   const [glossary, setGlossary] = useState<Record<string, string>>({});
   const hasGlossary = detail?.docs.includes('docs/glossary.md');
@@ -53,11 +59,11 @@ export function ProjectView({ id }: { id: string }) {
   return (
     <GlossaryContext.Provider value={glossary}>
     <div className={`project-layout ${advisorOpen ? 'with-advisor' : ''}`}>
-    <div className="page">
+    <div className={`page ${technical ? '' : 'plain'}`}>
       <header className="project-head">
         <div>
           <h1>{project.name}{project.demo && <span className="pill off">demo</span>}{project.spec && <span className="pill ok" title="The approved examples are frozen. Agents cannot change them.">spec v{project.spec.version} frozen</span>}</h1>
-          <p className="muted small">Folder: <code>{project.workspace}</code></p>
+          <p className="muted small tech-only">Folder: <code>{project.workspace}</code></p>
         </div>
         <label className="field inline">
           <span>Autonomy</span>
@@ -74,7 +80,7 @@ export function ProjectView({ id }: { id: string }) {
           <span className={`pill status ${project.status}`}>{project.status === 'awaiting_approval' && project.gate?.escalation ? (project.gate.escalation.kind === 'question' ? 'Needs your answer' : 'Needs your decision') : STATUS_LABEL[project.status]}</span>
           <span className="muted">{STAGE_INFO[project.stage].plain}</span>
         </div>
-        {(project.status === 'running' || project.status === 'idle') && <TeamBoard project={project} compact />}
+        {(project.status === 'running' || project.status === 'idle') && <TeamBoard project={project} small />}
         {(project.status === 'running' || project.status === 'idle') && <SelfRepairNote project={project} />}
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
@@ -94,6 +100,7 @@ export function ProjectView({ id }: { id: string }) {
         {project.status === 'done' && (
           <div>
             <h3>Finished</h3>
+            <p><button type="button" className="btn primary" onClick={() => setTab('next')}>Ask for a change or publish it</button></p>
             <p>All tickets are merged into the <code>main</code> branch in the project folder. {project.security && `Security verdict: ${project.security.verdict}.`}</p>
             {project.retrospective && (
               <div className="retro">
@@ -114,32 +121,51 @@ export function ProjectView({ id }: { id: string }) {
       </section>
 
       <div className="tabs">
-        {(['progress', 'product', 'architecture', 'documents', 'tickets', 'activity'] as const).map((t) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-            {t === 'progress' ? 'Progress' : t === 'product' ? 'Product' : t === 'architecture' ? 'Architecture' : t === 'documents' ? `Documents (${docs.length})` : t === 'tickets' ? `Tickets (${project.tickets.length})` : `Activity (${project.runs.length})`}
-          </button>
+        {TABS.filter((t) => t.id !== 'next' || project.spec).map((t) => (
+          <button key={t.id} className={tab === t.id ? 'active' : ''} title={t.question} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
+        <label className="tech-switch" title="Logs, commands, file paths and version codes. Off: plain language and pictures only.">
+          <input type="checkbox" checked={technical} onChange={(e) => showTechnical(e.target.checked)} /> Show technical details
+        </label>
       </div>
-      {project.environment && project.environment.problems.length > 0 && project.status !== 'done' && (
-        <details className="banner warn env-note">
+      <p className="tab-question muted small">{TABS.find((t) => t.id === tab)!.question}</p>
+
+      {/* Overview: how far along is it, and is it good? */}
+      {tab === 'overview' && <Scorecard project={project} />}
+      {tab === 'overview' && <ProgressView project={project} />}
+      {tab === 'overview' && project.environment && project.environment.problems.length > 0 && project.status !== 'done' && (
+        <details className="banner warn env-note tech-only">
           <summary><strong>Some checks cannot run where the developers work.</strong> This is expected and handled: the harness runs every check itself afterwards.</summary>
           <ul>{project.environment.problems.map((e) => <li key={e.command}><code>{e.command}</code>: {e.reason}</li>)}</ul>
           <p className="small">Developers have been told, so they do not mistake this for a fault in the product. They work without seeing those results first, which can cost extra attempts.</p>
         </details>
       )}
-      {(project.status === 'done' || tab === 'progress' || (project.requests ?? []).some((r) => r.status === 'active')) && <RequestsCard project={project} onChanged={load} />}
-      {project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
-      {tab === 'progress' && <Scorecard project={project} />}
-      {tab === 'progress' && <ProgressView project={project} />}
-      {/* While agents are working the team is already shown at the top; it is not drawn a second time. */}
-      {tab === 'progress' && project.status !== 'running' && project.status !== 'idle' && <section className="card"><h3>The team</h3><p className="muted small">One card per role. A pulsing mark means that role is working right now.</p><TeamBoard project={project} /></section>}
-      {tab === 'progress' && <ChangeHosts project={project} onChanged={load} />}
-      {tab === 'progress' && <LessonsCard project={project} onChanged={load} />}
+
+      {/* Product: what will it do? */}
       {tab === 'product' && <ProductView project={project} onChanged={load} />}
-      {tab === 'architecture' && <ArchitectureView project={project} onChanged={load} />}
-      {tab === 'documents' && <Documents id={id} docs={docs} />}
-      {tab === 'tickets' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
-      {tab === 'activity' && <Activity id={id} runs={project.runs} />}
+
+      {/* How it is built: how is it put together? */}
+      {tab === 'built' && <ArchitectureView project={project} onChanged={load} />}
+      {tab === 'built' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
+
+      {/* History: what happened, and how much was I needed? Rarely opened things are folded. */}
+      {tab === 'history' && <StepInCard project={project} />}
+      {tab === 'history' && (
+        <>
+          <details className="fold"><summary>Every agent run ({project.runs.length})</summary><Activity id={id} runs={project.runs} /></details>
+          <details className="fold"><summary>Where the time went</summary><WhereItWent project={project} /></details>
+          <details className="fold"><summary>Lessons the team has learned ({project.lessons?.length ?? 0})</summary>{project.lessons?.length ? <LessonsCard project={project} onChanged={load} /> : <p className="muted">Nothing went wrong in a way worth writing down yet.</p>}</details>
+          <details className="fold"><summary>The team, role by role</summary><p className="muted small">One card per role, with how often it ran and on which model.</p><TeamBoard project={project} /></details>
+          <details className="fold"><summary>Project settings</summary><ChangeHosts project={project} onChanged={load} always /></details>
+        </>
+      )}
+
+      {/* Files: where are the documents? */}
+      {tab === 'files' && <Documents id={id} docs={docs} />}
+
+      {/* Next version: what do I want next? */}
+      {tab === 'next' && <RequestsCard project={project} onChanged={load} />}
+      {tab === 'next' && project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
     </div>
     {advisorOpen ? <AdvisorPanel project={project} onChanged={load} onClose={() => showAdvisor(false)} /> : <button type="button" className="advisor-tab" onClick={() => showAdvisor(true)}>Advisor</button>}
     </div>
@@ -164,6 +190,15 @@ function Stepper({ project }: { project: Project }) {
   );
 }
 
+const TABS: { id: Tab; label: string; question: string }[] = [
+  { id: 'overview', label: 'Overview', question: 'How far along is it, and is it good?' },
+  { id: 'product', label: 'Product', question: 'What will it do?' },
+  { id: 'built', label: 'How it is built', question: 'How is it put together, and what is the proof for each piece?' },
+  { id: 'history', label: 'History', question: 'What happened, and how often was I needed?' },
+  { id: 'files', label: 'Files', question: 'Where are the documents the team wrote?' },
+  { id: 'next', label: 'Next version', question: 'What do I want changed or added?' },
+];
+
 function Working({ project }: { project: Project }) {
   const running = project.runs.filter((r) => r.status === 'running');
   if (project.waiting) {
@@ -184,7 +219,7 @@ function Working({ project }: { project: Project }) {
           {run.ticketId && <> on ticket <strong>{run.ticketId}</strong></>}. This can take several minutes.
         </p>
         <Diary id={project.id} runId={run.id} live />
-        <details className="tech"><summary className="muted small">Technical output</summary><LogView id={project.id} runId={run.id} live /></details>
+        <details className="tech tech-only"><summary className="muted small">Technical output</summary><LogView id={project.id} runId={run.id} live /></details>
       </div>
     );
   }
@@ -249,7 +284,7 @@ function AgentRun({ id, run }: { id: string; run: Run }) {
       </summary>
       <DiaryList lines={diary} live />
       <Shots id={id} runId={run.id} shots={diary.shots} />
-      <details className="tech" open={diary.length === 0}><summary className="muted small">Technical output</summary><LogView id={id} runId={run.id} live /></details>
+      <details className="tech tech-only" open={diary.length === 0}><summary className="muted small">Technical output</summary><LogView id={id} runId={run.id} live /></details>
     </details>
   );
 }
@@ -317,7 +352,7 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
         </div>
       )}
       {ticket && esc && (
-        <details className="evidence">
+        <details className="evidence tech-only">
           <summary>Technical details of this ticket</summary>
           <StepStrip ticket={ticket} runs={project.runs} asking />
           <TicketDetail ticket={ticket} examples={project.examples} />
@@ -553,7 +588,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
         </div>
       )}
       <ProofCard ticket={ticket} examples={examples} />
-      {ticket.allowedPaths.length > 0 && <div className="paths muted small"><span>May change:</span>{ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</div>}
+      {ticket.allowedPaths.length > 0 && <div className="paths muted small tech-only"><span>May change:</span>{ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</div>}
       {ticket.dependsOn.length > 0 && <p className="muted small">Depends on: {ticket.dependsOn.join(', ')}</p>}
       {ticket.checks && (
         <p>{ticket.checks.map((c) => <span key={c.name} className={`pill ${c.ok ? 'ok' : 'bad'}`} title={c.command}>{c.name}: {c.ok ? 'passed' : 'failed'}</span>)}</p>
@@ -567,7 +602,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
         </div>
       )}
       {(ticket.checks?.length || ticket.attemptLog?.length) ? (
-        <details className="evidence">
+        <details className="evidence tech-only">
           <summary>Evidence: commands run, results and attempts</summary>
           {ticket.evidence?.diffStat && <pre className="log short">{ticket.evidence.diffStat}</pre>}
           {(ticket.checks ?? []).map((c) => (

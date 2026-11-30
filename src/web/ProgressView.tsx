@@ -1,4 +1,3 @@
-import { StepInCard } from './StepIns.tsx';
 import { useMemo, useState } from 'react';
 import { computeProgress, type Counts, type PackageProgress } from '../shared/progress.ts';
 import type { Project } from '../shared/types.ts';
@@ -102,8 +101,6 @@ export function ProgressView({ project }: { project: Project }) {
           </details>
         ))}
       </section>
-      <StepInCard project={project} />
-      <WhereItWent project={project} />
     </div>
   );
 }
@@ -116,7 +113,7 @@ const PARTS = [
 ] as const;
 
 /** Where the time and the money went: the first place to look for a bottleneck. */
-function WhereItWent({ project }: { project: Project }) {
+export function WhereItWent({ project }: { project: Project }) {
   const b = useMemo(() => breakdown(project), [project]);
   if (project.runs.length === 0) return null;
   const total = Math.max(1, b.elapsedSeconds);

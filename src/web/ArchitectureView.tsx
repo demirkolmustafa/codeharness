@@ -246,7 +246,7 @@ export function ArchitectureView({ project, onChanged }: { project: Project; onC
                 <p>{o.forOwner}</p>
                 {o.strengths.length > 0 && <p className="small"><em>Good at:</em> {o.strengths.join(' ')}</p>}
                 {o.costs.length > 0 && <p className="small"><em>The price:</em> {o.costs.join(' ')}</p>}
-                <details className="small"><summary>For developers</summary><p>{o.module}: {o.purpose}</p><pre>{o.interface}</pre><pre>{o.usage}</pre><p>Hides: {o.hides}</p></details>
+                <details className="small tech-only"><summary>For developers</summary><p>{o.module}: {o.purpose}</p><pre>{o.interface}</pre><pre>{o.usage}</pre><p>Hides: {o.hides}</p></details>
               </div>
             ))}
           </div>

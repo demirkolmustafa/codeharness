@@ -2,7 +2,8 @@ import { ROLE_INFO, STAGE_INFO } from '../shared/pipeline.ts';
 import { ROLES, STAGES, type Project, type RoleId, type Run, type StageId } from '../shared/types.ts';
 import type { ProjectSummary } from './api.ts';
 
-export type Tab = 'progress' | 'product' | 'architecture' | 'documents' | 'tickets' | 'activity';
+/** Each tab of a project's page answers one question. */
+export type Tab = 'overview' | 'product' | 'built' | 'history' | 'files' | 'next';
 
 const GROUP_COLOR: Record<string, string> = { Define: '#3b6fd4', Build: '#30a46c', Test: '#8e6ff7', Secure: '#d97a00', Document: '#0f9aa8', Advise: '#b0418f' };
 const initials = (title: string) => title.split(/\s+/).filter((w) => /^[A-Za-z]/.test(w)).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
@@ -14,7 +15,7 @@ const TASK_WORDS: Partial<Record<Run['task'], string>> = {
 };
 
 /** The team as people: who is working now and on what, who has finished, who has not been needed yet. */
-export function TeamBoard({ project, compact }: { project: Project; compact?: boolean }) {
+export function TeamBoard({ project, compact, small }: { project: Project; compact?: boolean; small?: boolean }) {
   const members = ROLES.map((role) => {
     const mine = project.runs.filter((r) => r.role === role);
     const working = mine.filter((r) => r.status === 'running');
@@ -23,6 +24,21 @@ export function TeamBoard({ project, compact }: { project: Project; compact?: bo
   }).filter((m) => !compact || m.working.length > 0 || m.mine.length > 0);
   if (members.length === 0) return null;
   return (
+    small ? (
+      // The whole team as small tiles: who exists, and who is working right now. Details are a pointer away.
+      <div className="team small" role="list" aria-label="The team">
+        {members.map(({ role, info, mine, working }) => {
+          const now = working[0];
+          const what = now ? `${TASK_WORDS[now.task] ?? now.task.replace(/_/g, ' ')}${now.ticketId ? ` ${now.ticketId}` : ''}` : mine.length ? `${mine.length} run${mine.length === 1 ? '' : 's'} so far` : 'not needed yet';
+          return (
+            <span key={role} role="listitem" className={`tile ${now ? 'working' : mine.length ? 'rested' : 'unused'}`} title={`${info.title}: ${what}. ${info.plain}`}>
+              <span className="avatar" style={{ background: GROUP_COLOR[info.group] ?? '#667085' }} aria-hidden="true">{initials(info.title)}{now && <i className="pulse" />}</span>
+              <span className="tile-name">{info.title}{working.length > 1 ? ` ×${working.length}` : ''}</span>
+            </span>
+          );
+        })}
+      </div>
+    ) :
     <div className={`team ${compact ? 'compact' : ''}`}>
       {members.map(({ role, info, mine, working, last }) => {
         const now = working[0];
@@ -48,17 +64,17 @@ function outputs(project: Project, stage: StageId, docs: string[]): { label: str
   const has = (f: string) => docs.includes(f);
   const done = project.tickets.filter((t) => t.status === 'done').length;
   switch (stage) {
-    case 'discover': return has('docs/brief.md') ? [{ label: 'the brief', tab: 'documents' }] : [];
+    case 'discover': return has('docs/brief.md') ? [{ label: 'the brief', tab: 'files' }] : [];
     case 'spec': return project.examples.length ? [{ label: `${project.examples.length} examples`, tab: 'product' }] : [];
-    case 'ideas': return project.ideas?.items.length ? [{ label: `${project.ideas.items.length} ideas sorted`, tab: 'documents' }] : [];
-    case 'architecture': return [...(project.sketches?.screens.length ? [{ label: `${project.sketches.screens.length} screens sketched`, tab: 'product' as const }] : []), ...(project.archMap ? [{ label: 'the system map', tab: 'architecture' as const }] : has('docs/architecture.md') ? [{ label: 'the architecture', tab: 'documents' as const }] : [])];
-    case 'plan': return project.tickets.length ? [{ label: `${project.tickets.length} tickets`, tab: 'tickets' }] : [];
-    case 'build': return project.tickets.length ? [{ label: `${done} of ${project.tickets.length} built`, tab: 'tickets' }] : [];
-    case 'improve': return project.refactoring ? [{ label: 'code review', tab: 'tickets' }] : [];
-    case 'verify': return project.verification ? [{ label: `testing: ${project.verification.verdict}`, tab: 'progress' }] : [];
-    case 'security': return project.security ? [{ label: `security: ${project.security.verdict}`, tab: 'progress' }] : [];
-    case 'document': return project.documentation ? [{ label: 'the guides', tab: 'documents' }] : [];
-    default: return project.retrospective ? [{ label: 'how it went', tab: 'documents' }] : [];
+    case 'ideas': return project.ideas?.items.length ? [{ label: `${project.ideas.items.length} ideas sorted`, tab: 'files' }] : [];
+    case 'architecture': return [...(project.sketches?.screens.length ? [{ label: `${project.sketches.screens.length} screens sketched`, tab: 'product' as const }] : []), ...(project.archMap ? [{ label: 'the system map', tab: 'built' as const }] : has('docs/architecture.md') ? [{ label: 'the architecture', tab: 'files' as const }] : [])];
+    case 'plan': return project.tickets.length ? [{ label: `${project.tickets.length} tickets`, tab: 'built' }] : [];
+    case 'build': return project.tickets.length ? [{ label: `${done} of ${project.tickets.length} built`, tab: 'built' }] : [];
+    case 'improve': return project.refactoring ? [{ label: 'code review', tab: 'built' }] : [];
+    case 'verify': return project.verification ? [{ label: `testing: ${project.verification.verdict}`, tab: 'overview' }] : [];
+    case 'security': return project.security ? [{ label: `security: ${project.security.verdict}`, tab: 'overview' }] : [];
+    case 'document': return project.documentation ? [{ label: 'the guides', tab: 'files' }] : [];
+    default: return project.retrospective ? [{ label: 'how it went', tab: 'files' }] : [];
   }
 }
 
