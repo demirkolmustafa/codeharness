@@ -2,10 +2,58 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runProcess } from '../agents/process.ts';
 
+/** A lock file this old belongs to a git process that is gone: the harness's own git commands finish in seconds. */
+const STALE_LOCK_MS = 30_000;
+const LOCKED = /Unable to create '([^']+\.lock)': File exists/;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Git lets one process at a time change a repository, and marks that with a
+ * lock file. Two things go wrong with it. Another process (a coding tool
+ * looking at the files) may hold it for a moment: then waiting is enough. Or a
+ * git process was killed, for example when the harness was restarted mid-step,
+ * and left its lock behind: then every later command fails, for ever, until the
+ * file is removed. Both are the harness's business, never the product owner's.
+ */
 async function git(cwd: string, args: string[], allowFail = false): Promise<string> {
-  const res = await runProcess('git', args, { cwd, timeoutMs: 120_000 });
+  let res = await runProcess('git', args, { cwd, timeoutMs: 120_000 });
+  for (let attempt = 0; res.exitCode !== 0 && attempt < 8; attempt++) {
+    const lock = LOCKED.exec(res.output)?.[1];
+    if (!lock) break;
+    let age = 0;
+    try {
+      age = Date.now() - fs.statSync(lock).mtimeMs;
+    } catch {
+      // the lock went away by itself: just try again
+    }
+    if (age > STALE_LOCK_MS) fs.rmSync(lock, { force: true });
+    else await pause(250 * (attempt + 1));
+    res = await runProcess('git', args, { cwd, timeoutMs: 120_000 });
+  }
   if (res.exitCode !== 0 && !allowFail) throw new Error(`git ${args.join(' ')} failed:\n${res.output.slice(-2000)}`);
   return res.output;
+}
+
+/**
+ * Remove lock files left in a repository by git processes that no longer
+ * exist. Only for a moment when the harness knows nothing of its own is
+ * running there, such as when it starts.
+ */
+export function clearLocks(cwd: string): string[] {
+  const removed: string[] = [];
+  const gitDir = path.join(cwd, '.git');
+  const candidates = [path.join(gitDir, 'index.lock'), path.join(gitDir, 'HEAD.lock')];
+  try {
+    for (const w of fs.readdirSync(path.join(gitDir, 'worktrees'))) candidates.push(path.join(gitDir, 'worktrees', w, 'index.lock'), path.join(gitDir, 'worktrees', w, 'HEAD.lock'));
+  } catch {
+    // no other working copies
+  }
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    fs.rmSync(file, { force: true });
+    removed.push(file);
+  }
+  return removed;
 }
 
 export async function initWorkspace(cwd: string): Promise<void> {

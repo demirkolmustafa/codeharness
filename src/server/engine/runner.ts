@@ -381,7 +381,8 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
       model: assignment.model,
       timeoutMs: settings.runTimeoutMinutes * 60_000,
       // The owner's own provider keys go to OpenCode only; an account's own variables win over them.
-      env: { ...(assignment.agent === 'opencode' ? providerEnv() : {}), ...profile?.env, ...job.env },
+      // GIT_OPTIONAL_LOCKS=0: a coding tool that merely looks at the repository (git status) then takes no lock, so it cannot collide with the harness's own commits.
+      env: { GIT_OPTIONAL_LOCKS: '0', ...(assignment.agent === 'opencode' ? providerEnv() : {}), ...profile?.env, ...job.env },
       baseEnv: shielded.env,
       onStart: (pid, command) => {
         Object.assign(run, { pid, command });

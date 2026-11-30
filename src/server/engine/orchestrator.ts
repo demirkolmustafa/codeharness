@@ -16,7 +16,7 @@ import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, screensDir, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
 import { captureScreens, formatFiles, failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
-import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, discardChanges, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
+import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, clearLocks, discardChanges, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
 import { agentsRunning, vendorOf, ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
 
@@ -289,6 +289,8 @@ async function work(project: Project): Promise<void> {
  * The project is then left for the owner to continue, which resumes from saved work.
  */
 export async function recoverInterrupted(projects: Project[]): Promise<void> {
+  // Nothing of the harness's own is running yet, so any git lock still lying in a project was left by a process that is gone.
+  for (const p of projects) clearLocks(p.workspace);
   for (const p of projects) {
     if (p.status !== 'running') continue;
     const notes: string[] = [];
