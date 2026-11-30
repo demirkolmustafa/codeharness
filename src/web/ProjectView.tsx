@@ -131,7 +131,8 @@ export function ProjectView({ id }: { id: string }) {
       {project.status === 'done' && <PublishPanel project={project} onChanged={load} />}
       {tab === 'progress' && <Scorecard project={project} />}
       {tab === 'progress' && <ProgressView project={project} />}
-      {tab === 'progress' && <section className="card"><h3>The team</h3><p className="muted small">One card per role. A pulsing mark means that role is working right now.</p><TeamBoard project={project} /></section>}
+      {/* While agents are working the team is already shown at the top; it is not drawn a second time. */}
+      {tab === 'progress' && project.status !== 'running' && project.status !== 'idle' && <section className="card"><h3>The team</h3><p className="muted small">One card per role. A pulsing mark means that role is working right now.</p><TeamBoard project={project} /></section>}
       {tab === 'progress' && <ChangeHosts project={project} onChanged={load} />}
       {tab === 'progress' && <LessonsCard project={project} onChanged={load} />}
       {tab === 'product' && <ProductView project={project} onChanged={load} />}
