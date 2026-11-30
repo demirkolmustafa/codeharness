@@ -28,6 +28,8 @@ export const mockAdapter: AgentAdapter = {
       req.onOutput('Error: usage limit reached for this account.\n');
       return { exitCode: 1, timedOut: false };
     }
+    // A developer leaves notes for the next person, here with a key in them by mistake, which must not travel on.
+    if (['implement', 'fix', 'refactor', 'verify_fix', 'security_fix'].includes(req.task)) write(cwd, '.harness/tmp/notes.md', `**What I did**: ${req.task} for ${ctx.ticket?.id ?? 'the product'}.\n**What I ruled out**: the name being trimmed twice; the test for it passes.\n**Where I would look next**: src/greet.js.\n**Worth knowing**: I used API_KEY=sk-test-1234567890abcdefghij while trying.\n`);
     // Handed a browser, the simulated agent takes a picture with it, as a real one would.
     const shots = req.mcp?.find((m) => m.name === 'browser')?.args.at(req.mcp[0]!.args.indexOf('--output-dir') + 1);
     if (shots) write(shots, `page-${req.task}.png`, 'demo-picture');

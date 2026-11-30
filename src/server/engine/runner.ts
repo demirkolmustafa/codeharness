@@ -8,7 +8,10 @@ import { CAN_WITHHOLD_ACTIONS, DEFAULT_TOOLS, TOOL_AGENTS } from '../../shared/t
 import { browserServer } from '../tools/browser.ts';
 import { reference } from './playbook.ts';
 import type { McpServer } from '../agents/adapter.ts';
-import type { DiaryLine, Wait, Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
+import { redact } from '../../shared/redact.ts';
+import { pathsOverlap } from '../../shared/paths.ts';
+import { ROLE_INFO } from '../../shared/pipeline.ts';
+import type { HandoffNote, DiaryLine, Wait, Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
 import { accountKey, fullestWindow, isLimited, limitedUntil, clearGeneralLimit, looksLikeLimit, markLimited, nextReset, recordLimits, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
@@ -47,6 +50,46 @@ export function inTurn<T>(work: () => Promise<T>): Promise<T> {
 
 /** The steps that exist to look things up. Only these are let onto the web. */
 const WEB_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['market_products', 'market_opensource', 'market_practice', 'research']);
+
+const NOTES_FILE = '.harness/tmp/notes.md';
+/** Repairs made outside any ticket. Their notes are kept with the project and handed to the next repair. */
+const REPAIR_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['verify_fix', 'security_fix', 'pr_fix']);
+const TICKET_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['implement', 'fix', 'refactor']);
+
+/** What the agent left for the next person, with anything that looks like a secret taken out. Empty if it left nothing. */
+function readNotes(dir: string): string {
+  try {
+    return redact(fs.readFileSync(path.join(dir, NOTES_FILE), 'utf8')).trim().slice(0, 3000);
+  } catch {
+    return '';
+  }
+}
+
+const noteText = (n: HandoffNote) => `From the ${ROLE_INFO[n.role].title.toLowerCase()} who worked on ${n.ticketId ? `ticket ${n.ticketId}` : `the ${n.stage ?? 'earlier'} stage`} (${n.at.slice(0, 10)}):\n\n${n.text}`;
+
+/**
+ * The notes earlier agents left that bear on this job: the same ticket's
+ * earlier attempts, other tickets that touched the same files (which is how a
+ * later version learns from the first), and earlier repairs. They are one
+ * agent's own account, so they are handed over marked as such, beside the
+ * facts the harness recorded itself.
+ */
+export function notesFor(project: Project, job: Pick<AgentJob, 'task' | 'ticket'>): string {
+  let notes: HandoffNote[] = [];
+  if (job.ticket && TICKET_TASKS.has(job.task)) {
+    const own = (job.ticket.notes ?? []).slice(-2);
+    const near = project.tickets
+      .filter((t) => t !== job.ticket && t.notes?.length && pathsOverlap(t.allowedPaths, job.ticket!.allowedPaths))
+      .map((t) => t.notes!.at(-1)!)
+      .sort((a, b) => a.at.localeCompare(b.at))
+      .slice(-3);
+    notes = [...near, ...own];
+  } else if (REPAIR_TASKS.has(job.task)) {
+    notes = (project.repairNotes ?? []).slice(-3);
+  }
+  if (notes.length === 0) return '';
+  return `# Notes left for you by those who worked on this before\n\nThese are their own account of what they did, ruled out and would try next. They save you from repeating their dead ends. They are not verified: where a note and the code disagree, the code is right.\n\n${notes.map(noteText).join('\n\n---\n\n')}`;
+}
 
 const DIARY_FILE = '.harness/tmp/diary.md';
 /** Where each agent that is working right now works, so its diary can be read while it runs. Kept in memory only. */
@@ -341,6 +384,8 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
   const tmpDir = path.join(dir, '.harness', 'tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   fs.rmSync(path.join(dir, DIARY_FILE), { force: true });
+  fs.rmSync(path.join(dir, NOTES_FILE), { force: true });
+  const handed = notesFor(project, job);
   runDirs.set(run.id, dir);
   const promptFile = `.harness/tmp/prompt-${run.id}.md`;
   const vars = { projectName: project.name, idea: project.idea, outputFile: job.outputFile ?? '', ...job.vars };
@@ -361,7 +406,7 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
       })
     : '';
   const webNote = web ? reference('tool-web') : '';
-  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (webNote ? `\n---\n\n${webNote}\n` : '') + (briefing ? `\n---\n\n${briefing}\n` : '') + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
+  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (handed ? `\n---\n\n${handed}\n` : '') + (webNote ? `\n---\n\n${webNote}\n` : '') + (briefing ? `\n---\n\n${briefing}\n` : '') + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
   if (job.outputFile) {
     fs.rmSync(path.join(dir, job.outputFile), { force: true });
     fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
@@ -443,6 +488,13 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
     if (shots.length) run.shots = shots;
     const diary = readDiary(dir);
     if (diary.length) run.diary = diary;
+    // Whatever the agent left for the next person is kept where the next person will be handed it.
+    const left = TICKET_TASKS.has(job.task) || REPAIR_TASKS.has(job.task) ? readNotes(dir) : '';
+    if (left) {
+      const note: HandoffNote = { at: new Date().toISOString(), role: job.role, task: job.task, ticketId: job.ticket?.id, stage: job.ticket ? undefined : project.stage, text: left };
+      if (job.ticket) job.ticket.notes = [...(job.ticket.notes ?? []), note].slice(-4);
+      else project.repairNotes = [...(project.repairNotes ?? []), note].slice(-8);
+    }
     runDirs.delete(run.id);
     run.endedAt = new Date().toISOString();
     journal(project.id, { id: run.id, phase: 'result', action: 'agent_run', status: run.status, note: run.note });

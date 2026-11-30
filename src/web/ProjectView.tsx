@@ -585,6 +585,13 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           )}
         </div>
       )}
+      {ticket.notes && ticket.notes.length > 0 && (
+        <details className="evidence tech-only">
+          <summary>Notes the developers left for whoever works on this next ({ticket.notes.length})</summary>
+          <p className="muted small">Each developer writes down what it did, what it ruled out and where it would look next. The next developer on this ticket, or on the same files, is handed these. They are the developer's own account, not checked by the harness.</p>
+          {[...ticket.notes].reverse().map((n) => <div key={n.at} className="handoff-note"><span className="muted small">{new Date(n.at).toLocaleString()} · {ROLE_INFO[n.role].title}</span><Md>{n.text}</Md></div>)}
+        </details>
+      )}
       {ticket.mutation && ticket.mutation.tested > 0 && (
         <p className="muted small">
           <strong>Do the tests really test?</strong> {ticket.mutation.tested} small deliberate fault(s) were put into this ticket's code.{' '}

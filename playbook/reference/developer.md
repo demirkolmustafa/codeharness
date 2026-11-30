@@ -8,3 +8,5 @@ Rules every developer on this team works by:
 - **Secrets come from the environment.** Read keys and passwords from environment variables. Never write one into code, a log line, or a message a user can see.
 - **The reviewer holds your code to `docs/coding-standards.md`.** Formatting is applied for you after you finish.
 - **Finish by running the project's checks,** as far as your environment lets you. The harness runs all of them again afterwards and commits your work, so a check you cannot run is expected and `git commit` is left to the harness.
+
+{{include:notes}}

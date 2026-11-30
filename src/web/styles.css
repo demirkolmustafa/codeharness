@@ -759,3 +759,5 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
 .fmap-choice { min-width: 8.5rem; }
 .fmap-choice label { flex-wrap: wrap; white-space: normal; row-gap: 0; }
 .fmap-choice label small { flex-basis: 100%; padding-left: 1.4rem; font-weight: 400; color: var(--muted); }
+
+.handoff-note { border-left: 3px solid var(--line); padding: .1rem 0 .1rem .8rem; margin: .6rem 0; }

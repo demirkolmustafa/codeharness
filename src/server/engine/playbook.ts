@@ -83,8 +83,9 @@ export function resetGuideline(kind: string, name: string) {
 }
 
 /** Shared passages kept once in playbook/reference and pulled into a role or task with {{include:name}}. */
-function withReferences(text: string): string {
-  return text.replace(/\{\{include:([\w-]+)\}\}/g, (_m, name: string) => part('reference', name).trim());
+function withReferences(text: string, depth = 0): string {
+  // A shared passage may itself pull in another one. Three levels are more than is ever used, and stop a passage that names itself.
+  return text.replace(/\{\{include:([\w-]+)\}\}/g, (_m, name: string) => (depth >= 3 ? '' : withReferences(part('reference', name).trim(), depth + 1)));
 }
 
 function fill(template: string, vars: Record<string, string>): string {

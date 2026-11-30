@@ -362,6 +362,8 @@ export interface Ticket {
   screens?: string[];
   /** For sensitive tickets: the verdict of a second, independent reviewer. Both must pass. */
   secondReview?: Review;
+  /** Notes developers left on this ticket for whoever works on it, or on the same code, next. Newest last. */
+  notes?: HandoffNote[];
   /** The request this ticket was planned for, if it was not part of the first version. */
   request?: string;
   /** What the standards reviewer said about how the change is written. */
@@ -663,6 +665,17 @@ export interface Wait {
   self?: boolean;
 }
 
+/** What an agent left for whoever works on the same thing next: its own account of what it did, ruled out and would try. */
+export interface HandoffNote {
+  at: string;
+  role: RoleId;
+  task: TaskId;
+  /** The ticket it was written on, or the stage for a repair outside any ticket. */
+  ticketId?: string;
+  stage?: StageId;
+  text: string;
+}
+
 export interface DiaryLine {
   kind: 'try' | 'saw' | 'problem';
   text: string;
@@ -718,6 +731,8 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  /** Notes left by developers who repaired things outside any ticket: during testing, after the security check, after a pull request. */
+  repairNotes?: HandoffNote[];
   blocked?: Blocked;
   /** Blocks the team already tried to get out of by itself, so it does not try twice. Cleared when the owner acts. */
   autoTried?: { key: string; title: string; at: string }[];
