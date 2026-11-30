@@ -587,6 +587,8 @@ export interface Run {
   /** Which account profile ran this, if not the default. */
   profile?: string;
   usage?: Usage;
+  /** The run was allowed to search the web and read pages. */
+  web?: boolean;
   /** The tools this run was handed, beyond files and commands. */
   tools?: ToolId[];
   /** Pictures the agent took with its browser, newest last. */
@@ -852,6 +854,8 @@ export interface Settings {
   selfRepair?: boolean;
   /** After the interview, say back to the owner what was understood, for them to confirm or edit. */
   confirmVision?: boolean;
+  /** Let the research steps search the web and read pages. Without it they can only report from memory. */
+  webResearch?: boolean;
   /** Look at similar products, open-source projects and user complaints before the specification is written. */
   marketResearch?: boolean;
   /** Two separate reviews per ticket: one against the specification, one against the project's standards. */

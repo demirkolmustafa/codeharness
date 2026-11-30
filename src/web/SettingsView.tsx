@@ -297,6 +297,13 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>If the advisor recommends trying again with a precise instruction, or having the QA engineer re-check a test, the team does that once before stopping for you. It never changes the specification, spends money or approves anything on its own. You see afterwards what it tried. Needs the setting above.</small>
           </span>
         </label>
+        <label className={`choice ${settings.webResearch !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.webResearch !== false} onChange={(e) => edit((d) => { d.webResearch = e.target.checked; })} />
+          <span>
+            <strong>Let researchers use the internet</strong>
+            <small>The steps whose job is to look things up (the market research and the check of facts before the design) may search the web and read pages. Without this they can only report from memory, and everything they show you is marked as not verified. Works with Claude Code and Codex; with Gemini and OpenCode it depends on what those tools allow by themselves. No other agent is let onto the web.</small>
+          </span>
+        </label>
         <label className={`choice ${settings.marketResearch !== false ? 'selected' : ''}`}>
           <input type="checkbox" checked={settings.marketResearch !== false} onChange={(e) => edit((d) => { d.marketResearch = e.target.checked; })} />
           <span>

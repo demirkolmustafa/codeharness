@@ -76,6 +76,7 @@ const SettingsBody = z.object({
   mutationTesting: z.boolean().default(true),
   twoPartReview: z.boolean().default(true),
   marketResearch: z.boolean().default(true),
+  webResearch: z.boolean().default(true),
   confirmVision: z.boolean().default(true),
   blockedReports: z.boolean().default(true),
   selfRepair: z.boolean().default(true),

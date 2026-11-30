@@ -45,6 +45,9 @@ export function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return mine;
 }
 
+/** The steps that exist to look things up. Only these are let onto the web. */
+const WEB_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['market_products', 'market_opensource', 'market_practice', 'research']);
+
 const DIARY_FILE = '.harness/tmp/diary.md';
 /** Where each agent that is working right now works, so its diary can be read while it runs. Kept in memory only. */
 const runDirs = new Map<string, string>();
@@ -346,6 +349,9 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
   const wanted = browser.enabled && browser.roles.includes(job.role);
   const withBrowser = wanted && TOOL_AGENTS.browser.includes(assignment.agent) && (browser.profile === 'clean' || CAN_WITHHOLD_ACTIONS.includes(assignment.agent));
   if (wanted && !withBrowser) log(`[harness] This role is set to get a browser, but ${assignment.agent} cannot be handed ${browser.profile === 'signed_in' && TOOL_AGENTS.browser.includes(assignment.agent) ? 'the signed-in one safely' : 'one by the harness yet'}. It works without.\n`);
+  // The steps whose whole job is to look things up are let onto the web. Everyone else works from the project's files.
+  const web = settings.webResearch !== false && WEB_TASKS.has(job.task);
+  if (web) run.web = true;
   const mcp: McpServer[] = withBrowser ? [browserServer(browser, shotsDir(project.id, run.id), project.changeHosts ?? [])] : [];
   if (withBrowser) run.tools = ['browser'];
   const briefing = withBrowser
@@ -354,7 +360,8 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
         changeHosts: (project.changeHosts ?? []).length ? ` and on these sites, which the product owner unlocked for this project: ${project.changeHosts!.join(', ')}` : '',
       })
     : '';
-  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (briefing ? `\n---\n\n${briefing}\n` : '') + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
+  const webNote = web ? reference('tool-web') : '';
+  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (webNote ? `\n---\n\n${webNote}\n` : '') + (briefing ? `\n---\n\n${briefing}\n` : '') + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
   if (job.outputFile) {
     fs.rmSync(path.join(dir, job.outputFile), { force: true });
     fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
@@ -377,6 +384,7 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
     const result = await takeTurn(() => adapter.run({
       cwd: dir,
       mcp,
+      web,
       promptFile,
       task: job.task,
       model: assignment.model,

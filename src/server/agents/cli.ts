@@ -13,7 +13,7 @@ interface CliSpec {
   hint: string;
   /** Build the headless invocation. `pointer` is a one-line prompt that points at the instruction file. */
   /** `extra` are the owner's extra arguments, placed where this tool accepts options. */
-  build(pointer: string, model: string, extra: string[], mcp?: McpServer[]): { args: string[]; stdin?: string };
+  build(pointer: string, model: string, extra: string[], mcp?: McpServer[], web?: boolean): { args: string[]; stdin?: string };
   /** For tools with machine-readable output: turns it into a readable log, usage and limit data. */
   parser?: () => OutputParser;
 }
@@ -158,7 +158,7 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     label: 'Claude Code',
     defaultCommand: 'claude',
     hint: 'Install Claude Code and sign in by running `claude` once in a terminal.',
-    build: (pointer, model, extra, mcp = []) => ({
+    build: (pointer, model, extra, mcp = [], web = false) => ({
       args: [
         ...extra,
         '-p',
@@ -166,7 +166,8 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
         '--verbose',
         '--permission-mode', 'acceptEdits',
         // Flags checked against `claude --help`: --mcp-config takes JSON files or strings; MCP tools are allowed by the rule mcp__<server>__*.
-        '--allowedTools', ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...mcp.map((m) => `mcp__${m.name}__*`)].join(','),
+        // In this mode a tool that is not listed is refused, so web search and page reading must be named for a research step to reach the internet.
+        '--allowedTools', ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...(web ? ['WebSearch', 'WebFetch'] : []), ...mcp.map((m) => `mcp__${m.name}__*`)].join(','),
         ...(mcp.length ? ['--mcp-config', JSON.stringify({ mcpServers: Object.fromEntries(mcp.map((m) => [m.name, { command: m.command, args: m.args, env: m.env }])) })] : []),
         ...(mcp.some((m) => m.forbidden?.length) ? ['--disallowedTools', mcp.flatMap((m) => (m.forbidden ?? []).map((t) => `mcp__${m.name}__${t}`)).join(',')] : []),
         ...(model ? ['--model', model] : []),
@@ -179,8 +180,10 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
     label: 'OpenAI Codex',
     defaultCommand: 'codex',
     hint: 'Install the Codex CLI and sign in by running `codex` once in a terminal.',
-    build: (pointer, model, extra, mcp = []) => ({
+    build: (pointer, model, extra, mcp = [], web = false) => ({
       args: [
+        // `codex --help`: "--search  Enable live web search". It is an option of codex itself, so it goes before `exec`; after it, Codex refuses it.
+        ...(web ? ['--search'] : []),
         'exec',
         '--sandbox', 'workspace-write',
         '--skip-git-repo-check',
@@ -236,7 +239,7 @@ export function createCliAdapter(id: CliAgentId, config: AgentConfig): AgentAdap
       const pointer =
         `Read the file ${req.promptFile} in the current directory and carry out the instructions in it completely. ` +
         `Work only inside the current directory. Do not ask questions; make reasonable choices and finish the task.`;
-      const built = spec.build(pointer, req.model, config.extraArgs, req.mcp);
+      const built = spec.build(pointer, req.model, config.extraArgs, req.mcp, req.web);
       const parser = spec.parser?.();
       const res = await runProcess(command, built.args, {
         cwd: req.cwd,

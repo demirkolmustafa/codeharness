@@ -22,6 +22,8 @@ export interface AgentRunRequest {
   env: Record<string, string>;
   /** The base environment to start from, already stripped of unrelated credentials. Defaults to the harness's own. */
   baseEnv?: NodeJS.ProcessEnv;
+  /** Let the agent search the web and read pages in this run. Given to research steps only. */
+  web?: boolean;
   /** Tool servers to hand the agent for this run. An agent that cannot take them ignores them; the harness only passes them to those that can. */
   mcp?: McpServer[];
   /** Called with the tool's process id once it has started. */
