@@ -676,3 +676,71 @@ details.fold > .card > h3:first-child { display: none; }
 .own-features { border: 1px dashed var(--line); border-radius: 10px; padding: .7rem .9rem; margin: .6rem 0 1rem; }
 .own-features ul { margin: .3rem 0; padding-left: 1.1rem; } .own-add { display: flex; gap: .5rem; } .own-add input { flex: 1; }
 .vision-edit textarea { font-size: 1rem; line-height: 1.5; }
+
+/* ------------------------------------------------------------------ motion
+   One family of movement for the whole page: things arrive by rising a little
+   and fading in, settle without bouncing, answer a press by giving slightly,
+   and never move more than a few pixels. Curves are fast at the start and
+   slow at the end, the way a pushed object comes to rest. */
+:root {
+  --ease-settle: cubic-bezier(.32, .72, 0, 1);   /* arriving, opening: quick start, long gentle stop */
+  --ease-move: cubic-bezier(.4, 0, .2, 1);        /* changing colour, size or place */
+  --ease-press: cubic-bezier(.3, .7, .4, 1);
+  --t-fast: 140ms;
+  --t-base: 240ms;
+  --t-slow: 420ms;
+}
+html { scroll-behavior: smooth; }
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+
+@keyframes rise-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes slide-in-right { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes pop-in { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: none; } }
+
+/* Things that arrive. `backwards` leaves no transform behind once they have settled. */
+.card, .banner, .blocked, .competitor, .choice-card, .proof, .stepin, .market-box, .design, .score, .example, .screen, .request, details.fold {
+  animation: rise-in var(--t-slow) var(--ease-settle) backwards;
+}
+/* Siblings arrive one after another, a breath apart, so the eye is led down the page. */
+.page > .card:nth-of-type(2), .choices > :nth-child(2), .competitors > :nth-child(2), .stepins > :nth-child(2), .scorecard > :nth-child(2), details.fold:nth-of-type(2) { animation-delay: 45ms; }
+.page > .card:nth-of-type(3), .choices > :nth-child(3), .competitors > :nth-child(3), .stepins > :nth-child(3), .scorecard > :nth-child(3), details.fold:nth-of-type(3) { animation-delay: 90ms; }
+.page > .card:nth-of-type(n+4), .choices > :nth-child(n+4), .competitors > :nth-child(n+4), details.fold:nth-of-type(n+4) { animation-delay: 135ms; }
+
+.tab-question { animation: fade-in var(--t-base) var(--ease-move) backwards; }
+.pill, .tile { animation: pop-in var(--t-base) var(--ease-settle) backwards; }
+.msg, .diary li, .agent-run, .shot-row a, .fmap-row, .versions li, .request-list .request { animation: rise-in var(--t-base) var(--ease-settle) backwards; }
+aside.advisor { animation: slide-in-right var(--t-slow) var(--ease-settle) backwards; }
+
+/* What is inside a section that opens comes down into place. */
+details[open] > :not(summary) { animation: drop-in var(--t-base) var(--ease-settle) backwards; }
+details > summary { transition: color var(--t-fast) var(--ease-move); }
+details > summary::marker { transition: color var(--t-fast) var(--ease-move); }
+
+/* Things that answer the hand. */
+.btn, .tabs button, .choice, .chip, .j-chip, .ticket, .link, .tile, .member, .choice-card, .fmap-choice label, .nav-item, .advisor-tab, input, textarea, select {
+  transition: background-color var(--t-fast) var(--ease-move), border-color var(--t-fast) var(--ease-move), color var(--t-fast) var(--ease-move), box-shadow var(--t-base) var(--ease-move), transform var(--t-fast) var(--ease-press), opacity var(--t-fast) var(--ease-move);
+}
+.btn:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgb(0 0 0 / .08); }
+.btn:not(:disabled):active, .tabs button:active, .chip:active, .j-chip:active, .advisor-tab:active { transform: scale(.97); box-shadow: none; transition-duration: 60ms; }
+.choice:hover, .ticket:hover, .choice-card:hover { box-shadow: 0 4px 14px rgb(0 0 0 / .07); }
+.choice:active, .ticket:active { transform: scale(.992); transition-duration: 60ms; }
+.choice.selected, .choice-card.recommended, .fmap-choice label.on { transition-duration: var(--t-base); }
+input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+
+/* The line under the open tab grows from its middle instead of jumping. */
+.tabs button { position: relative; border-bottom-color: transparent !important; }
+.tabs button::after { content: ''; position: absolute; left: .9rem; right: .9rem; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); transform: scaleX(0); transition: transform var(--t-base) var(--ease-settle); }
+.tabs button.active::after { transform: scaleX(1); }
+
+/* Bars and meters fill; they do not jump. */
+[class*="bar"] > span, [class*="bar"] > i, .bar, progress, .week-bars .bar { transition: width var(--t-slow) var(--ease-settle), height var(--t-slow) var(--ease-settle), background-color var(--t-base) var(--ease-move); }
+.light, .where-step, .proof-step, .member, .tile { transition: border-color var(--t-base) var(--ease-move), background-color var(--t-base) var(--ease-move), box-shadow var(--t-base) var(--ease-move), opacity var(--t-base) var(--ease-move); }
+
+/* For people who have asked their computer for less movement: everything still appears, nothing travels. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  .spinner { animation-duration: .9s !important; }
+}
