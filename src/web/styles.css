@@ -761,3 +761,16 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
 .fmap-choice label small { flex-basis: 100%; padding-left: 1.4rem; font-weight: 400; color: var(--muted); }
 
 .handoff-note { border-left: 3px solid var(--line); padding: .1rem 0 .1rem .8rem; margin: .6rem 0; }
+
+.side-card { border-color: var(--accent); }
+.side-items { display: grid; gap: .7rem; margin-top: .6rem; }
+.side-item { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; display: grid; gap: .4rem; }
+.side-item.answered { border-color: var(--ok); } .side-item.skipped { opacity: .6; }
+.side-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.side-where { white-space: pre-line; background: var(--code-bg); border-radius: 8px; padding: .5rem .7rem; font-size: .9rem; }
+.side-suggestions { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .5rem; }
+.side-suggestion { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; background: var(--panel); text-align: left; font: inherit; color: inherit; cursor: pointer; display: grid; gap: .3rem; }
+.side-suggestion.on { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok) inset; }
+.side-suggestion img { width: 56px; height: 56px; }
+.swatches { display: flex; gap: 3px; } .swatches i { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.side-answer { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; } .side-answer input { flex: 1; min-width: 12rem; }

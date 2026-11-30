@@ -311,6 +311,13 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>After your first answers, three researchers look at similar products, open-source projects the team could build on, and what users complain about. You then sort the features they found into now, later or not for us, and the analyst's further questions build on that. Adds three agent runs per project, once. It needs a tool that can reach the internet; if it cannot, everything it shows you is marked as not verified.</small>
           </span>
         </label>
+        <label className={`choice ${settings.sideTasks !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.sideTasks !== false} onChange={(e) => edit((d) => { d.sideTasks = e.target.checked; })} />
+          <span>
+            <strong>Give me a list to work on while the team builds</strong>
+            <small>When building starts, you get a short list of things only you can decide or prepare: a name, colours, a logo, wording, accounts to open. The team never waits for it and builds with placeholders. Whatever you have decided when building ends is put into the product before testing; anything later becomes a request for the next version. Adds one agent run per project, and one more each time you press "Suggest some".</small>
+          </span>
+        </label>
         <label className={`choice ${settings.confirmVision !== false ? 'selected' : ''}`}>
           <input type="checkbox" checked={settings.confirmVision !== false} onChange={(e) => edit((d) => { d.confirmVision = e.target.checked; })} />
           <span>

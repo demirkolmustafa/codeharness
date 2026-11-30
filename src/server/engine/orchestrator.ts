@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gateRequired, nextStage, type GateKind } from '../../shared/pipeline.ts';
-import type { Attempt, Autonomy, ChangeRequest, Market, DesignOption, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, StandardsReview, TestFinding, Ticket } from '../../shared/types.ts';
-import { IDEA_DECISIONS, AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
+import type { Attempt, Autonomy, ChangeRequest, SideItem, Market, DesignOption, Discipline, Documentation, Escalation, Example, Gate, Idea, IdeaDecision, Project, RefactorCandidate, SecurityFinding, StageId, StandardsReview, TestFinding, Ticket } from '../../shared/types.ts';
+import { SIDE_KINDS, IDEA_DECISIONS, AUDIENCES, DISCIPLINES, ELEMENT_TYPES, LAYERS, STUCK_CAUSES } from '../../shared/types.ts';
 import { loadPersonas } from './playbook.ts';
 import { chainFor, getSettings } from '../agents/registry.ts';
 import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
@@ -1208,11 +1208,14 @@ async function buildStage(project: Project): Promise<void> {
   }
   if (project.pendingAmendment) await amendSpec(project);
   if (project.tickets.some((t) => t.status !== 'done') && (await prepareBuild(project))) return;
+  await sideList(project);
   const wave = pickWave(project.tickets, getSettings().parallelAgents);
   if (wave.length > 0) return runWave(project, wave);
 
   const features = project.tickets.filter((t) => t.kind !== 'refactor');
   if (!features.every((t) => t.status === 'done')) throw new Error('Some tickets can never start because the tickets they depend on are not finished. Check the ticket plan.');
+  // Whatever the owner decided while the team built goes into the product now, before it is tested.
+  if (planPolish(project)) return;
   // Evidence about the integrated result, not about each ticket in isolation.
   await checkoutMain(ws);
   const combined = await verify(project, 'main');
@@ -1850,7 +1853,7 @@ async function buildTicket(project: Project, ticket: Ticket, dir: string, baseSh
       };
       const together = getSettings().parallelAgents > 1;
       const rivalRun = duel && together ? startRival() : undefined;
-      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : 'implement', ticket, cwd: dir, label: drafting ? 'draft' : undefined, tier, vars: { ...vars, problem: problem ?? '' } });
+      const run = await runAgent(project, { role: ticket.discipline, task: problem ? 'fix' : ticket.kind === 'refactor' ? 'refactor' : ticket.kind === 'polish' ? 'polish' : 'implement', ticket, cwd: dir, label: drafting ? 'draft' : undefined, tier, vars: { ...vars, problem: problem ?? '' } });
       const rival = duel ? await (rivalRun ?? startRival()) : undefined;
 
       const escalation = readEscalation(dir);
@@ -2082,6 +2085,131 @@ function chooseRefactors(project: Project, ids: string[]): void {
     });
   }
   r.decided = true;
+}
+
+// ---------- the owner's own list, for while the team builds ----------
+
+const SideSchema = z.object({
+  items: z.array(z.object({ kind: z.enum(SIDE_KINDS), title: z.string().min(1).max(120), ask: z.string().min(1).max(500), why: z.string().max(400).default(''), placeholder: z.string().max(300).default(''), where: z.string().max(1200).default(''), suggestible: z.boolean().default(false) })).max(8).default([]),
+});
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const SuggestSchema = z.object({
+  suggestions: z.array(z.object({
+    value: z.string().min(1).max(1200),
+    note: z.string().max(300).default(''),
+    swatches: z.array(z.string()).max(6).optional().transform((list) => { const ok = (list ?? []).filter((c) => HEX.test(c)); return ok.length >= 2 ? ok : undefined; }),
+    // A drawing is only ever shown as a picture, never placed in the page as markup, and anything that is not a small plain drawing is dropped.
+    svg: z.string().max(4000).optional().transform((v) => (v && /^\s*<svg[\s>]/i.test(v) && /<\/svg>\s*$/i.test(v) && !/<script|<foreignObject|<image|<use|\son\w+\s*=|href\s*=|url\(|<!ENTITY|<iframe/i.test(v) ? v.trim() : undefined)),
+  })).max(6).default([]),
+});
+
+/** Once, when building begins: work out what only the owner can decide or prepare meanwhile. It never holds the build up; if the list cannot be made there simply is none. */
+async function sideList(project: Project): Promise<void> {
+  if (project.side || getSettings().sideTasks === false) return;
+  try {
+    const out = await runAgentForJson(project, { role: 'ux_designer', task: 'side_tasks', outputFile: '.harness/tmp/side.json', vars: {} }, SideSchema);
+    project.side = { at: new Date().toISOString(), items: out.items.map((x, i) => ({ id: `S${i + 1}`, kind: x.kind, title: x.title, ask: x.ask, why: x.why || undefined, placeholder: x.placeholder || undefined, where: x.where || undefined, suggestible: x.suggestible && x.kind !== 'prepare', status: 'open' as const })) };
+  } catch {
+    project.side = { at: new Date().toISOString(), items: [] };
+  }
+  persist(project);
+}
+
+const decision = (x: SideItem) => `${x.title}: ${x.answer}${x.swatches?.length ? ` (colours, in the order background, text, main accent, second accent: ${x.swatches.join(', ')})` : ''}${x.svg ? `\nThe drawing the owner chose, as SVG:\n${x.svg}` : ''}`;
+
+/** The owner answers an item of their list, or sets it aside. The answer reaches the team at once; how it reaches the product depends on how far the build is. */
+export function answerSide(id: string, itemId: string, input: { answer?: string; pick?: number; skip?: boolean }): Project {
+  const project = mustLoad(id);
+  const item = project.side?.items.find((x) => x.id === itemId);
+  if (!project.side || !item) throw new Error('That item is not on the list.');
+  if (input.skip) {
+    Object.assign(item, { status: 'skipped', answer: undefined, svg: undefined, swatches: undefined });
+    persist(project);
+    return project;
+  }
+  const picked = input.pick !== undefined ? item.suggestions?.[input.pick] : undefined;
+  const answer = (input.answer ?? picked?.value ?? '').trim();
+  if (!answer) throw new Error('Type an answer or pick a suggestion first.');
+  if (item.kind === 'prepare' && /(sk|pk)-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|-----BEGIN/.test(answer)) throw new Error('That looks like a key or password. Do not put it here: set it where the steps say, and answer "done".');
+  Object.assign(item, { status: 'answered', answer: answer.slice(0, 2000), svg: picked?.svg, swatches: picked?.swatches, answeredAt: new Date().toISOString() });
+  // Every developer who starts after this is told, as with anything else the owner says.
+  project.ownerAnswers = [...(project.ownerAnswers ?? []).filter((a) => a.ticketId !== `side:${item.id}`), { ticketId: `side:${item.id}`, asked: item.ask, answer: decision(item) }];
+  if (item.kind !== 'prepare') {
+    const polish = project.side.polish ? project.tickets.find((t) => t.id === project.side!.polish) : undefined;
+    if (polish && polish.status !== 'todo') {
+      // Too late for this version: the decisions were already put in. It becomes a request for the next one.
+      const n = Math.max(0, ...(project.requests ?? []).map((r) => Number(r.id.slice(1)) || 0)) + 1;
+      (project.requests ??= []).push({ id: `C${n}`, kind: 'new', text: `Use my decision in the product. ${decision(item)}`, addedAt: new Date().toISOString(), status: 'waiting' });
+      item.appliedBy = `C${n}`;
+      startNextRequest(project);
+    } else {
+      item.appliedBy = undefined; // the ticket that applies the decisions is written when building ends, from whatever is decided by then
+      if (polish) polish.description = polishText(project);
+    }
+  }
+  persist(project);
+  if (project.status === 'idle') kick(id);
+  return project;
+}
+
+const polishText = (project: Project) =>
+  `What the product owner decided:\n\n${(project.side?.items ?? []).filter((x) => x.status === 'answered' && x.kind !== 'prepare').map((x) => `- ${decision(x)}${x.placeholder ? `\n  Until now the team used: ${x.placeholder}` : ''}`).join('\n')}`;
+
+/**
+ * When every ticket is built: if the owner decided anything meanwhile, plan one
+ * small ticket that puts those decisions in place of the placeholders. Returns
+ * true if it planned one, so that building goes on with it.
+ */
+function planPolish(project: Project): boolean {
+  const side = project.side;
+  if (!side || side.polish) return false;
+  const decided = side.items.filter((x) => x.status === 'answered' && x.kind !== 'prepare');
+  if (decided.length === 0) return false;
+  const id = `T${Math.max(0, ...project.tickets.map((t) => ticketNumber(t.id))) + 1}`;
+  const paths = [...new Set(project.tickets.filter((t) => t.kind !== 'refactor').flatMap((t) => t.allowedPaths))].slice(0, 30);
+  project.tickets.push({ id, kind: 'polish', title: 'Put your decisions into the product', description: polishText(project), acceptance: [], dependsOn: [], examples: [], allowedPaths: paths, sensitive: false, discipline: project.tickets.some((t) => t.discipline === 'frontend') ? 'frontend' : dominantDiscipline(project), status: 'todo', attempts: 0, request: activeRequest(project)?.id });
+  side.polish = id;
+  for (const x of decided) x.appliedBy = id;
+  persist(project);
+  return true;
+}
+
+const suggesting = new Map<string, Promise<void>>();
+/** Resolves when the suggestions asked for have arrived (used by tests). */
+export const whenSuggested = (id: string): Promise<void> => suggesting.get(id) ?? Promise.resolve();
+
+/** The owner asks for choices on one item. An agent prepares them in a copy of its own, beside whatever the team is doing. */
+export function suggestSide(id: string, itemId: string): Project {
+  const project = mustLoad(id);
+  const item = project.side?.items.find((x) => x.id === itemId);
+  if (!item) throw new Error('That item is not on the list.');
+  if (!item.suggestible) throw new Error('This one is for you to prepare; there is nothing an agent can suggest.');
+  if (suggesting.has(id)) throw new Error('Suggestions are still being prepared for another item. Try again in a moment.');
+  item.suggesting = true;
+  persist(project);
+  const dir = workDir(project.id, 'suggest');
+  const work = (async () => {
+    let found: SideItem['suggestions'];
+    try {
+      await checkoutClean(project.workspace, await shaOf(project.workspace, 'main'), dir);
+      const known = (project.side?.items ?? []).filter((x) => x.status === 'answered' && x.id !== itemId).map((x) => `- ${x.title}: ${x.answer}`).join('\n');
+      const out = await runAgentForJson(project, { role: 'ux_designer', task: 'side_suggest', cwd: dir, label: item.title.toLowerCase(), outputFile: `.harness/tmp/suggest-${itemId}.json`, vars: { title: item.title, ask: item.ask, kind: `${item.kind}${item.kind === 'look' ? (/logo|icon/i.test(item.title) ? ', logo or icon' : ', colours') : ''}`, known: known ? `What the owner has already decided, which your suggestions should fit:\n${known}` : '' } }, SuggestSchema);
+      found = out.suggestions.map((x) => ({ value: x.value, note: x.note || undefined, swatches: x.swatches, svg: x.svg }));
+    } catch {
+      found = undefined;
+    } finally {
+      await removeClean(project.workspace, dir).catch(() => undefined);
+      // The team may have moved on meanwhile: the result goes onto the project as it is now.
+      const now = mustLoad(id);
+      const target = now.side?.items.find((x) => x.id === itemId);
+      if (target) Object.assign(target, { suggesting: undefined, suggestions: found ?? target.suggestions });
+      if (now !== project) for (const r of project.runs) if (!now.runs.some((x) => x.id === r.id)) now.runs.push(r);
+      persist(now);
+      suggesting.delete(id);
+    }
+  })();
+  suggesting.set(id, work);
+  return project;
 }
 
 // ---------- what exists on the market ----------

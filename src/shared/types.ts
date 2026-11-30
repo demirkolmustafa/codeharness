@@ -84,6 +84,9 @@ export type TaskId =
   | 'market_products'
   | 'market_opensource'
   | 'market_practice'
+  | 'side_tasks'
+  | 'side_suggest'
+  | 'polish'
   | 'blocked_report'
   | 'change_triage'
   | 'change_spec'
@@ -331,7 +334,8 @@ export interface Ticket {
   /** Which kind of developer builds this ticket. */
   discipline: Discipline;
   /** A refactor ticket changes structure only; behaviour must stay exactly the same. */
-  kind?: 'feature' | 'refactor';
+  /** `polish`: puts the owner's own decisions (name, colours, wording) in place of the placeholders the team built with. */
+  kind?: 'feature' | 'refactor' | 'polish';
   status: TicketStatus;
   attempts: number;
   acceptanceWritten?: boolean;
@@ -619,6 +623,39 @@ export interface Market {
   decided: boolean;
 }
 
+export const SIDE_KINDS = ['name', 'look', 'words', 'prepare'] as const;
+/** Something only the owner can decide or prepare, which they can do while the team builds. */
+export interface SideItem {
+  id: string;
+  kind: (typeof SIDE_KINDS)[number];
+  title: string;
+  ask: string;
+  why?: string;
+  /** What the team uses until the owner decides. */
+  placeholder?: string;
+  /** For something to prepare: where to get it and what to bring back. */
+  where?: string;
+  suggestible: boolean;
+  suggestions?: { value: string; note?: string; swatches?: string[]; svg?: string }[];
+  /** An agent is writing suggestions for this item right now. */
+  suggesting?: boolean;
+  status: 'open' | 'answered' | 'skipped';
+  answer?: string;
+  /** The picture that goes with the answer, when the owner picked a drawing. */
+  svg?: string;
+  swatches?: string[];
+  answeredAt?: string;
+  /** How the decision reaches the product: the ticket that applies it, or the request made for a later version. */
+  appliedBy?: string;
+}
+
+export interface SideTasks {
+  at: string;
+  items: SideItem[];
+  /** The ticket that put the decisions into the product before testing, once it has been planned. */
+  polish?: string;
+}
+
 export const REQUEST_KINDS = ['fault', 'new'] as const;
 /** Something the owner asks of a product that is already built: a fault to put right, or something new. */
 export interface ChangeRequest {
@@ -731,6 +768,8 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  /** The owner's own list of things to decide or prepare while the team builds. */
+  side?: SideTasks;
   /** Notes left by developers who repaired things outside any ticket: during testing, after the security check, after a pull request. */
   repairNotes?: HandoffNote[];
   blocked?: Blocked;
@@ -871,6 +910,8 @@ export interface Settings {
   confirmVision?: boolean;
   /** Let the research steps search the web and read pages. Without it they can only report from memory. */
   webResearch?: boolean;
+  /** While the team builds, give the owner a list of things only they can decide or prepare. */
+  sideTasks?: boolean;
   /** Look at similar products, open-source projects and user complaints before the specification is written. */
   marketResearch?: boolean;
   /** Two separate reviews per ticket: one against the specification, one against the project's standards. */

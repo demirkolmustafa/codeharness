@@ -1,3 +1,4 @@
+import { SideCard } from './Side.tsx';
 import { StepInCard } from './StepIns.tsx';
 import { WhereItWent } from './ProgressView.tsx';
 import type { Tab } from './Glance.tsx';
@@ -119,6 +120,8 @@ export function ProjectView({ id }: { id: string }) {
           </div>
         )}
       </section>
+
+      <SideCard project={project} onChanged={load} />
 
       <div className="tabs">
         {TABS.filter((t) => t.id !== 'next' || project.spec).map((t) => (

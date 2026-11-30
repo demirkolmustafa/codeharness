@@ -54,7 +54,7 @@ const WEB_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['market_products', 'mark
 const NOTES_FILE = '.harness/tmp/notes.md';
 /** Repairs made outside any ticket. Their notes are kept with the project and handed to the next repair. */
 const REPAIR_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['verify_fix', 'security_fix', 'pr_fix']);
-const TICKET_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['implement', 'fix', 'refactor']);
+const TICKET_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['implement', 'fix', 'refactor', 'polish']);
 
 /** What the agent left for the next person, with anything that looks like a secret taken out. Empty if it left nothing. */
 function readNotes(dir: string): string {
@@ -173,6 +173,8 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'severity_check':
     case 'premortem':
     case 'change_triage':
+    case 'side_tasks':
+    case 'side_suggest':
     case 'blocked_report':
     case 'change_plan':
     case 'vision':
@@ -196,6 +198,7 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
     case 'arch_review':
       return { allow: [] }; // the review proposes; it changes nothing
     case 'implement':
+    case 'polish':
     case 'refactor':
     case 'fix':
       return { allow: ticket?.allowedPaths.length ? ticket.allowedPaths : undefined, deny: ['.harness/', ...contract] };

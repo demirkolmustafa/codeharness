@@ -24,7 +24,7 @@ import { subscribe } from '../core/events.ts';
 import { screensDir, HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
 import { agentsRunning, diaryOf, persist, shotsOf } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
-import { addRequest, editRequest, createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
+import { answerSide, suggestSide, addRequest, editRequest, createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
 import { checkingNow } from '../engine/checks.ts';
 import { DEFAULT_TOOLS, cleanHost } from '../../shared/tools.ts';
 import { BROWSER_PROFILE, checkBrowserTool, chromePath } from '../tools/browser.ts';
@@ -76,6 +76,7 @@ const SettingsBody = z.object({
   mutationTesting: z.boolean().default(true),
   twoPartReview: z.boolean().default(true),
   marketResearch: z.boolean().default(true),
+  sideTasks: z.boolean().default(true),
   webResearch: z.boolean().default(true),
   confirmVision: z.boolean().default(true),
   blockedReports: z.boolean().default(true),
@@ -308,6 +309,8 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     return addRequest(req.params.id, body.kind, body.text);
   });
   app.post<{ Params: { id: string; request: string } }>('/api/projects/:id/requests/:request', async (req) => editRequest(req.params.id, req.params.request, z.object({ action: z.enum(['remove', 'up', 'down']) }).parse(req.body).action));
+  app.post<{ Params: { id: string; item: string } }>('/api/projects/:id/side/:item', async (req) => answerSide(req.params.id, req.params.item, z.object({ answer: z.string().max(2000).optional(), pick: z.number().int().min(0).max(10).optional(), skip: z.boolean().optional() }).parse(req.body)));
+  app.post<{ Params: { id: string; item: string } }>('/api/projects/:id/side/:item/suggest', async (req) => suggestSide(req.params.id, req.params.item));
   app.get<{ Params: { id: string } }>('/api/projects/:id/checking', async (req) => ({ checking: checkingNow(mustLoad(req.params.id).workspace) ?? null }));
   app.post<{ Params: { id: string } }>('/api/projects/:id/visuals', async (req) => redrawVisuals(req.params.id));
 

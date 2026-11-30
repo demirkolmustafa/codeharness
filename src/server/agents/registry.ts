@@ -17,7 +17,7 @@ export function defaultSettings(preferred: AgentId = 'claude'): Settings {
     CLI_IDS.map((id) => [id, { command: CLI_SPECS[id].defaultCommand, extraArgs: [] }]),
   ) as unknown as Settings['agents'];
   const fallbacks = Object.fromEntries(ROLES.map((r) => [r, []])) as unknown as Settings['fallbacks'];
-  return { roles, agents, maxFixAttempts: 3, runTimeoutMinutes: 30, maxQuestionRounds: 6, parallelAgents: DEFAULT_PARALLEL_AGENTS, marketResearch: process.env.CODEHARNESS_DEFAULT_MARKET !== '0', webResearch: true, confirmVision: process.env.CODEHARNESS_DEFAULT_VISION !== '0', blockedReports: process.env.CODEHARNESS_DEFAULT_BLOCKED !== '0', selfRepair: process.env.CODEHARNESS_DEFAULT_BLOCKED !== '0', tools: structuredClone(DEFAULT_TOOLS), shieldCredentials: true, passThroughEnv: [], agentVoice: 'ultracave', profiles: [], fallbacks, limitCooldownMinutes: 60, switchThreshold: 0.95, preferSoonestReset: true, waitForReset: false, maxWaitHours: 12 };
+  return { roles, agents, maxFixAttempts: 3, runTimeoutMinutes: 30, maxQuestionRounds: 6, parallelAgents: DEFAULT_PARALLEL_AGENTS, marketResearch: process.env.CODEHARNESS_DEFAULT_MARKET !== '0', sideTasks: process.env.CODEHARNESS_DEFAULT_SIDE !== '0', webResearch: true, confirmVision: process.env.CODEHARNESS_DEFAULT_VISION !== '0', blockedReports: process.env.CODEHARNESS_DEFAULT_BLOCKED !== '0', selfRepair: process.env.CODEHARNESS_DEFAULT_BLOCKED !== '0', tools: structuredClone(DEFAULT_TOOLS), shieldCredentials: true, passThroughEnv: [], agentVoice: 'ultracave', profiles: [], fallbacks, limitCooldownMinutes: 60, switchThreshold: 0.95, preferSoonestReset: true, waitForReset: false, maxWaitHours: 12 };
 }
 
 export function getSettings(): Settings {

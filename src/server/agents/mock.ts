@@ -316,6 +316,22 @@ export const mockAdapter: AgentAdapter = {
       case 'market_practice':
         write(cwd, out, json({ checked: has('online'), note: '', complaints: [{ text: 'It greets me with the wrong name after I change it.', about: 'HelloBot', source: 'https://example.org/reviews', decision: 'How quickly a changed name must take effect.' }], practices: [{ text: 'Never store a name longer than needed.', source: '', decision: 'Whether names are kept at all.' }] }));
         break;
+      case 'side_tasks':
+        write(cwd, out, json({ items: [
+          { kind: 'name', title: 'A name for the product', ask: 'What should the product be called?', why: 'It is shown in every greeting.', placeholder: 'The working name "Greeter".', suggestible: true },
+          { kind: 'look', title: 'Colours', ask: 'Which colours should it use?', why: 'They set the feel of every screen.', placeholder: 'Plain black on white.', suggestible: true },
+          { kind: 'look', title: 'A logo or icon', ask: 'What should the icon look like?', placeholder: 'A plain letter G.', suggestible: true },
+          { kind: 'prepare', title: 'An account for sending greetings', ask: 'Open an account with the sending service.', why: 'Without it nothing can be sent.', where: '1. Go to the service. 2. Open an account. 3. Put the key in the variable GREET_KEY and answer "done".', suggestible: true },
+        ] }));
+        break;
+      case 'side_suggest':
+        write(cwd, out, json({ suggestions: out.includes('S2') ? [{ value: 'Calm blue', note: 'Quiet and trustworthy.', swatches: ['#ffffff', '#111111', '#2b59c3', 'not-a-colour'] }, { value: 'Warm', swatches: ['red'] }]
+          : out.includes('S3') ? [{ value: 'Wave', note: 'A hand waving.', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="20"/></svg>' }, { value: 'Bad', svg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' }]
+          : [{ value: 'Hallo', note: 'Friendly and short.' }, { value: 'Greetly Two', note: 'Plain.' }] }));
+        break;
+      case 'polish':
+        fs.appendFileSync(path.join(cwd, 'src/greet.js'), `\nexport const NAME = ${JSON.stringify((ctx.ticket?.description.match(/A name for the product: (.+)/)?.[1] ?? 'Greeter').trim())};\n`);
+        break;
       case 'blocked_report': {
         const again = { title: 'Try again with a precise instruction', next: 'The developer makes the greeting read exactly as the example says.', cost: 'One more attempt, a few minutes.', risk: 'The same fault may come back.', sure: 'checked', action: 'retry', note: 'ADVISOR: return exactly "Hello, <name>!" from greet.' };
         const respec = { title: 'Change what the product must do', next: 'The analyst rewrites the example, and the tests follow.', cost: 'A new version of the specification and one more attempt.', risk: 'The product will greet differently from what you first approved.', sure: 'inferred', action: 'spec_change', note: 'Greetings may begin with "Hi".' };
