@@ -28,4 +28,6 @@ Write JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 {"checked":true,"note":"","products":[{"name":"...","url":"https://...","what":"one plain sentence: what it is","who":"who it is for","pricing":"how it charges, in one plain sentence, or empty if not found","strengths":["..."],"weaknesses":["..."]}],"features":[{"name":"a few plain words","what":"one sentence: what a user can do","prevalence":"standard","products":["names of the products above that have it"],"suggested":"later","why":"one sentence, for this owner"}],"differ":"two or three plain sentences","pricing":"one or two plain sentences on how products like this usually charge"}
 ```
 
+`name` is the product's short name as people say it ("Glasp"), at most three words; anything longer, such as a tagline, goes into `what`. Use exactly the same spelling of each name in every feature's `products` list.
+
 Write every sentence for a product owner who is not technical. Done when every product has its address (or `checked` is `false`), and every feature names the products that have it. Change nothing.

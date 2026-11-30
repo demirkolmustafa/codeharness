@@ -747,3 +747,15 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
 
 .iv-multi-hint { margin: 0 0 .1rem; font-size: .85rem; color: var(--muted); }
 .iv-switch { display: inline-block; margin: .1rem 1rem .4rem 0; font-size: .9rem; }
+
+/* The feature map must fit its card whatever the products are called. Product names wrap inside narrow
+   columns; the "(suggested)" mark sits under the choice instead of beside it; and if the card is still
+   too narrow, the table scrolls sideways while the column of choices stays in view. */
+.fmap thead th { white-space: normal; vertical-align: bottom; }
+.fmap thead th.fmap-p { overflow-wrap: anywhere; hyphens: auto; line-height: 1.2; font-size: .74rem; }
+.fmap .fmap-p { width: 4.6rem; min-width: 3.6rem; max-width: 4.6rem; padding-left: .25rem; padding-right: .25rem; }
+.fmap tbody th { min-width: 12rem; }
+.fmap th:last-child, .fmap td:last-child { position: sticky; right: 0; background: var(--panel); width: 9.5rem; box-shadow: -8px 0 8px -8px rgb(0 0 0 / .12); }
+.fmap-choice { min-width: 8.5rem; }
+.fmap-choice label { flex-wrap: wrap; white-space: normal; row-gap: 0; }
+.fmap-choice label small { flex-basis: 100%; padding-left: 1.4rem; font-weight: 400; color: var(--muted); }
