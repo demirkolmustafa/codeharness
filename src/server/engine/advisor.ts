@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { ADVICE_ACTIONS, type AdviceAction, type AdvisorMessage, type Project, type Ticket } from '../../shared/types.ts';
+import { ADVICE_ACTIONS, type AdviceAction, type AdvisorMessage, type Blocked, type Project, type Ticket } from '../../shared/types.ts';
 import { STAGE_INFO } from '../../shared/pipeline.ts';
 import { readRunLog, workDir } from '../core/store.ts';
 import { failureLines } from './checks.ts';
 import { checkoutClean, removeClean, shaOf } from './git.ts';
-import { branchOf, decideGate, isAdvising, isLive, mustLoad, requestTestRewrite, retry, setAdvising } from './orchestrator.ts';
+import { branchOf, decideGate, isAdvising, isLive, mustLoad, onBlocked, requestTestRewrite, retry, setAdvising } from './orchestrator.ts';
+import { getSettings } from '../agents/registry.ts';
 import { persist, runAgentForJson } from './runner.ts';
 
 // The owner's advisor: an independent, read-only agent that can be asked about
@@ -183,7 +184,7 @@ export function askAdvisor(id: string, text: string, council = false): Project {
 }
 
 /** The owner pressed the button of one of the advisor's options. */
-export async function actOnAdvice(id: string, messageId: string, index: number): Promise<Project> {
+export async function actOnAdvice(id: string, messageId: string, index: number, byTeam = false): Promise<Project> {
   if (isAdvising(id)) throw new Error('The advisor is still writing. Wait for it, then choose.');
   const project = mustLoad(id);
   const message = project.advisor?.find((m) => m.id === messageId);
@@ -209,7 +210,7 @@ export async function actOnAdvice(id: string, messageId: string, index: number):
     requestTestRewrite(stuck, note);
     stuck.feedback = 'The acceptance tests of this ticket were found to be wrong or unreliable, and the QA engineer has written them again. Read them before you continue, and make them pass.';
     record(project);
-    return retry(id);
+    return retry(id, '', false, byTeam);
   }
   if (option.action === 'spec_change') {
     const proposal = `Proposed by the owner's advisor and approved by the owner:\n\n${note}`;
@@ -227,6 +228,99 @@ export async function actOnAdvice(id: string, messageId: string, index: number):
     return retry(id);
   }
   record(project);
-  if (option.action === 'retry') return retry(id, note);
+  if (option.action === 'retry') return retry(id, note, false, byTeam);
   return decideGate(id, option.action === 'approve' ? 'approve' : 'changes', note);
 }
+
+// ---------- when the team is blocked ----------
+
+const ReportSchema = z.object({
+  why: z.string().min(1).max(1500),
+  checked: z.array(z.string().max(300)).max(4).default([]),
+  unsure: z.string().max(500).default(''),
+  options: z
+    .array(z.object({ title: z.string().min(1).max(120), next: z.string().max(500).default(''), cost: z.string().max(300).default(''), risk: z.string().max(400).default(''), sure: z.enum(['checked', 'inferred']).catch('inferred'), recommended: z.boolean().optional(), action: z.enum(ADVICE_ACTIONS).default('none'), note: z.string().max(4000).optional() }))
+    .max(4)
+    .default([]),
+});
+
+/** What the team may do by itself: these change nothing the owner approved. Changing the specification, approving or declining never qualifies. */
+const SAFE_ALONE: ReadonlySet<AdviceAction> = new Set(['retry', 'rewrite_tests']);
+
+/** What the harness knows the moment work stops, with no agent involved: where it stopped and which lines name the failure. */
+export function blockFacts(p: Project): Pick<Blocked, 'stage' | 'ticketId' | 'headline' | 'failing' | 'check'> {
+  const t = p.tickets.find((x) => x.status === 'blocked');
+  const stage = STAGE_INFO[p.stage].title;
+  if (t) {
+    const failing = (t.checks ?? []).filter((c) => !c.ok);
+    const lines = failing.flatMap((c) => failureLines(c.output, 3)).slice(0, 4);
+    const review = !failing.length && t.attemptLog?.at(-1)?.outcome === 'review_changes';
+    return {
+      stage: p.stage,
+      ticketId: t.id,
+      check: failing[0]?.name,
+      failing: lines,
+      headline: failing.length
+        ? `Ticket ${t.id}, "${t.title}", is not finished: after ${t.attempts} attempt(s), ${failing.length === 1 ? `its ${failing[0]!.name} check still fails` : `${failing.length} of its checks still fail (${failing.map((c) => c.name).join(', ')})`}.`
+        : review
+          ? `Ticket ${t.id}, "${t.title}", is not finished: after ${t.attempts} attempt(s), the reviewer still asks for changes.`
+          : `Ticket ${t.id}, "${t.title}", is not finished after ${t.attempts} attempt(s).`,
+    };
+  }
+  const error = (p.error ?? 'No reason was recorded.').trim();
+  const first = error.split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').slice(0, 300);
+  return { stage: p.stage, failing: failureLines(error, 4), headline: `The work stopped at the stage "${stage}". ${first}` };
+}
+
+const blockKey = (p: Project) => `${p.stage}:${p.tickets.find((t) => t.status === 'blocked')?.id ?? ''}`;
+
+/**
+ * Work has stopped blocked. Put what the harness knows in front of the owner at
+ * once, have the advisor work out why and what can be done, and, where the
+ * advisor's recommendation changes nothing the owner approved, let the team
+ * try it once by itself before the owner is needed at all.
+ */
+async function explainBlock(id: string): Promise<(() => void) | undefined> {
+  const settings = getSettings();
+  if (settings.blockedReports === false || isAdvising(id)) return undefined;
+  const project = mustLoad(id);
+  if (project.status !== 'failed') return undefined;
+  const key = blockKey(project);
+  const tried = (project.autoTried ?? []).filter((t) => t.key === key);
+  project.blocked = { at: new Date().toISOString(), ...blockFacts(project), status: 'thinking', tried: tried.length ? tried.map(({ title, at }) => ({ title, at })) : undefined };
+  persist(project);
+  setAdvising(id, true);
+  const dir = workDir(project.id, 'advisor');
+  try {
+    await checkoutClean(project.workspace, await shaOf(project.workspace, 'main'), dir);
+    const facts = [project.blocked.headline, project.blocked.failing.length ? `The lines of check output that name the failure:\n${project.blocked.failing.map((l) => `- ${l}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
+    const out = await runAgentForJson(project, { role: 'advisor', task: 'blocked_report', cwd: dir, outputFile: `.harness/tmp/blocked-${Date.now()}.json`, vars: { facts, situation: situation(project), tried: tried.length ? `## What the team already tried by itself\n\n${tried.map((t) => `- ${t.title}`).join('\n')}\n\nIt did not get the team out. Do not recommend the same thing again.` : '' } }, ReportSchema);
+    const now = mustLoad(id);
+    if (now.status !== 'failed' || !now.blocked) return undefined; // the owner acted while the advisor was reading
+    const can = new Set(availableActions(now));
+    const options = out.options.map((o) => ({ ...o, explanation: o.next, action: !can.has(o.action) || ((o.action === 'spec_change' || o.action === 'rewrite_tests') && !o.note?.trim()) ? ('none' as const) : o.action }));
+    const message = say(now, { from: 'advisor', text: `**Why the team is blocked**\n\n${out.why}${out.checked.length ? `\n\n**What I checked**\n\n${out.checked.map((c) => `- ${c}`).join('\n')}` : ''}${out.unsure ? `\n\n**What I am not sure of**\n\n- ${out.unsure}` : ''}`, options, stateKey: stateKey(now) });
+    Object.assign(now.blocked, { status: 'ready', why: out.why, checked: out.checked, unsure: out.unsure || undefined, messageId: message.id });
+    const pick = options.findIndex((o) => o.recommended);
+    const choice = options[pick];
+    if (settings.selfRepair !== false && tried.length === 0 && choice && SAFE_ALONE.has(choice.action)) {
+      // One try, by the team itself, at the advisor's own recommendation. The owner sees afterwards what was done.
+      const at = new Date().toISOString();
+      now.autoTried = [...(now.autoTried ?? []), { key, title: choice.title, at }];
+      now.selfRepairs = [...(now.selfRepairs ?? []), { at, stage: now.stage, ticketId: now.blocked.ticketId, title: choice.title, headline: now.blocked.headline }].slice(-40);
+      persist(now);
+      return () => void actOnAdvice(id, message.id, pick, true).catch(() => undefined);
+    }
+    persist(now);
+  } catch {
+    const now = mustLoad(id);
+    if (now.blocked) now.blocked.status = 'none'; // the plain facts and the ordinary buttons are still there
+    persist(now);
+  } finally {
+    await removeClean(project.workspace, dir).catch(() => undefined);
+    setAdvising(id, false);
+  }
+  return undefined;
+}
+
+onBlocked(explainBlock);

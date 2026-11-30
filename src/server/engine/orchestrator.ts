@@ -220,9 +220,25 @@ export async function createProject(input: { name: string; idea: string; autonom
 const active = new Map<string, Promise<void>>();
 
 /** Start the engine for a project unless it is already working on it. */
+/**
+ * What to do when work stops blocked: explain it to the owner, and perhaps try
+ * a way out. Set by the advisor module. It may hand back one more thing to do
+ * once the engine has let go of the project, such as trying again.
+ */
+let afterBlocked: ((id: string) => Promise<(() => void) | undefined>) | undefined;
+export const onBlocked = (handler: typeof afterBlocked): void => { afterBlocked = handler; };
+
 export function kick(id: string): void {
   if (active.has(id)) return;
-  const done = loop(id).finally(() => active.delete(id));
+  let then: (() => void) | undefined;
+  const done = loop(id)
+    .then(async () => { then = loadProject(id)?.status === 'failed' ? await afterBlocked?.(id).catch(() => undefined) : undefined; })
+    .finally(() => active.delete(id))
+    .then(() => {
+      then?.();
+      // Something asked for the work to go on while the block was being explained.
+      if (loadProject(id)?.status === 'idle') kick(id);
+    });
   active.set(id, done);
 }
 
@@ -532,7 +548,7 @@ export function submitAnswers(id: string, answers: Record<string, string>, finis
 }
 
 /** `note`: what the owner wants the team to know before it tries again. It goes to the developer of every ticket that was stuck. */
-export function retry(id: string, note = '', rewriteTests = false): Project {
+export function retry(id: string, note = '', rewriteTests = false, byTeam = false): Project {
   notWhileAdvising(id);
   const project = mustLoad(id);
   if (project.status !== 'failed') throw new Error('Only a failed project can be retried.');
@@ -550,6 +566,14 @@ export function retry(id: string, note = '', rewriteTests = false): Project {
     if (t.status === 'blocked' && t.attemptLog?.length) t.attemptLog.at(-1)!.tree = ''; // the owner asked again, so an unchanged attempt is not held against the next one // the owner asked for another go: a fresh set of attempts
     if (t.status === 'blocked' || t.status === 'in_progress') t.status = 'todo';
   }
+  // The owner stepping in settles the block; the team trying by itself is remembered, so it does not try the same way twice.
+  if (byTeam) {
+    const waited = project.waits?.at(-1);
+    if (waited && !waited.to && waited.kind === 'failed') waited.self = true;
+  } else {
+    project.autoTried = undefined;
+  }
+  project.blocked = undefined;
   // With no ticket stuck, what the owner wrote is for whoever repairs the checks of the stage that stopped.
   if (note.trim() && !project.tickets.some((t) => t.feedback?.includes(note.trim()))) project.repairNote = note.trim();
   project.status = 'idle';

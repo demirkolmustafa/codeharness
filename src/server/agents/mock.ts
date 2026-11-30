@@ -223,7 +223,7 @@ export const mockAdapter: AgentAdapter = {
           write(cwd, 'node_modules/local-helper.js', "export const hello = (n) => `Hello, ${n}!`;\n");
           write(cwd, 'src/greet.js', "import { hello } from '../node_modules/local-helper.js';\n\nexport function greet(name) {\n  if (typeof name !== 'string' || name.trim() === '') throw new Error('name is required');\n  return hello(name.trim());\n}\n");
           write(cwd, 'test/greet.test.js', "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { greet } from '../src/greet.js';\n\ntest('greets by name', () => {\n  assert.equal(greet('Ada'), 'Hello, Ada!');\n});\n");
-        } else if (has('stuck')) {
+        } else if (has('stuck') || (has('needshint') && !(exists('.harness/tmp/handoff.md') && fs.readFileSync(path.join(cwd, '.harness/tmp/handoff.md'), 'utf8').includes('ADVISOR')))) {
           // Scenario: every attempt produces the same wrong code.
           write(cwd, 'src/greet.js', "export function greet(name) {\n  return `Hi ${name}`;\n}\n");
           write(cwd, 'test/greet.test.js', `import test from 'node:test';\ntest('placeholder ${Date.now()}', () => {});\n`);
@@ -310,6 +310,12 @@ export const mockAdapter: AgentAdapter = {
       case 'market_practice':
         write(cwd, out, json({ checked: has('online'), note: '', complaints: [{ text: 'It greets me with the wrong name after I change it.', about: 'HelloBot', source: 'https://example.org/reviews', decision: 'How quickly a changed name must take effect.' }], practices: [{ text: 'Never store a name longer than needed.', source: '', decision: 'Whether names are kept at all.' }] }));
         break;
+      case 'blocked_report': {
+        const again = { title: 'Try again with a precise instruction', next: 'The developer makes the greeting read exactly as the example says.', cost: 'One more attempt, a few minutes.', risk: 'The same fault may come back.', sure: 'checked', action: 'retry', note: 'ADVISOR: return exactly "Hello, <name>!" from greet.' };
+        const respec = { title: 'Change what the product must do', next: 'The analyst rewrites the example, and the tests follow.', cost: 'A new version of the specification and one more attempt.', risk: 'The product will greet differently from what you first approved.', sure: 'inferred', action: 'spec_change', note: 'Greetings may begin with "Hi".' };
+        write(cwd, out, json({ why: 'The greeting does not yet read as the approved example says it must.', checked: ['The failing test', 'The approved example'], unsure: '', options: has('advisespec') ? [{ ...respec, recommended: true }, again] : [{ ...again, recommended: true }, respec, { title: 'Look at the ticket yourself', next: 'Open the Tickets tab.', cost: 'Your time.', risk: 'None.', sure: 'inferred', action: 'approve' }] }));
+        break;
+      }
       case 'change_triage':
         write(cwd, out, json({ size: has('bigchange') ? 'large' : 'small', summary: 'People can ask for the greeting in capital letters.', questions: [{ id: 'q1', title: 'How loud', question: 'Should the loud greeting be all capitals?', why: 'It decides what people see.', options: ['Yes', 'No'], recommended: 'Yes' }] }));
         break;

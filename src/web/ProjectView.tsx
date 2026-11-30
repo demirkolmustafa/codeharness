@@ -1,3 +1,4 @@
+import { BlockedPanel, SelfRepairNote } from './Blocked.tsx';
 import { ChangeHosts } from './Tools.tsx';
 import { FeatureMap, MarketFindings } from './MarketView.tsx';
 import { ProofCard } from './Proof.tsx';
@@ -74,13 +75,12 @@ export function ProjectView({ id }: { id: string }) {
           <span className="muted">{STAGE_INFO[project.stage].plain}</span>
         </div>
         {(project.status === 'running' || project.status === 'idle') && <TeamBoard project={project} compact />}
+        {(project.status === 'running' || project.status === 'idle') && <SelfRepairNote project={project} />}
         {(project.status === 'running' || project.status === 'idle') && <Working project={project} />}
         {project.status === 'awaiting_answers' && <Interview key={project.questions.length} project={project} onSubmit={(answers, finish) => act(() => api.answers(id, answers, finish))} />}
         {project.status === 'awaiting_approval' && project.gate && <GatePanel key={project.gate.id ?? `${project.gate.stage}${project.gate.ticketId ?? ''}${project.gate.title}`} project={project} onAsk={askAdvisor} onDecide={(d, f, sel, ch) => act(() => api.gate(id, d, f, sel, ch))} onExplain={() => act(() => api.explainGate(id))} />}
         {project.status === 'failed' && (
-          <div>
-            <h3>The team is blocked</h3>
-            <pre className="log short">{project.error}</pre>
+          <BlockedPanel project={project} busy={project.blocked?.status === 'thinking'} onAct={(messageId, option) => act(() => api.actOnAdvice(id, messageId, option))}>
             <p className="muted">Retrying continues from the last saved point: work that already finished is checked, not redone. If it keeps failing, open the Activity tab and read the last run's log.</p>
             <label className="field">
               <span>Anything the team should know before it tries again? (optional)</span>
@@ -89,7 +89,7 @@ export function ProjectView({ id }: { id: string }) {
             <button className="btn primary" onClick={() => act(() => api.retry(id, retryNote).then(() => setRetryNote('')))}>{retryNote.trim() ? 'Retry with this note' : 'Retry from here'}</button>
             {project.tickets.some((t) => t.status === 'blocked' && t.examples.length > 0) && <button className="btn" title="Use this when the test itself looks wrong or unreliable. The QA engineer, not the developer, checks and corrects the test; the specification is not changed. What you typed above is passed on as the reason." onClick={() => act(() => api.retry(id, retryNote, true).then(() => setRetryNote('')))}>The test looks wrong: have the QA engineer check it</button>}
             <button className="btn" onClick={() => askAdvisor('The team is blocked. Help me understand why, what my options are, and what you recommend.')}>Ask the advisor about this</button>
-          </div>
+          </BlockedPanel>
         )}
         {project.status === 'done' && (
           <div>

@@ -75,6 +75,8 @@ const SettingsBody = z.object({
   mutationTesting: z.boolean().default(true),
   twoPartReview: z.boolean().default(true),
   marketResearch: z.boolean().default(true),
+  blockedReports: z.boolean().default(true),
+  selfRepair: z.boolean().default(true),
   tools: z.object({ browser: z.object({ enabled: z.boolean(), roles: z.array(z.enum(ROLES)).max(20), profile: z.enum(['clean', 'signed_in']), show: z.boolean() }) }).default(DEFAULT_TOOLS),
   research: z.boolean().default(true),
   designTwice: z.boolean().default(true),

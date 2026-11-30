@@ -50,6 +50,7 @@ export function StepInCard({ project }: { project: Project }) {
           </ul>
         </details>
       )}
+      {s.selfRepaired > 0 && <p className="muted small">{s.selfRepaired} more time(s) the team was blocked and got out by itself, on its advisor's recommendation. Those are not counted above, because you were not needed.</p>}
       {s.approximate && <p className="muted small">Some stops on this project were recorded before the harness kept the reason. Those are counted as planned approvals, so the unplanned number may be a little low.</p>}
     </section>
   );

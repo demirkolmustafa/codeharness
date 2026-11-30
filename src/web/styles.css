@@ -632,3 +632,20 @@ details.tech { margin: 0 .2rem .4rem; } details.tech > summary { cursor: pointer
 .tool-steps { margin: .4rem 0; padding-left: 1.2rem; display: grid; gap: .3rem; }
 
 .row-check { display: flex; gap: .45rem; align-items: baseline; margin: .5rem 0; }
+
+.blocked-headline { font-size: 1.1rem; font-weight: 600; margin: .3rem 0 .7rem; }
+.blocked-where { display: flex; flex-wrap: wrap; gap: .5rem; align-items: stretch; margin: .5rem 0 1rem; }
+.where-step { border: 1px solid var(--line); border-radius: 8px; padding: .35rem .7rem; display: grid; }
+.where-step small { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.where-step.stop { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+.where-arrow { align-self: center; color: var(--muted); font-size: 1.3rem; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .8rem; margin: .5rem 0 1rem; }
+.choice-card { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; display: grid; gap: .5rem; align-content: start; }
+.choice-card.recommended { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok) inset; }
+.choice-card.chosen { opacity: .75; }
+.choice-title { font-weight: 700; display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.choice-card dl { margin: 0; display: grid; gap: .4rem; }
+.choice-card dt { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.choice-card dd { margin: 0; font-size: .92rem; }
+.choice-card .btn { justify-self: start; }
+.blocked-lines { list-style: none; padding: 0; margin: 0 0 .5rem; display: grid; gap: .2rem; } .blocked-lines code { overflow-wrap: anywhere; }

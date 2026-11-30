@@ -346,6 +346,8 @@ export interface StepIns {
   by: Record<NonNullable<Wait['why']>, number>;
   /** Approvals the owner answered with "request changes". */
   sentBack: number;
+  /** Blocks the team got out of by itself, without the owner. Not counted as step-ins. */
+  selfRepaired: number;
   ticketsDone: number;
   /** Finished tickets that went from the plan to the main version without the owner being needed for them at all. */
   ticketsUntouched: number;
@@ -356,7 +358,8 @@ export interface StepIns {
 
 /** How often the owner had to step in, and whether each time was part of the plan or a rescue. */
 export function stepIns(project: Pick<Project, 'waits' | 'tickets'>, now = Date.now()): StepIns {
-  const waits = project.waits ?? [];
+  const all = project.waits ?? [];
+  const waits = all.filter((w) => !w.self);
   const events: StepIn[] = waits.map((w) => {
     const why = whyOf(w);
     return { at: w.from, why, planned: !UNPLANNED.has(why), what: w.what ?? (why === 'blocked' ? 'The work was blocked.' : why === 'questions' ? 'Questions for you' : 'An approval'), ticketId: w.ticketId, seconds: secs(w.from, w.to, now), sentBack: w.outcome === 'changes' };
@@ -370,6 +373,7 @@ export function stepIns(project: Pick<Project, 'waits' | 'tickets'>, now = Date.
     unplanned: by.asked + by.stopped + by.blocked,
     by,
     sentBack: events.filter((e) => e.sentBack).length,
+    selfRepaired: all.length - waits.length,
     ticketsDone: done.length,
     ticketsUntouched: done.filter((t) => !touched.has(t.id)).length,
     approximate: waits.some((w) => w.why === undefined && w.kind === 'awaiting_approval'),

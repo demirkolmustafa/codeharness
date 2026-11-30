@@ -10,3 +10,4 @@ process.env.CODEHARNESS_MOCK_DELAY_MS = '0';
 process.env.CODEHARNESS_MOCK_IDEAS = '0';
 process.env.CODEHARNESS_DEFAULT_AGENTS = '1'; // one agent at a time unless a test asks for more, so the order of events is fixed
 process.env.CODEHARNESS_DEFAULT_MARKET = '0'; // market research only where a test switches it on
+process.env.CODEHARNESS_DEFAULT_BLOCKED = '0'; // blocked reports and self-repair only where a test switches them on

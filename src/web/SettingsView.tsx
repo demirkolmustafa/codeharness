@@ -283,6 +283,20 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
             <small>One reviewer checks only that the ticket does what the specification asks. A second checks only how the code is written: the project's own standards, plus twelve well-known signs of code that will be hard to change. Kept apart so that neither hides the other. This roughly doubles the review runs per ticket.</small>
           </span>
         </label>
+        <label className={`choice ${settings.blockedReports !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.blockedReports !== false} onChange={(e) => edit((d) => { d.blockedReports = e.target.checked; })} />
+          <span>
+            <strong>Explain every block without being asked</strong>
+            <small>When the team is blocked, your advisor reads the project and writes why, and what you can do, as cards with buttons. It is there when you open the page. Costs one run of the advisor's model each time something blocks.</small>
+          </span>
+        </label>
+        <label className={`choice ${settings.selfRepair !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.selfRepair !== false} disabled={settings.blockedReports === false} onChange={(e) => edit((d) => { d.selfRepair = e.target.checked; })} />
+          <span>
+            <strong>Let the team try the advisor's fix once by itself</strong>
+            <small>If the advisor recommends trying again with a precise instruction, or having the QA engineer re-check a test, the team does that once before stopping for you. It never changes the specification, spends money or approves anything on its own. You see afterwards what it tried. Needs the setting above.</small>
+          </span>
+        </label>
         <label className={`choice ${settings.marketResearch !== false ? 'selected' : ''}`}>
           <input type="checkbox" checked={settings.marketResearch !== false} onChange={(e) => edit((d) => { d.marketResearch = e.target.checked; })} />
           <span>

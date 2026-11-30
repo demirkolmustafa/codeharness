@@ -83,6 +83,7 @@ export type TaskId =
   | 'market_products'
   | 'market_opensource'
   | 'market_practice'
+  | 'blocked_report'
   | 'change_triage'
   | 'change_spec'
   | 'change_design'
@@ -486,6 +487,33 @@ export interface AdvisorOption {
   action: AdviceAction;
   /** The instruction passed to the team if the owner chooses this. */
   note?: string;
+  /** In a report on blocked work: what the team does next, what it costs, what could go wrong, and whether the advisor verified it. */
+  next?: string;
+  cost?: string;
+  risk?: string;
+  sure?: 'checked' | 'inferred';
+}
+
+/** Why the team is blocked and what can be done, written for the owner in place of an error log. */
+export interface Blocked {
+  at: string;
+  /** Where it stopped: the stage, and the ticket if one is stuck. */
+  stage: StageId;
+  ticketId?: string;
+  /** What the harness itself knows, shown at once. */
+  headline: string;
+  /** The lines of check output that name what failed. */
+  failing: string[];
+  check?: string;
+  /** `thinking` while the advisor reads; `ready` with a report; `none` if no report could be written. */
+  status: 'thinking' | 'ready' | 'none';
+  why?: string;
+  checked?: string[];
+  unsure?: string;
+  /** The advisor's message that carries the choices; their buttons act through it. */
+  messageId?: string;
+  /** What the team already tried by itself for this block, before stopping for the owner. */
+  tried?: { title: string; at: string }[];
 }
 
 export interface AdvisorMessage {
@@ -621,6 +649,8 @@ export interface Wait {
   gateId?: string;
   /** What the owner did with an approval. */
   outcome?: 'approved' | 'changes';
+  /** The team got out of this block by itself; the owner was not needed. */
+  self?: boolean;
 }
 
 export interface DiaryLine {
@@ -678,6 +708,11 @@ export interface Project {
   /** Acceptance test files written by the QA engineer. Developers may never change these. */
   protectedTests?: string[];
   refactoring?: Refactoring;
+  blocked?: Blocked;
+  /** Blocks the team already tried to get out of by itself, so it does not try twice. Cleared when the owner acts. */
+  autoTried?: { key: string; title: string; at: string }[];
+  /** Every time the team got itself out of a block, for the owner to see afterwards. */
+  selfRepairs?: { at: string; stage: StageId; ticketId?: string; title: string; headline: string }[];
   /** Sites other than this computer where agents with a browser may change things, because the owner unlocked them for this project. */
   changeHosts?: string[];
   market?: Market;
@@ -799,6 +834,10 @@ export interface Settings {
   codexSandboxNetwork?: boolean;
   /** Abilities beyond files and commands that chosen roles are handed, such as a real browser. */
   tools?: ToolSettings;
+  /** When the team is blocked, have the advisor explain why and lay out the choices without being asked. */
+  blockedReports?: boolean;
+  /** Let the team carry out the advisor's recommendation once by itself, when that changes nothing the owner approved. */
+  selfRepair?: boolean;
   /** Look at similar products, open-source projects and user complaints before the specification is written. */
   marketResearch?: boolean;
   /** Two separate reviews per ticket: one against the specification, one against the project's standards. */
