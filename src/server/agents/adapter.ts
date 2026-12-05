@@ -9,6 +9,8 @@ export interface McpServer {
   env: Record<string, string>;
   /** Tools of this server the agent must not be given. */
   forbidden?: string[];
+  /** How long one call to this server may take, where it must wait for a person. */
+  timeoutMs?: number;
 }
 
 export interface AgentRunRequest {
@@ -26,6 +28,10 @@ export interface AgentRunRequest {
   web?: boolean;
   /** Tool servers to hand the agent for this run. An agent that cannot take them ignores them; the harness only passes them to those that can. */
   mcp?: McpServer[];
+  /** Ask the owner for permission to change something on a real site, and wait for the answer. Real coding tools are handed a tool for this; the simulated agent calls it directly. */
+  askOwner?: (input: { site: string; action: string; why: string }) => Promise<{ status: string; note?: string }>;
+  /** The question the guard on a real agent's browser puts to the harness before it lets a change out to a site. The simulated agent's pretend browser asks it the same way, so the same answer is enforced. */
+  mayChange?: (request: { host: string; method: string; path: string }) => boolean;
   /** Called with the tool's process id once it has started. */
   onStart?: (pid: number, command: string) => void;
   onOutput: (chunk: string) => void;

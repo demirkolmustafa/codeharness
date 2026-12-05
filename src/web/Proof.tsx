@@ -1,11 +1,13 @@
-import type { Example, Ticket } from '../shared/types.ts';
+import type { Example, Project, Ticket } from '../shared/types.ts';
+import { RealProof } from './Real.tsx';
 
 /**
  * For each thing a ticket had to make true: what was required, which check
  * showed it, and on which exact version. Three boxes a person can read left to
- * right, so "is it really done?" is answered without opening a log.
+ * right, so "is it really done?" is answered without opening a log. Under each
+ * row: whether it was shown on the real thing, or only on a copy the team made.
  */
-export function ProofCard({ ticket, examples }: { ticket: Ticket; examples: Example[] }) {
+export function ProofCard({ ticket, examples, real }: { ticket: Ticket; examples: Example[]; real?: Project['real'] }) {
   const mine = examples.filter((e) => ticket.examples.includes(e.id));
   if (mine.length === 0) return null;
   const ev = ticket.evidence;
@@ -17,7 +19,8 @@ export function ProofCard({ ticket, examples }: { ticket: Ticket; examples: Exam
         const r = ticket.exampleResults?.[e.id];
         const state = r?.state ?? 'not_seen';
         return (
-          <div key={e.id} className={`proof ${state}`}>
+          <div key={e.id} className="proof-group">
+          <div className={`proof ${state}`}>
             <div className="proof-step">
               <span className="proof-k">1. What was required</span>
               <strong>{e.id} {e.title}</strong>
@@ -46,6 +49,8 @@ export function ProofCard({ ticket, examples }: { ticket: Ticket; examples: Exam
                 <><strong>Nothing checked yet</strong><span className="muted small">A version is named here once the checks have run.</span></>
               )}
             </div>
+          </div>
+          <RealProof project={{ real }} exampleId={e.id} />
           </div>
         );
       })}

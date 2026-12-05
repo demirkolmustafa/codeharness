@@ -73,7 +73,7 @@ For real projects, install and sign in to at least one coding agent (Claude Code
 5. Testers find serious problems that the capped rounds of automatic fixes did not resolve.
 6. Following the documentation still fails after the capped rounds of corrections.
 
-**Any model in any role.** The harness does not call models itself. Each role is assigned an agent CLI and optionally a model. OpenCode covers direct API keys and local models; the others use your existing subscriptions. The harness stores no API keys.
+**Any model in any role.** The harness does not call models itself. Each role is assigned an agent CLI and optionally a model. OpenCode covers direct API keys and local models; the others use your existing subscriptions. The harness stores no key for a model unless you add one yourself under **Agents & settings**. Keys for the outside services a product uses are kept per project (see *Real sites and services*).
 
 **Brakes that do not depend on an agent behaving.**
 
@@ -105,6 +105,32 @@ Use it before trusting a change of model or prompt. A case measures the develope
 ## What agents can reach
 
 Agents are started without credentials unrelated to their job (cloud accounts, source hosting, databases, the SSH agent), and a project's own test commands are started with none at all. Each run's log lists the variable names withheld; you can pass specific ones through in settings. This is removal from the environment, not a sandbox: files in your home folder are still readable.
+
+## Real sites and services
+
+A product that works with something outside your computer (a site it reads or acts on, a service it calls) is built and tested against copies of it, because a test must give the same answer every time. That is also how a product can pass every test and still not work: the copy was written from memory, and the real place is different. Three steps close that gap. None of them can hold a project up.
+
+| When | Who | What |
+|---|---|---|
+| After the architecture | Architect | Lists the real sites and services the product depends on, and the keys it needs. You see the list at the architecture approval and under **The real thing** on the Overview tab, where you can untick a place or add one |
+| Before the plan | QA engineer | Opens each place and writes down what is really there (`docs/real-world.md`). The planner and the developers build against that file |
+| With the finished product, in every round of testing | QA engineer | Tries the product on the real places. What fails goes to the developers like any other finding |
+
+- **What you switch on.** Under **Agents & settings**, give the QA engineer the browser: a clean one, or one you sign in to once in a window the harness opens (a profile of its own, apart from your everyday browser). Without a browser, or without a key a service needs, the step does not run and the project carries on. The result is then marked "on a copy only", with the reason and what you can do about it.
+- **"Real or copy" on every proof.** Each example on a ticket carries one of four labels: *nothing outside involved*, *also on the real thing*, *fails on the real thing* or *on a copy only*.
+- **The harness counts for itself.** A guard on the tester's browser writes down every page that opened, every request it stopped and every change it let through. A site where no page opened is not counted as seen, whatever the tester reports. A service is called from a program and not from the browser, so there the harness has no count of its own and says "as the tester reports".
+- **A change on a real site needs your yes.** An agent's browser may read any page. Anything that would change something on a site other than this computer (posting, sending, saving, buying) is stopped until you allow it. The agent asks, and a card appears at the top of the project page with three answers: allow this one step (open for five minutes), allow the site for the whole project, or no. A request nobody answers ends after ten minutes, and the agent carries on without that step. The record shows what the browser really sent while the permission was open.
+- **Keys.** A key for an outside service is stored per project, in a file only your user can read (`secrets.json` in the project's data folder). After you store it, only its last four characters are shown. Keys are handed only to the two steps that go to the real places, as a file that is deleted after the run. They are taken out of logs, diaries and reports, and out of any file an agent tries to commit.
+
+**Limits.**
+
+- This is a brake, not a wall. The guard covers ordinary web requests from the browser the harness hands out. It does not cover connections that stay open (web sockets), and an agent also has a command line, which is not behind the guard.
+- While a permission is open, the site's own pages can send their background requests too (visit counters and the like). The guard cannot tell those from the step the agent asked for. The record lists everything that was sent.
+- An agent that was handed a key can read it, and what an agent reads goes to the company whose model it uses. Use keys made for testing, with the smallest rights and the lowest spending limit the service offers.
+- The harness cannot tell whether a site's terms allow automated use. Check that yourself, and prefer a test account to your own.
+- Asking for permission works with Claude Code. With Codex the browser's changes to a real site are simply blocked. Gemini CLI and OpenCode are not handed a browser.
+- A product that is a browser extension is not installed in the tester's browser. The tester runs the extension's page code on the real page instead, and says so in its report.
+- You can switch the three steps off under **Agents & settings** (*Check the product on the real thing*).
 
 ## Several agents at once
 
@@ -183,7 +209,9 @@ The `playbook/` folder is plain Markdown. `playbook/roles/` says how each agent 
 
 ## What has and has not been verified
 
-- Verified: the full pipeline with simulated agents, the four hard stops, tamper reversal and account switching (17 automated tests and browser walkthroughs); a real task through the **Claude Code** adapter, including its usage and limit data.
+- Verified: the full pipeline with simulated agents, the hard stops, tamper reversal and account switching (the automated tests, `npm test`, and browser walkthroughs); a real task through the **Claude Code** adapter, including its usage and limit data.
+- Verified with a real agent, on a stand-in site: the steps under *Real sites and services* were run with Claude Code (its small model) and a real browser against a small site started on the same computer, which the harness treats as an outside site. The first look found where the page differed from the design. The check of the finished product found the fault that this difference causes. A comment reached the site only after the permission was given, also when the answer took two and a half minutes, and not at all after a "no". The page's own background request was stopped until then.
+- Not yet verified for those steps: a site on the internet, a browser you signed in to, a real service called with a stored key, and Codex as the tester.
 - Not yet verified with a live run: the **Codex**, **Gemini CLI** and **OpenCode** adapters. Their command-line flags were taken from each tool's `--help` (Codex 0.172.0, Gemini CLI 0.71.1, OpenCode 1.19.6), but they have not been run signed-in. Expect to adjust `src/server/agents/cli.ts` or the *extra arguments* setting.
 - Not yet run: a complete real project with real models end to end.
 

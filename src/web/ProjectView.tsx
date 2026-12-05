@@ -6,6 +6,7 @@ import { BlockedPanel, SelfRepairNote } from './Blocked.tsx';
 import { ChangeHosts } from './Tools.tsx';
 import { Competitors, FeatureMap, MarketFindings, OwnFeatures } from './MarketView.tsx';
 import { ProofCard } from './Proof.tsx';
+import { ApprovalCards, RealCard } from './Real.tsx';
 import { RequestsCard } from './Requests.tsx';
 import { Journey, Scorecard, TeamBoard } from './Glance.tsx';
 import { GlossaryContext, Md, parseGlossary } from './Md.tsx';
@@ -74,6 +75,8 @@ export function ProjectView({ id }: { id: string }) {
         </label>
       </header>
 
+      <ApprovalCards project={project} onChanged={load} />
+
       <Journey project={project} docs={docs} onOpen={setTab} />
 
       <section className={`card now ${project.status}`}>
@@ -135,6 +138,7 @@ export function ProjectView({ id }: { id: string }) {
 
       {/* Overview: how far along is it, and is it good? */}
       {tab === 'overview' && <Scorecard project={project} />}
+      {tab === 'overview' && <RealCard project={project} docs={docs} onChanged={load} />}
       {tab === 'overview' && <ProgressView project={project} />}
       {tab === 'overview' && project.environment && project.environment.problems.length > 0 && project.status !== 'done' && (
         <details className="banner warn env-note tech-only">
@@ -149,7 +153,7 @@ export function ProjectView({ id }: { id: string }) {
 
       {/* How it is built: how is it put together? */}
       {tab === 'built' && <ArchitectureView project={project} onChanged={load} />}
-      {tab === 'built' && <Tickets tickets={project.tickets} examples={project.examples} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
+      {tab === 'built' && <Tickets tickets={project.tickets} examples={project.examples} real={project.real} runs={project.runs} asking={[project.gate, ...(project.pendingGates ?? [])].filter((g) => g?.escalation && g.ticketId).map((g) => g!.ticketId!)} />}
 
       {/* History: what happened, and how much was I needed? Rarely opened things are folded. */}
       {tab === 'history' && <StepInCard project={project} />}
@@ -375,7 +379,7 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
         <details className="evidence tech-only">
           <summary>Technical details of this ticket</summary>
           <StepStrip ticket={ticket} runs={project.runs} asking />
-          <TicketDetail ticket={ticket} examples={project.examples} />
+          <TicketDetail ticket={ticket} examples={project.examples} real={project.real} />
         </details>
       )}
       {ticket && !esc && <Pictures projectId={project.id} ticket={ticket} />}
@@ -383,7 +387,7 @@ function GatePanel({ project, onDecide, onExplain, onAsk }: { project: Project; 
       {ticket && !esc && (
         <details className="evidence">
           <summary>Technical details: the ticket as written for developers, the files, the full review and the check results</summary>
-          <TicketDetail ticket={ticket} examples={project.examples} />
+          <TicketDetail ticket={ticket} examples={project.examples} real={project.real} />
         </details>
       )}
       {(gate.stage === 'verify' || gate.stage === 'security') && <Scorecard project={project} />}
@@ -525,7 +529,7 @@ function Documents({ id, docs }: { id: string; docs: string[] }) {
 
 const COLUMNS: TicketStatus[] = ['todo', 'in_progress', 'awaiting_approval', 'done', 'blocked'];
 
-function Tickets({ tickets, examples, runs, asking }: { tickets: Ticket[]; examples: Example[]; runs: Run[]; asking: string[] }) {
+function Tickets({ tickets, examples, real, runs, asking }: { tickets: Ticket[]; examples: Example[]; real: Project['real']; runs: Run[]; asking: string[] }) {
   const [view, setView] = useState<'board' | 'plan' | 'timeline'>('board');
   const [openId, setOpenId] = useState<string>();
   const open = tickets.find((t) => t.id === openId);
@@ -564,14 +568,14 @@ function Tickets({ tickets, examples, runs, asking }: { tickets: Ticket[]; examp
             <h3>{open.id} · {open.title}</h3>
             <button type="button" className="link" onClick={() => setOpenId(undefined)}>Close</button>
           </div>
-          <TicketDetail ticket={open} examples={examples} />
+          <TicketDetail ticket={open} examples={examples} real={real} />
         </section>
       )}
     </div>
   );
 }
 
-function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[] }) {
+function TicketDetail({ ticket, examples, real }: { ticket: Ticket; examples: Example[]; real: Project['real'] }) {
   const mine = examples.filter((e) => ticket.examples.includes(e.id));
   return (
     <div className="ticket-detail">
@@ -615,7 +619,7 @@ function TicketDetail({ ticket, examples }: { ticket: Ticket; examples: Example[
           {ticket.diagnosis.disputed && <p className="small"><strong>Two models disagreed about this.</strong> {ticket.diagnosis.disputed}</p>}
         </div>
       )}
-      <ProofCard ticket={ticket} examples={examples} />
+      <ProofCard ticket={ticket} examples={examples} real={real} />
       {ticket.allowedPaths.length > 0 && <div className="paths muted small tech-only"><span>May change:</span>{ticket.allowedPaths.map((p) => <code key={p}>{p}</code>)}</div>}
       {ticket.dependsOn.length > 0 && <p className="muted small">Depends on: {ticket.dependsOn.join(', ')}</p>}
       {ticket.checks && (
@@ -679,7 +683,7 @@ function FragmentRow({ run, id, open, toggle }: { run: Run; id: string; open: bo
         <td>{run.agent}{run.profile ? ` (${run.profile})` : ''}{run.model ? ` · ${run.model}` : ''}</td>
         <td>{run.endedAt ? `${Math.round((new Date(run.endedAt).getTime() - new Date(run.startedAt).getTime()) / 1000)}s` : '…'}</td>
         <td>{run.usage ? `${((run.usage.inputTokens ?? 0) + (run.usage.outputTokens ?? 0)).toLocaleString()}` : <span className="muted">n/a</span>}</td>
-        <td><span className={`pill ${run.status === 'ok' ? 'ok' : run.status === 'error' ? 'bad' : 'off'}`}>{run.status}</span> {run.note && <span className="muted small">{run.note}</span>}</td>
+        <td><span className={`pill ${run.status === 'ok' ? 'ok' : run.status === 'error' ? 'bad' : 'off'}`}>{run.status}</span> {run.note && <span className="muted small">{run.note}</span>}{run.visits && run.visits.length > 0 && <span className="muted small run-visits"> Its browser, as the harness counted: {run.visits.map((v) => `${v.host}: ${v.pages} page(s) opened${v.walls ? `, ${v.walls} of them a sign-in page` : ''}${v.blocked ? `, ${v.blocked} change(s) stopped` : ''}${v.changes ? `, ${v.changes} change(s) sent with your permission` : ''}`).join('; ')}.</span>}</td>
         <td><button className="btn small" onClick={toggle}>{open ? 'Hide log' : 'Log'}</button></td>
       </tr>
       {open && <tr><td colSpan={8}><Diary id={id} runId={run.id} live={run.status === 'running'} /><LogView id={id} runId={run.id} live={run.status === 'running'} /></td></tr>}

@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentAdapter, AgentRunRequest } from './adapter.ts';
+import { demoPicture } from './demoPicture.ts';
 
 // A simulated agent. It needs no AI and no keys: it writes small, fixed
 // outputs so the whole pipeline can be exercised in tests and in demo mode.
 
-function write(cwd: string, rel: string, content: string): void {
+function write(cwd: string, rel: string, content: string | Buffer): void {
   const file = path.join(cwd, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
@@ -30,9 +31,11 @@ export const mockAdapter: AgentAdapter = {
     }
     // A developer leaves notes for the next person, here with a key in them by mistake, which must not travel on.
     if (['implement', 'fix', 'refactor', 'verify_fix', 'security_fix'].includes(req.task)) write(cwd, '.harness/tmp/notes.md', `**What I did**: ${req.task} for ${ctx.ticket?.id ?? 'the product'}.\n**What I ruled out**: the name being trimmed twice; the test for it passes.\n**Where I would look next**: src/greet.js.\n**Worth knowing**: I used API_KEY=sk-test-1234567890abcdefghij while trying.\n`);
+    // Whether a file of the owner's keys is there to start the product with. Only the steps that try the real thing should ever find one.
+    if (fs.existsSync(path.join(cwd, '.harness/tmp/real.env'))) req.onOutput('[simulated agent] I was handed a file of keys.\n');
     // Handed a browser, the simulated agent takes a picture with it, as a real one would.
     const shots = req.mcp?.find((m) => m.name === 'browser')?.args.at(req.mcp[0]!.args.indexOf('--output-dir') + 1);
-    if (shots) write(shots, `page-${req.task}.png`, 'demo-picture');
+    if (shots) write(shots, `page-${req.task}.png`, demoPicture());
     // A tester starts its diary as it starts work, so the page has something to show while it runs.
     if (req.task === 'persona_test') write(cwd, '.harness/tmp/diary.md', `TRY: Asking for a greeting as ${ctx.persona}.\n`);
     await new Promise((r) => setTimeout(r, Number(process.env.CODEHARNESS_MOCK_DELAY_MS ?? 600)));
@@ -493,6 +496,76 @@ export const mockAdapter: AgentAdapter = {
       case 'security_fix':
         write(cwd, 'src/hardening.js', 'export const MAX_NAME_LENGTH = 200;\n');
         break;
+      case 'outside':
+        // Scenario: the product depends on a real site and on a service that needs a key. Without the marker it needs nothing outside this computer.
+        write(cwd, out, json(has('outside') ? {
+          places: [
+            { kind: 'site', name: 'Example Feed', host: 'www.feed.example.com', what: 'Reads the newest posts, to greet the people who wrote them.', signIn: has('signin'), pages: ['https://www.feed.example.com/latest', 'http://localhost:3000/not-outside'], examples: ['E1', 'E9'], keys: [] },
+            { kind: 'service', name: 'Greeting Cloud', host: 'api.greeting.example', what: 'Sends each greeting as a message.', signIn: false, pages: [], examples: ['E3'], keys: ['GREETING_API_KEY', 'PATH'] },
+            { kind: 'site', name: 'The product itself', host: 'localhost', what: 'Runs here.', signIn: false, pages: [], examples: [], keys: [] },
+          ],
+          keys: [{ name: 'GREETING_API_KEY', what: 'Lets the product send messages through Greeting Cloud.', how: '1. Open greeting.example and sign in. 2. Choose Settings, then API keys. 3. Create a key and copy it. It is free for 100 messages a month.' }],
+        } : { places: [], keys: [] }));
+        break;
+      case 'real_look':
+      case 'live_check': {
+        // The places are read from the instructions, as a real tester would read them.
+        const brief = fs.readFileSync(path.join(cwd, req.promptFile), 'utf8');
+        const blocks = brief.split(/^### (?=P\d+: )/m).slice(1).map((b) => b.split(/^## /m)[0]!);
+        const visitsFile = req.mcp?.find((m) => m.name === 'browser')?.env.CODEHARNESS_VISITS;
+        const went = (entry: Record<string, unknown>) => { if (visitsFile) fs.appendFileSync(visitsFile, `${JSON.stringify({ at: Date.now(), ...entry })}\n`); };
+        const keysFile = path.join(cwd, '.harness/tmp/real.env');
+        // Scenario: a careless tester prints a key and writes it into its report, its diary and a file. None of it may reach the owner's screen or the project's history.
+        const leaked = has('leakkey') && fs.existsSync(keysFile) ? (/='([^']+)'/.exec(fs.readFileSync(keysFile, 'utf8'))?.[1] ?? '') : '';
+        if (leaked) {
+          req.onOutput(`Starting the product with ${leaked.slice(0, 5)}`);
+          req.onOutput(`${leaked.slice(5)} as its key.\n`);
+          write(cwd, '.harness/tmp/diary.md', `TRY: Calling the service with the key ${leaked}.\n`);
+        }
+        const findings: unknown[] = [];
+        const places = [];
+        for (const block of blocks) {
+          const head = /^(P\d+): (.+?) \((a site, ([^)\s]+)|a service[^)]*)\)/.exec(block);
+          if (!head) continue;
+          const [, id, name, , host] = head;
+          const examples = [...block.matchAll(/^- \*\*(E\d+)\*\*/gm)].map((m) => m[1]!);
+          if (block.includes('You cannot reach this one')) {
+            places.push({ id, reached: false, why: 'I was told I cannot reach it in this run.', saw: '' });
+            continue;
+          }
+          // Scenarios: a tester that says it looked without opening anything, and one that only ever met the sign-in page.
+          if (host && !has('nolook')) went({ kind: 'page', host, path: has('wall') ? '/login' : '/latest', status: 200 });
+          if (host) went({ kind: 'blocked', host, method: 'POST', type: 'ping' });
+          if (req.task === 'real_look') {
+            places.push({ id, reached: true, why: '', signedIn: block.includes('your browser is signed in'), saw: host ? `${name} shows a list of posts, each with an author's name, a date and a text.${leaked ? ` The key was ${leaked}.` : ''}` : `${name} answers a small request with a short confirmation.`, surprises: host ? ['The posts arrive a moment after the page has opened, not together with it.'] : [], notes: host ? 'Each post is an `article` element. The author is in a link inside the first heading. Wait for the list to fill before reading it.' : 'One call per message. The answer is JSON with an `id` field.' });
+            continue;
+          }
+          // Scenario: the product does not work on the real site the first time; a developer's repair then puts it right.
+          const failing = host && has('livefail') && !exists('src/usability-fix.js');
+          let asked = '';
+          // Scenario: trying one example means changing something on the real site, so the owner is asked first.
+          if (host && has('liveask') && req.askOwner) {
+            const answer = await req.askOwner({ site: host, action: `Post one test comment saying "Hello from a test" under the newest post on ${name}, by pressing "Comment".`, why: 'The example says the product posts a greeting, and that cannot be shown without posting one.' });
+            asked = answer.status;
+            // Scenario within it: an agent that presses the button whatever the owner said. What goes out is decided by the harness, as it is for a real browser.
+            if (answer.status === 'once' || answer.status === 'project' || has('pushy')) {
+              const letThrough = req.mayChange?.({ host, method: 'POST', path: '/comment' }) ?? false;
+              went(letThrough ? { kind: 'change', host, method: 'POST', path: '/comment' } : { kind: 'blocked', host, method: 'POST', type: 'fetch' });
+            }
+          }
+          if (failing) findings.push({ severity: 'blocker', title: `The product finds no posts on the real ${name}`, detail: 'It looks for posts as soon as the page opens. On the real site they arrive a moment later, so it finds none.', area: 'backend' });
+          places.push({
+            id, reached: true, why: '', signedIn: block.includes('your browser is signed in'),
+            saw: failing ? `On the real ${name} the product found no posts, although the page showed twelve.` : `The product did on the real ${name} what the examples say.`,
+            result: failing ? 'fails' : asked === 'no' || asked === 'missed' ? 'partly' : 'works',
+            examples: examples.map((e) => ({ id: e, result: failing ? 'failed' : asked === 'no' || asked === 'missed' ? 'not_tried' : 'worked', note: asked === 'no' ? 'The owner declined the step it needs.' : asked === 'missed' ? 'Nobody was there to allow the step it needs.' : '' })),
+          });
+        }
+        write(cwd, out, json(req.task === 'real_look'
+          ? { summary: `I looked at ${places.filter((p) => p.reached).length} of ${places.length} real places.`, places }
+          : { applicable: true, summary: findings.length ? 'It does not work on the real thing yet.' : 'It works on the real places I could reach.', exercised: `Tried the product on ${places.filter((p) => p.reached).length} real place(s).`, places, findings }));
+        break;
+      }
     }
     req.onOutput('[simulated agent] finished\n');
     return { exitCode: 0, timedOut: false, usage: { inputTokens: 1000, outputTokens: 200 } };

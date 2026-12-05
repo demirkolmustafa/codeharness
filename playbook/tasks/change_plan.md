@@ -14,7 +14,7 @@ The tickets already built, which stay as they are:
 
 {{feedback}}
 
-Read `AGENTS.md` if it exists, `docs/spec.md`, `docs/ux.md` and `docs/architecture.md`, and look at the code the request touches.
+Read `AGENTS.md` if it exists, `docs/spec.md`, `docs/ux.md` and `docs/architecture.md`, and look at the code the request touches. If `docs/real-world.md` exists, read it too: it says what the real sites and services this product depends on are really like, as a tester saw them. Plan against that, not against what such places usually look like.
 
 Cut the request into as few tickets as it honestly needs: usually one for a small request. Write them as JSON to `{{outputFile}}`, exactly in this shape and nothing else:
 

@@ -22,7 +22,44 @@ const LOCAL = ['localhost', '127.0.0.1', '[::1]', '0.0.0.0'];
 /** A tool the agent must not be handed, because it runs the agent's own code inside the browser tool and so could lift the guard. */
 export const BROWSER_FORBIDDEN = ['browser_run_code_unsafe'];
 
-export function browserServer(settings: BrowserToolSettings, shotsDir: string, changeHosts: string[]): McpServer {
+/** How a tool started for one agent finds the harness, and shows that it belongs to that agent's run. */
+export interface RunLink {
+  url: string;
+  /** The harness's own addresses, which the agent's browser must not open. */
+  self: string[];
+  run: string;
+  token: string;
+  /** The file the guard writes the browser's visits to. */
+  visits: string;
+}
+
+const ASK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../tooling/ask-owner.mjs');
+
+/**
+ * How long one call to the "ask the owner" tool may take. The owner is given
+ * minutes to answer, but one call must stay short: Claude Code 2.1.337 moves a
+ * tool call that is still running after two minutes to the background, and an
+ * agent then loses track of the answer (seen in a real run). So a call hands
+ * back "still waiting" well before that, and the agent calls again.
+ */
+export const OWNER_CALL_MS = 50_000;
+
+/**
+ * The tool an agent with a browser uses to ask the owner, in the moment, for
+ * permission to change something on a real site. The agent waits in short
+ * calls, one after another, for as long as the owner is given to answer.
+ */
+export function ownerServer(link: RunLink, waitMs: number): McpServer {
+  return {
+    name: 'owner',
+    command: process.execPath,
+    args: [ASK],
+    env: { CODEHARNESS_URL: link.url, CODEHARNESS_RUN: link.run, CODEHARNESS_TOKEN: link.token, CODEHARNESS_WAIT_MS: String(waitMs), CODEHARNESS_CALL_MS: String(OWNER_CALL_MS) },
+    timeoutMs: OWNER_CALL_MS + 60_000,
+  };
+}
+
+export function browserServer(settings: BrowserToolSettings, shotsDir: string, changeHosts: string[], link?: RunLink): McpServer {
   const signedIn = settings.profile === 'signed_in';
   fs.mkdirSync(shotsDir, { recursive: true });
   if (signedIn) fs.mkdirSync(BROWSER_PROFILE, { recursive: true });
@@ -36,8 +73,10 @@ export function browserServer(settings: BrowserToolSettings, shotsDir: string, c
       ...(signedIn ? ['--browser', 'chrome', '--user-data-dir', BROWSER_PROFILE] : ['--isolated']),
       // A signed-in browser is shown: sites treat a hidden browser with suspicion, and the owner should see what is done in their name.
       ...(signedIn || settings.show ? [] : ['--headless']),
+      // For computers where the browser is somewhere unusual: extra options for the browser tool itself, separated by spaces.
+      ...(process.env.CODEHARNESS_BROWSER_ARGS ?? '').split(' ').filter(Boolean),
     ],
-    env: { CODEHARNESS_CHANGE_HOSTS: [...LOCAL, ...changeHosts].join(',') },
+    env: { CODEHARNESS_CHANGE_HOSTS: [...LOCAL, ...changeHosts].join(','), ...(link ? { CODEHARNESS_SELF: link.self.join(','), CODEHARNESS_URL: link.url, CODEHARNESS_RUN: link.run, CODEHARNESS_TOKEN: link.token, CODEHARNESS_VISITS: link.visits } : {}) },
     forbidden: BROWSER_FORBIDDEN,
   };
 }

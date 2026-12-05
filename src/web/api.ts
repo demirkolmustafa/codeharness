@@ -3,6 +3,16 @@ import type { NotifyStatus } from '../shared/notify.ts';
 import type { ProviderStatus } from '../shared/providers.ts';
 import type { Autonomy, DiaryLine, IdeaDecision, Meta, Project, ServerEvent, Settings } from '../shared/types.ts';
 
+/** What the page may know about a stored key: that it is there. Never the key. */
+export interface KeyView {
+  keys: { name: string; set: boolean; ending?: string; at?: string }[];
+  leaks: { at: string; name: string; file: string }[];
+}
+export type RealEditInput =
+  | { action: 'check'; place: string; check: boolean }
+  | { action: 'remove'; place: string }
+  | { action: 'add'; kind: 'site' | 'service'; name: string; host: string; what: string; signIn: boolean; pages: string[] };
+
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
@@ -81,6 +91,13 @@ export const api = {
   setChangeHosts: (id: string, hosts: string[]) => call<Project>('POST', `/api/projects/${id}/change-hosts`, { hosts }),
   runDiary: (id: string, runId: string) => call<{ diary: DiaryLine[]; shots: string[] }>('GET', `/api/projects/${id}/runs/${runId}/diary`),
   runLog: (id: string, runId: string) => call<{ log: string }>('GET', `/api/projects/${id}/runs/${runId}/log`),
+  answerApproval: (id: string, approval: string, decision: 'once' | 'project' | 'no', note = '') => call<Project>('POST', `/api/projects/${id}/approvals/${approval}`, { decision, note }),
+  keys: (id: string) => call<KeyView>('GET', `/api/projects/${id}/keys`),
+  storeKey: (id: string, name: string, value: string) => call<KeyView>('PUT', `/api/projects/${id}/keys/${encodeURIComponent(name)}`, { value }),
+  removeKey: (id: string, name: string) => call<KeyView>('POST', `/api/projects/${id}/keys/${encodeURIComponent(name)}/remove`, {}),
+  editReal: (id: string, edit: RealEditInput) => call<Project>('POST', `/api/projects/${id}/real`, edit),
+  runReal: (id: string, kind: 'list' | 'look' | 'live') => call<Project>('POST', `/api/projects/${id}/real/run`, { kind }),
+  browserOn: () => call<Settings>('POST', '/api/tools/browser/on', {}),
 };
 
 type Listener = (event: ServerEvent) => void;

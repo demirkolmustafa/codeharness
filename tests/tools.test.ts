@@ -83,10 +83,11 @@ describe('handing a browser to a coding tool', () => {
     expect(CLI_SPECS.codex.build('go', '', []).args.some((a) => a.startsWith('mcp_servers'))).toBe(false);
   });
 
-  it('tells the agent what it may change, naming the sites the owner unlocked', () => {
-    const text = reference('tool-browser', { browserProfile: 'This browser starts clean.', changeHosts: ' and on these sites, which the product owner unlocked for this project: staging.example.com' });
-    expect(text).toMatch(/You may change things only on this computer and on these sites[^.]*staging\.example\.com\. On every other site/);
-    expect(text).toMatch(/Never look for a way around the block/);
+  it('tells the agent what it may change, naming the sites the owner unlocked, and what happens everywhere else', () => {
+    const text = reference('tool-browser', { browserProfile: 'This browser starts clean.', changeHosts: ' and on these sites, which the product owner unlocked for this project: staging.example.com', asking: 'On every other site, a change is stopped until the product owner allows it.' });
+    expect(text).toMatch(/You may change things only on this computer and on these sites[^.]*staging\.example\.com\. On every other site, a change is stopped until the product owner allows it\. Never look for a way around the block/);
+    expect(text).toMatch(/the harness stops those that could change something/); // a real page's own background requests
+    expect(text).not.toMatch(/\{\{/); // nothing left unfilled
   });
 
   it('accepts site names and nothing else', () => {

@@ -79,7 +79,7 @@ export function App() {
   );
 }
 
-const needsOwner = (p: ProjectSummary) => p.status === 'awaiting_approval' || p.status === 'awaiting_answers' || p.status === 'failed' || (p.status === 'done' && !!p.publish?.proposal);
+const needsOwner = (p: ProjectSummary) => !!p.approvals?.some((a) => a.status === 'pending') || p.status === 'awaiting_approval' || p.status === 'awaiting_answers' || p.status === 'failed' || (p.status === 'done' && !!p.publish?.proposal);
 const waitingFor = (p: ProjectSummary) =>
   p.status === 'awaiting_approval' ? (p.gate?.title ?? 'An approval') : p.status === 'awaiting_answers' ? `${p.questions.filter((q) => q.answer === undefined).length} question(s) from the team` : p.status === 'done' ? 'The pull request needs attention' : 'Stopped with a problem';
 

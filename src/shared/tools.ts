@@ -28,6 +28,15 @@ export const TOOL_AGENTS: Record<ToolId, AgentId[]> = { browser: ['claude', 'cod
 /** Coding tools that can be told to withhold a single action of a tool. Only these are trusted with the signed-in browser, whose guard one action could lift. */
 export const CAN_WITHHOLD_ACTIONS: AgentId[] = ['claude', 'mock'];
 
+/** Coding tools that can be handed the "ask the owner" tool: it must be able to wait several minutes for a person, which was checked for these only. */
+export const CAN_ASK_OWNER: AgentId[] = ['claude', 'mock'];
+
+/** Does a list of site names cover this one? A name covers itself and everything under it: example.com covers www.example.com. */
+export const covers = (sites: string[], host: string): boolean => sites.some((s) => host === s || host.endsWith(`.${s}`));
+
+/** Addresses that look like a sign-in page. A page count that is all sign-in pages means nothing was really seen. */
+export const looksLikeSignIn = (path: string): boolean => /(^|\/)(login|log-in|signin|sign-in|sign_in|signup|authwall|checkpoint|uas|sso|oauth|auth)(\/|$|\.|-)/i.test(path);
+
 export const TOOL_INFO: Record<ToolId, { title: string; what: string }> = {
   browser: { title: 'A real browser', what: 'The agent opens pages, reads them, clicks, types and takes pictures, in a browser the harness starts for it.' },
 };

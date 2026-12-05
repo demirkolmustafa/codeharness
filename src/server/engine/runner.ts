@@ -4,20 +4,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
 import { STAGE_INFO } from '../../shared/pipeline.ts';
-import { CAN_WITHHOLD_ACTIONS, DEFAULT_TOOLS, TOOL_AGENTS } from '../../shared/tools.ts';
-import { browserServer } from '../tools/browser.ts';
+import { CAN_ASK_OWNER, CAN_WITHHOLD_ACTIONS, DEFAULT_TOOLS, looksLikeSignIn, TOOL_AGENTS } from '../../shared/tools.ts';
+import { browserServer, ownerServer, type RunLink } from '../tools/browser.ts';
+import { askAndWait, closeRun, mayChange, openRun, waitMs } from './approvals.ts';
+import { keyNames, keysFile, scrubber } from '../core/vault.ts';
+import { selfHosts, selfUrl } from '../core/self.ts';
 import { reference } from './playbook.ts';
 import type { McpServer } from '../agents/adapter.ts';
 import { redact } from '../../shared/redact.ts';
 import { pathsOverlap } from '../../shared/paths.ts';
 import { ROLE_INFO } from '../../shared/pipeline.ts';
-import type { HandoffNote, DiaryLine, Wait, Tier, Project, RoleAssignment, RoleId, Run, Settings, TaskId, Ticket } from '../../shared/types.ts';
+import type { HandoffNote, DiaryLine, Wait, Tier, Project, RoleAssignment, RoleId, Run, RunVisit, Settings, TaskId, Ticket } from '../../shared/types.ts';
 import { accountKey, fullestWindow, isLimited, limitedUntil, clearGeneralLimit, looksLikeLimit, markLimited, nextReset, recordLimits, recordRun, scopeOfWindow } from '../agents/accounts.ts';
 import { explainFailure } from '../agents/explain.ts';
 import { chainFor, getAdapter, getSettings } from '../agents/registry.ts';
 import { emit } from '../core/events.ts';
 import { agentEnv } from '../agents/env.ts';
-import { shotsDir, appendRunLog, journal, saveProject } from '../core/store.ts';
+import { shotsDir, visitsFile, appendRunLog, journal, saveProject } from '../core/store.ts';
 import { commitAll, enforcePathRule, headSha, protectScratch, uncommitTo, type PathRule } from './git.ts';
 import { buildPrompt } from './playbook.ts';
 
@@ -36,6 +39,42 @@ export function shotsOf(projectId: string, runId: string): string[] {
     return [];
   }
 }
+
+/**
+ * Where an agent's browser really went during one run, site by site. Read from
+ * what the guard on that browser wrote down, so it is the harness's own count
+ * and not the agent's account of it.
+ */
+export function visitsOf(projectId: string, runId: string): RunVisit[] {
+  let lines: string[];
+  try {
+    lines = fs.readFileSync(visitsFile(projectId, runId), 'utf8').split('\n');
+  } catch {
+    return [];
+  }
+  const sites = new Map<string, RunVisit>();
+  for (const line of lines) {
+    let e: { kind?: string; host?: string; path?: string; status?: number };
+    try {
+      e = JSON.parse(line) as typeof e;
+    } catch {
+      continue;
+    }
+    if (!e.host || typeof e.host !== 'string') continue;
+    const v = sites.get(e.host) ?? { host: e.host.slice(0, 120), pages: 0, walls: 0, blocked: 0, changes: 0 };
+    if (e.kind === 'page' && typeof e.status === 'number' && ((e.status >= 200 && e.status < 300) || e.status === 304)) {
+      v.pages++;
+      if (looksLikeSignIn(String(e.path ?? ''))) v.walls++;
+    } else if (e.kind === 'blocked') v.blocked++;
+    else if (e.kind === 'change') v.changes++;
+    sites.set(e.host, v);
+  }
+  return [...sites.values()].filter((v) => v.pages + v.blocked + v.changes > 0).slice(0, 30);
+}
+
+/** The steps that try the real thing. Only these are handed the owner's keys for outside services. */
+const KEY_TASKS: ReadonlySet<TaskId> = new Set<TaskId>(['real_look', 'live_check']);
+const KEYS_FILE = '.harness/tmp/real.env';
 
 /**
  * The signed-in browser profile can be open in one browser at a time, so the
@@ -110,7 +149,11 @@ export function readDiary(dir: string): DiaryLine[] {
 }
 
 /** The diary of a run: read from where the agent works while it runs, from the record afterwards. */
-export const diaryOf = (project: Project, runId: string): DiaryLine[] => (runDirs.has(runId) ? readDiary(runDirs.get(runId)!) : (project.runs.find((r) => r.id === runId)?.diary ?? []));
+export const diaryOf = (project: Project, runId: string): DiaryLine[] => {
+  if (!runDirs.has(runId)) return project.runs.find((r) => r.id === runId)?.diary ?? [];
+  const scrub = scrubber(project.id);
+  return readDiary(runDirs.get(runId)!).map((d) => ({ ...d, text: scrub.text(d.text) }));
+};
 
 export const GUIDE_FILES = ['README.md', 'docs/user-guide.md', 'docs/admin-guide.md', 'docs/developer-guide.md', 'AGENTS.md'];
 export const ESCALATION_FILE = '.harness/tmp/escalation.json';
@@ -188,6 +231,9 @@ export function pathRuleFor(task: TaskId, ticket?: Ticket, protectedTests: strin
       return { allow: [] }; // the checker follows the guides; it does not edit them or the product
     case 'persona_test':
     case 'ux_test':
+    case 'real_look':
+    case 'live_check':
+    case 'outside':
       return { allow: [] }; // testers report; they never change the product
     case 'verify_fix':
     case 'pr_fix':
@@ -377,11 +423,16 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
   persist(project);
 
   let tail = '';
-  const log = (chunk: string) => {
+  // The owner's keys are taken out of everything this run prints, before it is stored or shown.
+  const scrub = scrubber(project.id);
+  const write = (chunk: string) => {
+    if (!chunk) return;
     tail = (tail + chunk).slice(-4000);
     appendRunLog(project.id, run.id, chunk);
     emit({ type: 'log', projectId: project.id, runId: run.id, chunk });
   };
+  const log = (chunk: string) => write(scrub.feed(chunk));
+  const flush = () => write(scrub.end());
 
   const dir = job.cwd ?? project.workspace;
   const tmpDir = path.join(dir, '.harness', 'tmp');
@@ -400,16 +451,26 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
   // The steps whose whole job is to look things up are let onto the web. Everyone else works from the project's files.
   const web = settings.webResearch !== false && WEB_TASKS.has(job.task);
   if (web) run.web = true;
-  const mcp: McpServer[] = withBrowser ? [browserServer(browser, shotsDir(project.id, run.id), project.changeHosts ?? [])] : [];
+  // A run with a browser gets a pass of its own. Its guard shows it when it asks whether a change is allowed right now, and so does its "ask the owner" tool.
+  const link: RunLink | undefined = withBrowser ? { url: selfUrl(), self: selfHosts(), run: run.id, token: openRun(run.id, project, job.role, job.task), visits: visitsFile(project.id, run.id) } : undefined;
+  const canAsk = link !== undefined && CAN_ASK_OWNER.includes(assignment.agent);
+  const mcp: McpServer[] = link ? [browserServer(browser, shotsDir(project.id, run.id), project.changeHosts ?? [], link), ...(canAsk ? [ownerServer(link, waitMs())] : [])] : [];
   if (withBrowser) run.tools = ['browser'];
+  // The steps that try the real thing are handed the keys the owner stored, as a file to start the product with. Nobody else is.
+  const keys = KEY_TASKS.has(job.task) ? keyNames(project.id) : [];
+  if (keys.length) fs.writeFileSync(path.join(dir, KEYS_FILE), keysFile(project.id), { mode: 0o600 });
+  const keysNote = keys.length ? reference('tool-keys', { names: keys.map((k) => `\`${k}\``).join(', '), file: KEYS_FILE }) : '';
   const briefing = withBrowser
     ? reference('tool-browser', {
         browserProfile: browser.profile === 'signed_in' ? 'This browser is signed in to the accounts the product owner prepared for testing. Treat them as someone else\'s property: use them to see what a signed-in person sees, and leave them as you found them.' : 'This browser starts clean and signed out, and is thrown away when you finish. A page that needs a sign-in cannot be reached with it; say so in your report.',
         changeHosts: (project.changeHosts ?? []).length ? ` and on these sites, which the product owner unlocked for this project: ${project.changeHosts!.join(', ')}` : '',
+        asking: canAsk
+          ? 'On every other site, anything that would change something there (posting, sending, saving a setting, signing up, buying) is stopped by the harness until the product owner allows it. **Ask first:** immediately before such a step, call `ask_permission` (one of your `owner` tools) with the site, exactly what you will do, and why. The owner is shown your request and answers; the call waits for them. A person may need a few minutes: when the call comes back with STILL WAITING, call `keep_waiting` at once, and again each time, until the answer is ALLOWED, DECLINED or NO ANSWER. Never stop that wait yourself. If they allow it, do that one step and nothing more. If they decline or do not answer, leave it out, carry on with the rest, and say so in your report. Ask only for what your task really needs: most testing is done by reading and by using the product itself.'
+          : 'On every other site, anything that would change something there (posting, sending, saving a setting, buying) is blocked by the harness and will simply fail. That is intended: report it as "could not be tried because changes to that site are locked", and carry on with what you can do.',
       })
     : '';
   const webNote = web ? reference('tool-web') : '';
-  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (handed ? `\n---\n\n${handed}\n` : '') + (webNote ? `\n---\n\n${webNote}\n` : '') + (briefing ? `\n---\n\n${briefing}\n` : '') + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
+  fs.writeFileSync(path.join(dir, promptFile), buildPrompt(job.role, job.task, vars, settings.agentVoice) + (handed ? `\n---\n\n${handed}\n` : '') + (webNote ? `\n---\n\n${webNote}\n` : '') + (briefing ? `\n---\n\n${briefing}\n` : '') + (keysNote ? `\n---\n\n${keysNote}\n` : '') + (job.appendix ? `\n---\n\n${job.appendix}\n` : ''));
   if (job.outputFile) {
     fs.rmSync(path.join(dir, job.outputFile), { force: true });
     fs.rmSync(path.join(project.workspace, job.outputFile), { force: true });
@@ -432,6 +493,8 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
     const result = await takeTurn(() => adapter.run({
       cwd: dir,
       mcp,
+      askOwner: canAsk ? (input) => askAndWait(run.id, link!.token, input) : undefined,
+      mayChange: link ? (request) => mayChange(run.id, link.token, request) : undefined,
       web,
       promptFile,
       task: job.task,
@@ -448,12 +511,26 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
       onOutput: log,
       ctx: { projectName: project.name, idea: project.idea, ticket: job.ticket, answers: (project.ownerAnswers ?? []).map((a) => a.answer), outputFile: job.outputFile, round: job.round, persona: job.persona },
     }));
+    flush(); // nothing of the agent's output is still held back when its last lines are judged
     run.usage = result.usage;
     recordRun(assignment, (Date.now() - started) / 1000, result.usage, result.limit);
 
     // Whatever happened, the agent's changes are checked against the task's path rule.
     if (await uncommitTo(dir, before)) log('\n[harness] The agent committed on its own; the commit was undone so its changes could be checked.\n');
     const reverted = await enforcePathRule(dir, pathRuleFor(job.task, job.ticket, project.protectedTests ?? []));
+    // The agent's report is read by the harness and shown to the owner. A stored key that found its way into it is taken out first.
+    if (job.outputFile && fs.existsSync(path.join(dir, job.outputFile))) {
+      try {
+        const raw = fs.readFileSync(path.join(dir, job.outputFile), 'utf8');
+        const clean = scrub.text(raw);
+        if (clean !== raw) {
+          fs.writeFileSync(path.join(dir, job.outputFile), clean);
+          log('\n[harness] A stored key was found in the agent\'s report and taken out before anyone was shown it.\n');
+        }
+      } catch {
+        // not readable as text: the step that reads it will say so
+      }
+    }
     // A run in its own copy hands its result file back to the project workspace, where the engine reads it.
     if (dir !== project.workspace && job.outputFile && fs.existsSync(path.join(dir, job.outputFile))) {
       fs.mkdirSync(path.dirname(path.join(project.workspace, job.outputFile)), { recursive: true });
@@ -487,12 +564,17 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
     throw err;
   } finally {
     inUse.set(key, Math.max(0, (inUse.get(key) ?? 1) - 1));
+    fs.rmSync(path.join(dir, KEYS_FILE), { force: true });
     const shots = shotsOf(project.id, run.id);
     if (shots.length) run.shots = shots;
-    const diary = readDiary(dir);
+    const visits = link ? visitsOf(project.id, run.id) : [];
+    if (visits.length) run.visits = visits;
+    // Its pass is void from here on, and a permission it was given ends with it.
+    if (link) closeRun(run.id);
+    const diary = readDiary(dir).map((d) => ({ ...d, text: scrub.text(d.text) }));
     if (diary.length) run.diary = diary;
     // Whatever the agent left for the next person is kept where the next person will be handed it.
-    const left = TICKET_TASKS.has(job.task) || REPAIR_TASKS.has(job.task) ? readNotes(dir) : '';
+    const left = TICKET_TASKS.has(job.task) || REPAIR_TASKS.has(job.task) ? scrub.text(readNotes(dir)) : '';
     if (left) {
       const note: HandoffNote = { at: new Date().toISOString(), role: job.role, task: job.task, ticketId: job.ticket?.id, stage: job.ticket ? undefined : project.stage, text: left };
       if (job.ticket) job.ticket.notes = [...(job.ticket.notes ?? []), note].slice(-4);
@@ -501,6 +583,7 @@ async function runOnce(project: Project, job: AgentJob, chosen: RoleAssignment, 
     runDirs.delete(run.id);
     run.endedAt = new Date().toISOString();
     journal(project.id, { id: run.id, phase: 'result', action: 'agent_run', status: run.status, note: run.note });
+    flush();
     persist(project);
   }
 }

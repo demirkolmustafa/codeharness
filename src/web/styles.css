@@ -774,3 +774,36 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { box-shadow: 
 .side-suggestion img { width: 56px; height: 56px; }
 .swatches { display: flex; gap: 3px; } .swatches i { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line); display: block; }
 .side-answer { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; } .side-answer input { flex: 1; min-width: 12rem; }
+
+/* The real thing: what a product depends on outside this computer, and an agent asking for permission. */
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.asking { border: 2px solid #e0a100; box-shadow: 0 0 0 4px color-mix(in srgb, #e0a100 18%, transparent); }
+.asking-said { display: grid; gap: .15rem; background: var(--code-bg); border-radius: 8px; padding: .6rem .8rem; margin: .5rem 0 .8rem; }
+.asking-said .proof-k:not(:first-child) { margin-top: .4rem; }
+.asking-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.asking-notes { margin: .7rem 0 0; padding-left: 1.2rem; display: grid; gap: .15rem; }
+.answered { margin: .4rem 0 1rem; padding-left: 1.2rem; display: grid; gap: .25rem; }
+.real-card.ok { border-color: var(--ok); } .real-card.bad { border-color: var(--bad); } .real-card.warn { border-color: #e0a100; }
+.real-card > p { margin: .3rem 0; }
+.real-todo { margin: .2rem 0 .6rem; padding-left: 1.2rem; display: grid; gap: .3rem; }
+.real-card details.fold { margin: .6rem 0 0; animation: none; }
+.real-card h4 { margin: 1rem 0 .3rem; }
+.real-place, .real-key { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .8rem; display: grid; gap: .35rem; margin-top: .5rem; }
+.real-place.unticked { opacity: .7; } .real-key.stored { border-color: var(--ok); }
+.real-place .row-check { margin: 0; }
+.real-cannot { color: var(--warn); }
+.real-visits { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem .8rem; align-items: baseline; font-size: .9rem; }
+@media (max-width: 700px) { .real-visits { grid-template-columns: minmax(0, 1fr); } }
+.real-visits ul { margin: .2rem 0 0; padding-left: 1.2rem; }
+.real-examples { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: .2rem; }
+.real-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin: .8rem 0 .2rem; }
+.real-add { border: 1px dashed var(--line); border-radius: 10px; padding: .7rem .9rem; display: grid; gap: .5rem; margin: .5rem 0; }
+.real-how { white-space: pre-line; background: var(--code-bg); border-radius: 8px; padding: .5rem .7rem; margin: .3rem 0 0; }
+.real-keys-notes { margin: .2rem 0 .4rem; padding-left: 1.2rem; display: grid; gap: .15rem; }
+.real-newkey { margin-top: .6rem; }
+.real-card .shots { margin: .8rem 0 0; }
+.proof-group { display: grid; gap: .25rem; }
+.proof-real { padding: 0 .2rem; }
+.run-visits { display: block; }
+/* A finding's detail keeps the line breaks its tester wrote. */
+.real-detail { display: block; white-space: pre-line; margin-top: 2px; }

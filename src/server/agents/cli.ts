@@ -166,9 +166,10 @@ export const CLI_SPECS: Record<CliAgentId, CliSpec> = {
         '--verbose',
         '--permission-mode', 'acceptEdits',
         // Flags checked against `claude --help`: --mcp-config takes JSON files or strings; MCP tools are allowed by the rule mcp__<server>__*.
+        // `timeout` on a server is Claude Code's own setting (read from its settings schema, 2.1.337): the longest one call to that server may take, in milliseconds.
         // In this mode a tool that is not listed is refused, so web search and page reading must be named for a research step to reach the internet.
         '--allowedTools', ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...(web ? ['WebSearch', 'WebFetch'] : []), ...mcp.map((m) => `mcp__${m.name}__*`)].join(','),
-        ...(mcp.length ? ['--mcp-config', JSON.stringify({ mcpServers: Object.fromEntries(mcp.map((m) => [m.name, { command: m.command, args: m.args, env: m.env }])) })] : []),
+        ...(mcp.length ? ['--mcp-config', JSON.stringify({ mcpServers: Object.fromEntries(mcp.map((m) => [m.name, { command: m.command, args: m.args, env: m.env, ...(m.timeoutMs ? { timeout: m.timeoutMs } : {}) }])) })] : []),
         ...(mcp.some((m) => m.forbidden?.length) ? ['--disallowedTools', mcp.flatMap((m) => (m.forbidden ?? []).map((t) => `mcp__${m.name}__${t}`)).join(',')] : []),
         ...(model ? ['--model', model] : []),
       ],

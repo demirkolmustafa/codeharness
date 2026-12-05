@@ -24,7 +24,10 @@ import { subscribe } from '../core/events.ts';
 import { screensDir, HOME, isValidId, listProjects, loadProject, readRunLog, saveSettings, WORKSPACES_DIR } from '../core/store.ts';
 import { agentsRunning, diaryOf, persist, shotsOf } from '../engine/runner.ts';
 import { currentJob, listCases, listResults, startEval, summarise } from '../engine/evals.ts';
-import { answerSide, suggestSide, addRequest, editRequest, createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers } from '../engine/orchestrator.ts';
+import { answerSide, suggestSide, addRequest, editRequest, createProject, mustLoad, decideGate, editLesson, explainGate, kick, redrawVisuals, listDocs, retry, setAutonomy, submitAnswers, changeReal, runReal, storeKey } from '../engine/orchestrator.ts';
+import { ask, decide, giveUp, mayChange, wait } from '../engine/approvals.ts';
+import { keyLeaks, keyStatuses } from '../core/vault.ts';
+import { setSelfPort } from '../core/self.ts';
 import { checkingNow } from '../engine/checks.ts';
 import { DEFAULT_TOOLS, cleanHost } from '../../shared/tools.ts';
 import { BROWSER_PROFILE, checkBrowserTool, chromePath } from '../tools/browser.ts';
@@ -77,6 +80,7 @@ const SettingsBody = z.object({
   twoPartReview: z.boolean().default(true),
   marketResearch: z.boolean().default(true),
   sideTasks: z.boolean().default(true),
+  realChecks: z.boolean().default(true),
   webResearch: z.boolean().default(true),
   confirmVision: z.boolean().default(true),
   blockedReports: z.boolean().default(true),
@@ -101,6 +105,7 @@ const ARTIFACT_RE = /^(docs\/[\w./-]+\.md|README\.md|\.harness\/checks\.json)$/;
 
 export async function buildApp(opts: { port: number; serveWeb?: boolean }): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  setSelfPort(opts.port); // the tools the harness hands its agents call it back here
   const allowedHosts = new Set([`127.0.0.1:${opts.port}`, `localhost:${opts.port}`, '127.0.0.1:5173', 'localhost:5173']);
   const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -153,6 +158,68 @@ export async function buildApp(opts: { port: number; serveWeb?: boolean }): Prom
     const abs = path.join(shotsDir(id, runId), file);
     if (!fs.existsSync(abs)) return reply.code(404).send({ error: 'Not found' });
     return reply.type(file.endsWith('.png') ? 'image/png' : 'image/jpeg').header('Cache-Control', 'no-cache').send(fs.readFileSync(abs));
+  });
+
+  // ---------- an agent asks the owner, in the moment ----------
+  // Called by the tools the harness itself starts for an agent: the guard on its browser, and its "ask the owner" tool.
+  // Each shows the pass of the run it belongs to; without it nothing is answered and nothing is allowed.
+  const pass = (req: { headers: Record<string, unknown> }) => String(req.headers['x-codeharness-run'] ?? '');
+  const RunId = z.string().regex(/^[a-z0-9-]{1,80}$/);
+  app.post<{ Params: { run: string } }>('/api/internal/runs/:run/ask', async (req) => {
+    const body = z.object({ site: z.string().max(300).default(''), action: z.string().max(2000).default(''), why: z.string().max(2000).default('') }).parse(req.body);
+    return ask(RunId.parse(req.params.run), pass(req), body);
+  });
+  app.post<{ Params: { run: string } }>('/api/internal/runs/:run/wait', async (req) => {
+    const body = z.object({ id: z.string().max(40), ms: z.number().min(0).max(45_000).default(30_000) }).parse(req.body);
+    return wait(RunId.parse(req.params.run), pass(req), body.id, body.ms);
+  });
+  app.post<{ Params: { run: string } }>('/api/internal/runs/:run/give-up', async (req) => {
+    const body = z.object({ id: z.string().max(40), stopped: z.boolean().default(false) }).parse(req.body);
+    return giveUp(RunId.parse(req.params.run), pass(req), body.id, body.stopped);
+  });
+  app.post<{ Params: { run: string } }>('/api/internal/runs/:run/may-change', async (req) => {
+    const body = z.object({ host: z.string().max(300), method: z.string().max(20).default(''), path: z.string().max(400).default('') }).parse(req.body);
+    return { allow: mayChange(RunId.parse(req.params.run), pass(req), body) };
+  });
+  // The owner's answer. Only the harness's own page can send it: the agent's browser is kept away from this address.
+  app.post<{ Params: { id: string; approval: string } }>('/api/projects/:id/approvals/:approval', async (req, reply) => {
+    // A browser always says which page a request like this comes from. A program run from a command line does not, unless it sets out to pretend.
+    if (!allowedOrigins.has(String(req.headers.origin ?? ''))) return reply.code(403).send({ error: 'This answer can only be given on the harness\'s own page.' });
+    const body = z.object({ decision: z.enum(['once', 'project', 'no']), note: z.string().max(400).default('') }).parse(req.body);
+    return decide(req.params.id, req.params.approval, body.decision, body.note);
+  });
+
+  // ---------- the real thing: the places a product depends on outside this computer, and the keys for them ----------
+  const keysOf = (id: string) => {
+    const project = mustLoad(id);
+    return { keys: keyStatuses(project.id, (project.real?.keys ?? []).map((k) => k.name)), leaks: keyLeaks(project.id) };
+  };
+  // The browser can store a key and take one away. It is never given one back.
+  app.get<{ Params: { id: string } }>('/api/projects/:id/keys', async (req) => keysOf(req.params.id));
+  app.put<{ Params: { id: string; name: string } }>('/api/projects/:id/keys/:name', async (req) => {
+    storeKey(req.params.id, req.params.name, z.object({ value: z.string().max(4100) }).parse(req.body).value);
+    return keysOf(req.params.id);
+  });
+  app.post<{ Params: { id: string; name: string } }>('/api/projects/:id/keys/:name/remove', async (req) => {
+    storeKey(req.params.id, req.params.name, undefined);
+    return keysOf(req.params.id);
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/real', async (req) => {
+    const edit = z.discriminatedUnion('action', [
+      z.object({ action: z.literal('check'), place: z.string().max(12), check: z.boolean() }),
+      z.object({ action: z.literal('remove'), place: z.string().max(12) }),
+      z.object({ action: z.literal('add'), kind: z.enum(['site', 'service']), name: z.string().max(80), host: z.string().max(300).default(''), what: z.string().max(400).default(''), signIn: z.boolean().default(false), pages: z.array(z.string().max(500)).max(4).default([]) }),
+    ]).parse(req.body);
+    return changeReal(req.params.id, edit);
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/real/run', async (req) => runReal(req.params.id, z.object({ kind: z.enum(['list', 'look', 'live']) }).parse(req.body).kind));
+  // One click from the place where it matters: hand the testers a browser. Everything else about it stays under Agents & settings.
+  app.post('/api/tools/browser/on', async () => {
+    const settings = getSettings();
+    const browser = { ...(settings.tools?.browser ?? DEFAULT_TOOLS.browser), enabled: true };
+    browser.roles = [...new Set([...browser.roles, ...DEFAULT_TOOLS.browser.roles])];
+    saveSettings({ ...settings, tools: { ...settings.tools, browser } });
+    return getSettings();
   });
 
   app.get('/api/guidelines', async () => listGuidelines());

@@ -10,6 +10,8 @@ For this task the harness has given you a browser of your own, as tools whose na
 
 {{browserProfile}}
 
-**What you may change.** You may read any page. You may change things only on this computer{{changeHosts}}. On every other site, anything that would change something there (posting, sending, saving a setting, buying) is blocked by the harness and will simply fail. That is intended: report it as "could not be tried because changes to that site are locked", and carry on with what you can do. Never look for a way around the block.
+**What you may change.** You may read any page. You may change things only on this computer{{changeHosts}}. {{asking}} Never look for a way around the block.
+
+**What the harness does to pages.** A real page sends requests of its own in the background, and the harness stops those that could change something. If a real page looks empty or half-loaded because of that, say so in your report; it is not a fault of the product. The harness's own pages are closed to your browser.
 
 Start the product yourself, as its guides say, before you open it in the browser. Close the browser with `browser_close` when you are done.

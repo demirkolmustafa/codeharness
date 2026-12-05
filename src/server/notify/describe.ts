@@ -1,4 +1,6 @@
+import { ROLE_INFO } from '../../shared/pipeline.ts';
 import type { Project } from '../../shared/types.ts';
+import { waitMs } from '../engine/approvals.ts';
 import type { NoticeMode } from './store.ts';
 
 export interface Described {
@@ -33,6 +35,15 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
  */
 export function describe(project: Project, allowApprove: boolean): Described | undefined {
   const head = `${project.name}${project.demo ? ' (demo)' : ''}`;
+  // An agent that waits for permission waits only minutes, so this comes before anything else the project is waiting for.
+  const asking = project.approvals?.find((a) => a.status === 'pending');
+  if (asking) {
+    return {
+      key: `permission:${asking.id}`,
+      mode: 'view',
+      text: `${head}\nThe ${ROLE_INFO[asking.role].title} asks for your permission.\n\nIt wants to change something on ${asking.site}. In its own words: \u201c${clip(asking.action, 500)}\u201d\n\nIt waits about ${Math.max(1, Math.round(waitMs() / 60_000))} minutes, then carries on without this step. Open the harness on your computer to allow it or to say no.`,
+    };
+  }
   if (project.status === 'awaiting_approval' && project.gate) {
     const g = project.gate;
     // The approval's own identity: other work may go on while it waits, and must not make it look like a new one.

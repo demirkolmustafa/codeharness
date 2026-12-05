@@ -17,7 +17,10 @@ import { isStillRunning, runProcess, stopGroup } from '../agents/process.ts';
 import { isValidId, journal, loadProject, screensDir, unfinished, verifyDir, workDir, WORKSPACES_DIR } from '../core/store.ts';
 import { captureEval } from './evals.ts';
 import { captureScreens, formatFiles, failureLines, describeFailures, failureSignature, loadChecks, parseExampleResults, verifyCommit, type Verified } from './checks.ts';
-import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, clearLocks, discardChanges, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
+import { branchWorkspaceFrom, addedBetween, addedByCommits, branchWorkspace, changedBetween, changedFilesFromMain, checkoutClean, clearLocks, discardChanges, diffStatFromMain, checkoutMain, commitAll, hasDiffFromMain, initWorkspace, mergeIntoMain, mergeMainInto, onBeforeCommit, pathsOverlap, removeClean, shaOf, treeOf } from './git.ts';
+import { bindProjects, sweep } from './approvals.ts';
+import { removeKey, setKey, stripKeys } from '../core/vault.ts';
+import { editReal, firstLook, listOutside, LiveReportSchema, liveLines, liveNow, livePlan, liveReport, lookLines, outsideLines, REAL_DOC, recordLive, rememberKey, sideKeysNote, syncRealDoc, visitReal, type LivePlan, type RealEdit } from './real.ts';
 import { agentsRunning, vendorOf, ESCALATION_FILE, GUIDE_FILES, mapLimit, persist, runAgent, runAgentForJson, SPEC_FILES, type AgentJob } from './runner.ts';
 import { runScanners, scanSecrets } from '../security/scan.ts';
 
@@ -255,8 +258,32 @@ export async function whenSettled(id: string): Promise<void> {
 // project meanwhile (such as the autonomy setting) must change that copy.
 const live = new Map<string, Project>();
 
+// Something the owner asked for beside the team's work (looking at the real
+// thing, for one) can take many minutes, and writes to the project when it
+// ends. While one is going, everything that loads the project gets that same
+// copy, and the engine works on it too if it starts meanwhile.
+const held = new Map<string, { project: Project; count: number }>();
+function hold(id: string): Project {
+  const h = held.get(id);
+  if (h) {
+    h.count++;
+    return h.project;
+  }
+  const project = mustLoad(id);
+  held.set(id, { project, count: 1 });
+  return project;
+}
+function release(id: string): void {
+  const h = held.get(id);
+  if (h && --h.count <= 0) held.delete(id);
+}
+
+// An agent's question to the owner is kept on the project, and the owner's keys are taken out of anything about to be saved into a project's history.
+bindProjects({ load: (id) => mustLoad(id), save: (project) => persist(project) });
+onBeforeCommit(stripKeys);
+
 async function loop(id: string): Promise<void> {
-  const project = loadProject(id);
+  const project = held.get(id)?.project ?? loadProject(id);
   if (!project) return;
   live.set(id, project);
   try {
@@ -296,6 +323,13 @@ async function work(project: Project): Promise<void> {
 export async function recoverInterrupted(projects: Project[]): Promise<void> {
   // Nothing of the harness's own is running yet, so any git lock still lying in a project was left by a process that is gone.
   for (const p of projects) clearLocks(p.workspace);
+  for (const p of projects) {
+    // Nobody is waiting for the owner's answer any more, and nothing the owner asked for beside the team's work is still going.
+    const swept = sweep(p);
+    const stale = p.real?.running !== undefined;
+    if (p.real && stale) Object.assign(p.real, { running: undefined, failed: 'The harness was restarted while this was running. Start it again when you want it.' });
+    if (swept || stale) persist(p);
+  }
   for (const p of projects) {
     if (p.status !== 'running') continue;
     const notes: string[] = [];
@@ -619,7 +653,7 @@ export function setAutonomy(id: string, autonomy: Autonomy): Project {
 }
 
 export function mustLoad(id: string): Project {
-  const project = isValidId(id) ? (live.get(id) ?? loadProject(id)) : undefined;
+  const project = isValidId(id) ? (live.get(id) ?? held.get(id)?.project ?? loadProject(id)) : undefined;
   if (!project) throw new Error('Project not found.');
   return project;
 }
@@ -730,6 +764,8 @@ async function step(project: Project): Promise<void> {
       } catch {
         project.threats = undefined; // the security audit later still looks at the finished product
       }
+      // What the product depends on outside this computer, and the keys it needs: asked for now, looked at before the work is planned.
+      await listOutside(project);
       await drawVisuals(project);
       finishStage(project, 'architecture', { title: 'Architecture', summary: gateText(
         ['What this is', ['The UX designer described how people will use the product.', 'The architect chose the technology and split the product into parts.', 'Each big decision is written down with what was gained and what was given up.']],
@@ -737,12 +773,15 @@ async function step(project: Project): Promise<void> {
         ['Facts that were looked up', project.research?.findings.length ? [project.research.checked ? 'Before choosing, an agent read the current official documentation. The full list, with the address of each page, is in `docs/research.md`.' : '**These facts were not checked against current sources**, because the agent had no internet access. Treat them as its best memory.', ...project.research.findings.slice(0, 3).map((f) => `**${f.question}** ${f.answer}`)] : []],
         ['The core of the product was designed ' + (project.designs ? `${project.designs.options.length} ways` : 'once'), project.designs ? [...project.designs.options.map((o, i) => `**${i + 1}. ${o.direction}${project.designs!.chosen === i + 1 ? ' (chosen)' : ''}.** ${o.forOwner}`), project.designs.chosen === 0 ? `The architect combined them. ${project.designs.why ?? ''}` : project.designs.chosen ? `Why the architect chose number ${project.designs.chosen}: ${project.designs.why ?? 'no reason was recorded.'}` : 'The architect had all of them in front of it but did not record which it followed.', 'The designs are side by side under the Architecture tab.'] : []],
         ['How it could be attacked', project.threats?.threats.length ? [`The security auditor found ${plural(project.threats.threats.length, 'way')} this product could be attacked or misused, before anything is built: ${(['critical', 'high', 'medium', 'low'] as const).map((sev) => [sev, project.threats!.threats.filter((t) => t.severity === sev).length] as const).filter(([, n]) => n > 0).map(([sev, n]) => `${n} ${sev}`).join(', ')}.`, ...project.threats.threats.slice(0, 3).map((t) => `**${t.title}.** What stops it: ${t.protection}`), 'Each protection becomes part of a ticket, and the security audit checks every one at the end.'] : []],
+        ['What it needs outside this computer', outsideLines(project)],
         ['What your approval does', ['The work is cut into small tickets, following this design.', 'Changing the design later is possible but costs rework.']],
       ), artifacts: [...existing(ws, ['docs/ux.md', 'docs/research.md', 'docs/architecture.md', 'docs/coding-standards.md', 'docs/threat-model.md']), ...listDocs(ws, 'docs/adr'), '.harness/checks.json'] });
       return;
     }
     case 'plan': {
       await checkoutMain(ws);
+      // Before anything is planned: go and look at the real sites and services, so the plan and the tests are made against what is really there.
+      await firstLook(project);
       const out = await runAgentForJson(project, { role: 'planner', task: 'plan', outputFile: '.harness/tmp/tickets.json', vars: { feedback: feedbackBlock(project.feedback.plan), examples: examplesText(project.examples), agents: String(getSettings().parallelAgents) } }, ticketsSchema(project.examples.map((e) => e.id)));
       const ids = new Set(out.tickets.map((t) => t.id));
       project.tickets = out.tickets.map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => ids.has(d) && d !== t.id), sensitive: t.sensitive || looksSensitive(t), status: 'todo', attempts: 0 }));
@@ -767,9 +806,10 @@ async function step(project: Project): Promise<void> {
           ];
         })()],
         ['What could go wrong', project.premortem?.risks.length ? [...project.premortem.risks.slice(0, 4).map((x) => `**${x.title}** (${x.likelihood}${x.where ? `, ${x.where}` : ''}). ${x.why} What to do now: ${x.fix}`), 'Your advisor imagined this project had gone badly and worked out why. To have the plan redone with any of these dealt with, choose "Request changes" and say which.'] : []],
+        ['What the real sites and services are like', lookLines(project)],
         ['What to check', ['Does the order make sense: does something you can try arrive early?', 'Is anything you expected missing from the list?']],
         ['What your approval does', ['The team starts building, ticket by ticket.']],
-      )}\n\n### The tickets\n\n${list}`, artifacts: [] });
+      )}\n\n### The tickets\n\n${list}`, artifacts: existing(ws, [REAL_DOC]) });
       return;
     }
     case 'build':
@@ -1213,6 +1253,7 @@ async function buildStage(project: Project): Promise<void> {
   if (project.pendingAmendment) await amendSpec(project);
   if (project.tickets.some((t) => t.status !== 'done') && (await prepareBuild(project))) return;
   await sideList(project);
+  await syncRealDoc(project); // if the owner had the real places looked at meanwhile, the notes reach the team from here on
   const wave = pickWave(project.tickets, getSettings().parallelAgents);
   if (wave.length > 0) return runWave(project, wave);
 
@@ -2111,7 +2152,7 @@ const SuggestSchema = z.object({
 async function sideList(project: Project): Promise<void> {
   if (project.side || getSettings().sideTasks === false) return;
   try {
-    const out = await runAgentForJson(project, { role: 'ux_designer', task: 'side_tasks', outputFile: '.harness/tmp/side.json', vars: {} }, SideSchema);
+    const out = await runAgentForJson(project, { role: 'ux_designer', task: 'side_tasks', outputFile: '.harness/tmp/side.json', vars: { keys: sideKeysNote(project) } }, SideSchema);
     project.side = { at: new Date().toISOString(), items: out.items.map((x, i) => ({ id: `S${i + 1}`, kind: x.kind, title: x.title, ask: x.ask, why: x.why || undefined, placeholder: x.placeholder || undefined, where: x.where || undefined, suggestible: x.suggestible && x.kind !== 'prepare', status: 'open' as const })) };
   } catch {
     project.side = { at: new Date().toISOString(), items: [] };
@@ -2213,6 +2254,76 @@ export function suggestSide(id: string, itemId: string): Project {
     }
   })();
   suggesting.set(id, work);
+  return project;
+}
+
+// ---------- the real thing, when the owner asks ----------
+
+const realRuns = new Map<string, Promise<void>>();
+/** Resolves when what the owner asked for on the real thing has finished (used by tests). */
+export const whenRealDone = (id: string): Promise<void> => realRuns.get(id) ?? Promise.resolve();
+
+const BUILT: StageId[] = ['improve', 'verify', 'security', 'document', 'done'];
+
+/**
+ * The owner asks for one of the real-thing steps now: make the list of what
+ * the product depends on outside this computer, go and look at those places,
+ * or try the finished product on them. It runs in a copy of its own, beside
+ * whatever the team is doing, and never changes the project's files itself.
+ */
+export function runReal(id: string, kind: 'list' | 'look' | 'live'): Project {
+  if (realRuns.has(id)) throw new Error('One of these is already running for this project. Wait for it to finish.');
+  const project = hold(id);
+  try {
+    if (!fs.existsSync(path.join(project.workspace, 'docs/architecture.md'))) throw new Error('There is no architecture yet. This becomes possible once the architect has designed the product.');
+    if (kind === 'live' && !BUILT.includes(project.stage)) throw new Error('There is no finished product to try yet. This becomes possible once the team has built every ticket.');
+    if (kind === 'live' && live.has(id) && project.stage === 'verify') throw new Error('The team is testing right now, and tries the product on the real thing as part of that. Wait for the test report.');
+    if (kind !== 'list' && !project.real?.places.some((p) => p.check)) throw new Error('There is no real place to go to. Add one, or tick one of those listed.');
+  } catch (err) {
+    release(id);
+    throw err;
+  }
+  project.real = { ...(project.real ?? { at: new Date().toISOString(), listed: false, places: [], keys: [] }), running: kind, failed: undefined };
+  persist(project);
+  const dir = workDir(project.id, `real-${kind}`);
+  const work = (async () => {
+    let failed: string | undefined;
+    try {
+      await checkoutClean(project.workspace, await shaOf(project.workspace, 'main'), dir);
+      if (kind === 'list') await listOutside(project, { asked: true, cwd: dir });
+      else if (kind === 'look') await firstLook(project, { again: true, cwd: dir });
+      else await liveNow(project, dir);
+    } catch (err) {
+      failed = (err instanceof Error ? err.message : String(err)).slice(0, 600);
+    } finally {
+      await removeClean(project.workspace, dir).catch(() => undefined);
+      if (project.real) Object.assign(project.real, { running: undefined, failed });
+      persist(project);
+      release(id);
+      realRuns.delete(id);
+    }
+  })();
+  realRuns.set(id, work);
+  return project;
+}
+
+/** The owner ticks a real place, adds one the team did not list, or takes their own one away. */
+export function changeReal(id: string, edit: RealEdit): Project {
+  const project = mustLoad(id);
+  editReal(project, edit);
+  persist(project);
+  return project;
+}
+
+/** The owner stores a key for an outside service, or takes one away. The key itself goes into the project's locked file; the project only remembers its name. */
+export function storeKey(id: string, name: string, value: string | undefined): Project {
+  const project = mustLoad(id);
+  if (value === undefined) removeKey(project.id, name);
+  else {
+    setKey(project.id, name, value);
+    rememberKey(project, name);
+  }
+  persist(project);
   return project;
 }
 
@@ -2507,6 +2618,7 @@ async function requestStep(project: Project, request: ChangeRequest): Promise<vo
   }
 
   // Planning. If the owner sent an earlier plan for this request back, that plan's tickets are replaced.
+  await firstLook(project); // a request can bring a new outside site or service with it
   project.tickets = project.tickets.filter((t) => t.request !== request.id);
   const taken = new Set(project.tickets.map((t) => t.id));
   const nextId = `T${Math.max(0, ...project.tickets.map((t) => ticketNumber(t.id))) + 1}`;
@@ -2735,6 +2847,9 @@ async function verifyStage(project: Project): Promise<void> {
   const max = getSettings().maxFixAttempts;
   const personas = loadPersonas();
   await checkoutMain(ws);
+  // A project that was past its architecture when the harness learned to do this, or whose design changed since, gets its list now.
+  await listOutside(project);
+  await syncRealDoc(project);
   let problems: Partial<Record<Discipline, string>> = project.feedback.verify ? { [dominantDiscipline(project)]: `The product owner asked for this after testing:\n\n${project.feedback.verify}` } : {};
 
   for (let attempt = 0; ; attempt++) {
@@ -2753,9 +2868,12 @@ async function verifyStage(project: Project): Promise<void> {
     const reports = saved.testing.reports;
     // Testers only look and report, so they can work side by side. Each gets its own copy of the
     // code and its own port number, so that two of them starting the product do not collide.
-    const testers: { name: string; job: AgentJob }[] = [
+    // One more tester tries the product on the real sites and services it depends on, where there are any and there is a way to get to them.
+    const real = livePlan(project);
+    const testers: { name: string; job: AgentJob; real?: LivePlan }[] = [
       ...personas.map((persona) => ({ name: persona.name, job: { role: 'persona_tester' as const, task: 'persona_test' as const, persona: persona.name, outputFile: `.harness/tmp/test-${slug(persona.name)}.json`, vars: { personaName: persona.name, persona: persona.text } } })),
       { name: 'UX tester', job: { role: 'ux_tester' as const, task: 'ux_test' as const, outputFile: '.harness/tmp/test-ux.json' } },
+      ...(real ? [{ name: 'Live check', job: real.job, real }] : []),
     ];
     const reportsIn = await mapLimit(testers, getSettings().parallelAgents, async (t, i) => {
       const earlier = TestReportSchema.safeParse(reports[t.name]);
@@ -2763,7 +2881,21 @@ async function verifyStage(project: Project): Promise<void> {
       const dir = workDir(project.id, `run-test-${slug(t.name)}`);
       await checkoutClean(ws, await shaOf(ws, 'HEAD'), dir);
       try {
-        const out = await runAgentForJson(project, { ...t.job, cwd: dir, env: { PORT: String(4400 + i) }, outputFile: t.job.outputFile! }, TestReportSchema);
+        const job = { ...t.job, cwd: dir, env: { PORT: String(4400 + i) }, outputFile: t.job.outputFile! };
+        let out: z.infer<typeof TestReportSchema>;
+        if (t.real) {
+          try {
+            const { out: report, ...evidence } = await visitReal(project, job, LiveReportSchema);
+            recordLive(project, t.real, report, evidence);
+            out = report;
+          } catch (err) {
+            // Trying the real thing never holds the project up. That it could not be done is written down and shown.
+            const why = `The tester's run did not finish: ${(err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 400)}`;
+            if (project.real) project.real.live = { at: new Date().toISOString(), ran: false, why, places: t.real.places.map((p) => ({ id: p.id, reached: false, why, saw: '', pages: 0, walls: 0, blocked: 0 })) };
+            persist(project);
+            return { applicable: false, summary: `The product could not be tried on the real thing. ${why}`, exercised: '', findings: [] };
+          }
+        } else out = await runAgentForJson(project, job, TestReportSchema);
         reports[t.name] = out;
         persist(project);
         return out;
@@ -2799,6 +2931,7 @@ async function verifyStage(project: Project): Promise<void> {
   const gate = { title: `Test report: ${v.verdict.toUpperCase()}`, summary: gateText(
     ['What happened', [`${plural(v.coverage.filter((c) => c.applicable).length, 'tester')} used the finished product the way different people would.`, `They reported ${plural(v.findings.length, 'finding')}. ${serious === 0 ? 'None is serious.' : `${serious} ${serious === 1 ? 'is' : 'are'} serious.`}`]],
     ['The serious findings', v.findings.filter(SERIOUS).slice(0, 6).map((f) => `**${f.title}** (found by: ${f.source})`)],
+    ['On the real thing', liveLines(project)],
     ['Tests the QA engineer updated', (project.testRepairs ?? []).flatMap((r) => r.changed).length ? ['Repairs during testing changed wording or behaviour that some acceptance tests still expected in its old form. The QA engineer brought those tests back in line with their approved examples, which did not change:', ...(project.testRepairs ?? []).flatMap((r) => r.changed).slice(0, 6).map((c) => `**${c.test}.** ${c.why}`)] : []],
     ['What to do', serious ? ['Choose "Request changes" and say which findings must be fixed.', 'Or approve, to accept the product as it is.'] : ['Look through the table below, then approve to go on to the security check.']],
   ), artifacts: ['docs/test-report.md'] };
@@ -2830,6 +2963,7 @@ function writeTestReport(project: Project): void {
     '|---|---|---|---|',
     ...v.coverage.map((c) => `| ${c.tester} | ${c.applicable ? 'yes' : 'not applicable to this product'} | ${cell(c.exercised || 'not stated')} | ${cell(c.summary)} |`),
     '',
+    ...liveReport(project),
     '## Findings',
     '',
     ...(v.findings.length === 0 ? ['None.'] : v.findings.map((f) => `- **${f.severity}** (${f.source}, for ${f.area}) ${f.title}${f.detail ? `\n  ${f.detail.replace(/\n/g, ' ')}` : ''}`)),
@@ -3024,6 +3158,10 @@ function writeDeliveryRecord(project: Project): void {
     '## Testing by personas and UX',
     '',
     project.verification ? `Verdict: ${project.verification.verdict}. ${project.verification.findings.length} finding(s); see \`docs/test-report.md\`.` : 'Not run.',
+    '',
+    '## On the real thing',
+    '',
+    ...liveLines(project).map((l) => `- ${l}`),
     '',
     '## Documentation',
     '',

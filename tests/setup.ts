@@ -13,3 +13,4 @@ process.env.CODEHARNESS_DEFAULT_MARKET = '0'; // market research only where a te
 process.env.CODEHARNESS_DEFAULT_BLOCKED = '0'; // blocked reports and self-repair only where a test switches them on
 process.env.CODEHARNESS_DEFAULT_VISION = '0'; // the vision check only where a test switches it on
 process.env.CODEHARNESS_DEFAULT_SIDE = '0'; // the owner's side list only where a test switches it on
+process.env.CODEHARNESS_DEFAULT_REAL = '0'; // the steps that go to real sites and services only where a test switches them on

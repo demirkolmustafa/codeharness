@@ -81,6 +81,9 @@ export type TaskId =
   | 'threat_model'
   | 'premortem'
   | 'vision'
+  | 'outside'
+  | 'real_look'
+  | 'live_check'
   | 'market_products'
   | 'market_opensource'
   | 'market_practice'
@@ -603,6 +606,8 @@ export interface Run {
   shots?: string[];
   /** What the agent said it was trying and what it saw, in plain words, as it went. */
   diary?: DiaryLine[];
+  /** Where its browser really went, counted by the browser tool the harness started, not reported by the agent. */
+  visits?: RunVisit[];
 }
 
 /** What similar products do, found before the specification is written, and how the owner sorted their features. */
@@ -680,6 +685,128 @@ export interface ChangeRequest {
   finishedAt?: string;
   /** The version of the product this request produced. */
   version?: number;
+}
+
+/** What a browser handed to an agent did on one site during one run. Counted by the harness's own guard on that browser. */
+export interface RunVisit {
+  host: string;
+  /** Pages that opened. */
+  pages: number;
+  /** Of those, how many looked like a sign-in page from their address. */
+  walls: number;
+  /** Requests that would have changed something there and were stopped. */
+  blocked: number;
+  /** Requests that changed something there, sent while the owner's permission was open. */
+  changes: number;
+}
+
+/** Somewhere outside this computer that the product works with: a site it reads or acts on, or a service it calls. */
+export interface RealPlace {
+  id: string;
+  kind: 'site' | 'service';
+  name: string;
+  /** The site's name, such as example.com. Empty for a service nobody opens in a browser. */
+  host: string;
+  /** What the product does there, in one plain sentence. */
+  what: string;
+  /** A person has to be signed in there to see what the product needs. */
+  signIn: boolean;
+  /** Addresses worth opening, the most telling first. */
+  pages: string[];
+  /** The approved examples that depend on it. */
+  examples: string[];
+  /** Names of the keys needed to use it for real. */
+  keys: string[];
+  by: 'team' | 'owner';
+  /** The owner's choice: look at it before building, and check the finished product on it. */
+  check: boolean;
+}
+
+/** A key the product needs to use something outside for real. Only its name is kept here; the value lives in the project's own locked file. */
+export interface RealKey {
+  name: string;
+  what: string;
+  /** How the owner gets one, as short numbered steps. */
+  how: string;
+}
+
+/** What one visit to one real place showed. */
+export interface RealResult {
+  id: string;
+  /** The tester says it got there and saw what the product needs. */
+  reached: boolean;
+  /** Why it was not reached, or not checked. */
+  why?: string;
+  /** What the tester saw, in plain words. */
+  saw: string;
+  signedIn?: boolean;
+  /** First look: where the real thing differs from what the design assumed. */
+  surprises?: string[];
+  /** First look: what a developer needs to know to build against it. */
+  notes?: string;
+  /** Check of the finished product. */
+  result?: 'works' | 'partly' | 'fails';
+  examples?: { id: string; result: 'worked' | 'failed' | 'not_tried'; note?: string }[];
+  /** Counted by the harness's guard on the browser, not reported by the tester. */
+  pages: number;
+  walls: number;
+  blocked: number;
+}
+
+/** One time the team went to the real places: before building, or with the finished product. */
+export interface RealVisit {
+  at: string;
+  runId?: string;
+  /** False when nobody could go, with the reason. */
+  ran: boolean;
+  why?: string;
+  summary?: string;
+  places: RealResult[];
+  /** What does not work on the real thing, from a check the owner asked for. During testing these go to the developers with the other findings. */
+  findings?: { severity: 'blocker' | 'major' | 'minor'; title: string; detail?: string; area: Discipline }[];
+}
+
+export interface RealWorld {
+  at: string;
+  /** False when the team could not work out the list, so an empty list below does not mean the product needs nothing. */
+  listed: boolean;
+  /** Which architecture and examples the list was made from, so it is made again when they change. */
+  basis?: string;
+  places: RealPlace[];
+  keys: RealKey[];
+  /** The first look, before anything is built, so the team builds against what is really there. */
+  look?: RealVisit;
+  /** The finished product, tried on the real thing. */
+  live?: RealVisit;
+  /** Something the owner asked for is running right now: making the list, looking, or checking the finished product. */
+  running?: 'list' | 'look' | 'live';
+  /** Why the last thing the owner asked for here could not be done. */
+  failed?: string;
+}
+
+/** An agent asked the owner, in the moment, to let it change something on a real site. */
+export interface Approval {
+  id: string;
+  at: string;
+  runId: string;
+  role: RoleId;
+  task: TaskId;
+  /** The site it wants to change something on. */
+  site: string;
+  /** What it wants to do and why, in the agent's own words. */
+  action: string;
+  why: string;
+  /** `once`: allowed for a few minutes. `project`: the site was unlocked for the project. `missed`: the owner did not answer in time. */
+  status: 'pending' | 'once' | 'project' | 'no' | 'missed';
+  decidedAt?: string;
+  note?: string;
+  /** Until when the agent waits for an answer, and for how many minutes "allow this step" would stay open. */
+  waitsUntil?: string;
+  minutes?: number;
+  /** When a one-time permission ends. */
+  until?: string;
+  /** What the browser really sent to that site while the permission was open. Recorded by the guard, not by the agent. */
+  sent?: { at: string; method: string; path: string }[];
 }
 
 export const STEP_IN_KINDS = ['approval', 'questions', 'asked', 'stopped', 'blocked'] as const;
@@ -781,6 +908,10 @@ export interface Project {
   selfRepairs?: { at: string; stage: StageId; ticketId?: string; title: string; headline: string }[];
   /** Sites other than this computer where agents with a browser may change things, because the owner unlocked them for this project. */
   changeHosts?: string[];
+  /** The real sites and services this product depends on, and what was seen there. */
+  real?: RealWorld;
+  /** Every time an agent asked to change something on a real site, and what the owner said. */
+  approvals?: Approval[];
   market?: Market;
   /** The owner said this product has no competitors worth looking at, so the market research is skipped. */
   skipMarket?: boolean;
@@ -910,6 +1041,8 @@ export interface Settings {
   selfRepair?: boolean;
   /** After the interview, say back to the owner what was understood, for them to confirm or edit. */
   confirmVision?: boolean;
+  /** Find the real sites and services a product depends on, look at them before building, and try the finished product on them. */
+  realChecks?: boolean;
   /** Let the research steps search the web and read pages. Without it they can only report from memory. */
   webResearch?: boolean;
   /** While the team builds, give the owner a list of things only they can decide or prepare. */

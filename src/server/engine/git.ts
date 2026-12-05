@@ -93,11 +93,22 @@ export async function protectScratch(cwd: string): Promise<void> {
   await git(cwd, ['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', SCRATCH], true);
 }
 
+let beforeCommit: ((cwd: string, files: string[]) => string[]) | undefined;
+/** Something that looks at the files about to be saved and may change them first. Used to keep the owner's keys out of the history. */
+export const onBeforeCommit = (hook: typeof beforeCommit): void => { beforeCommit = hook; };
+
 /** Stage everything and commit. Returns false when there was nothing to commit. */
 export async function commitAll(cwd: string, message: string): Promise<boolean> {
   await git(cwd, ['add', '-A']);
   const status = await git(cwd, ['status', '--porcelain']);
   if (status.trim() === '') return false;
+  if (beforeCommit) {
+    const files = (await git(cwd, ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'])).split('\0').filter(Boolean);
+    if (beforeCommit(cwd, files).length > 0) {
+      await git(cwd, ['add', '-A']);
+      if ((await git(cwd, ['status', '--porcelain'])).trim() === '') return false;
+    }
+  }
   await git(cwd, ['commit', '-m', message]);
   return true;
 }

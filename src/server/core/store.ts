@@ -109,6 +109,16 @@ export function shotsDir(projectId: string, runId: string): string {
   return path.join(projectDir(projectId), 'runs', `${runId}-shots`);
 }
 
+/** Where the guard on an agent's browser writes down where that browser went during one run. */
+export function visitsFile(projectId: string, runId: string): string {
+  return path.join(projectDir(projectId), 'runs', `${runId}-visits.jsonl`);
+}
+
+/** The project's keys for outside services. Its own file, readable only by the owner's user account. */
+export function secretsFile(projectId: string): string {
+  return path.join(projectDir(projectId), 'secrets.json');
+}
+
 export function screensDir(projectId: string, ticketId: string): string {
   return path.join(projectDir(projectId), 'screens', ticketId.toLowerCase().replace(/[^a-z0-9-]+/g, '-'));
 }

@@ -77,7 +77,7 @@ export function ToolsCard({ settings, edit }: { settings: Settings; edit: (fn: (
                 <li>Use an account made for testing, not your own. If a site restricts an account for automated use, it should not be yours.</li>
                 <li>Check the site's rules. Many sites forbid automated use in their terms; that risk is yours to weigh.</li>
                 <li>Agents can read everything this browser is signed in to. Sign in only to what the tests need.</li>
-                <li>Changes on real sites stay blocked until you unlock a site for a project, on that project's page.</li>
+                <li>Changes on real sites stay blocked. An agent that needs to make one asks you on the project's page, and waits a few minutes for your answer. You can allow that one step, unlock the site for the project, or say no.</li>
               </ol>
               <button type="button" className="btn" disabled={busy !== ''} onClick={() => run('open', () => api.openTestingBrowser())}>{busy === 'open' ? 'Opening…' : 'Open the testing browser to sign in'}</button>
               <span className="muted small"> Sign in, then close that window. Needs Google Chrome. Save these settings first.</span>
@@ -90,7 +90,7 @@ export function ToolsCard({ settings, edit }: { settings: Settings; edit: (fn: (
           {check && <p className={`small ${check.ok ? 'ok-text' : 'bad-text'}`}>{check.message}</p>}
           {error && <p className="bad-text small">{error}</p>}
           <p className="muted small">
-            What the harness enforces, whatever an agent is told: reading is always allowed; anything that would change something is let through only to this computer and to sites you unlocked. This covers ordinary web requests. It does not cover connections a page keeps open, so treat it as a brake, not a wall. What agents are told about the browser can be read and changed under "The agents' guidelines" → "Rules shared by several agents" → "You have a real browser".
+            What the harness enforces, whatever an agent is told: reading is always allowed; anything that would change something is let through only to this computer, to sites you unlocked, and for a few minutes to a site where you allowed one step. This covers ordinary web requests. It does not cover connections a page keeps open, so treat it as a brake, not a wall. What agents are told about the browser can be read and changed under "The agents' guidelines" → "Rules shared by several agents" → "You have a real browser".
           </p>
         </>
       )}
@@ -111,7 +111,7 @@ export function ChangeHosts({ project, onChanged, always }: { project: Project; 
       <h3>Where agents may change things with their browser</h3>
       <p className="muted small">
         Agents on this project are handed a real browser. They may read any page, and change things on this computer, where the product under test runs. On every other site, anything that would change something (posting, sending, saving a setting) is blocked.
-        To let them act on a site, name it here. Name only sites and accounts you are willing to have changed.
+        An agent that needs to change something elsewhere asks you at the top of this page when the moment comes. To let them act on a site without asking each time, name it here. Name only sites and accounts you are willing to have changed.
       </p>
       <label className="field">
         <span>Sites where changes are allowed, separated by commas (leave empty for none)</span>

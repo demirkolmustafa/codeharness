@@ -107,7 +107,7 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
       <section className="card">
         <h3>Coding agents on this computer</h3>
         <p className="muted">
-          The harness does not hold any API keys. Each agent is a separate program that you install and sign in to yourself;
+          The harness does not hold the sign-in for any of these. Each agent is a separate program that you install and sign in to yourself;
           the harness starts it and gives it instructions.
         </p>
         <table className="table">
@@ -316,6 +316,13 @@ export function SettingsView({ meta, onSaved }: { meta: Meta; onSaved: () => voi
           <span>
             <strong>Give me a list to work on while the team builds</strong>
             <small>When building starts, you get a short list of things only you can decide or prepare: a name, colours, a logo, wording, accounts to open. The team never waits for it and builds with placeholders. Whatever you have decided when building ends is put into the product before testing; anything later becomes a request for the next version. Adds one agent run per project, and one more each time you press "Suggest some".</small>
+          </span>
+        </label>
+        <label className={`choice ${settings.realChecks !== false ? 'selected' : ''}`}>
+          <input type="checkbox" checked={settings.realChecks !== false} onChange={(e) => edit((d) => { d.realChecks = e.target.checked; })} />
+          <span>
+            <strong>Check the product on the real thing</strong>
+            <small>The team's tests run against copies of outside sites and services, and a copy can be wrong. With this on, the architect lists the real sites and services the product depends on, a tester looks at them before the work is planned, and a tester tries the finished product on them in the Test stage. Every proof then says whether it was shown on the real thing or on a copy only. A site needs the browser tool below; a service may need a key, which you store on the project's page. Where neither is there, the project's page says plainly that nothing was checked. Adds one agent run after the design, and one more before planning and in each round of testing when the product depends on something outside.</small>
           </span>
         </label>
         <label className={`choice ${settings.confirmVision !== false ? 'selected' : ''}`}>

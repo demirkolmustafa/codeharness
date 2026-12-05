@@ -1,6 +1,6 @@
 # Task: plan the tickets
 
-Read `docs/spec.md`, `docs/ux.md` and `docs/architecture.md`. The approved examples are:
+Read `docs/spec.md`, `docs/ux.md` and `docs/architecture.md`. If `docs/real-world.md` exists, read it too: it says what the real sites and services this product depends on are really like, as a tester saw them. Plan against that, not against what such places usually look like. The approved examples are:
 
 {{examples}}
 
